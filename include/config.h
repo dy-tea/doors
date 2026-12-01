@@ -45,9 +45,15 @@ typedef struct {
 	bool use_keycode;
 	bind_kind_t kind;
 	uint32_t flags; // bind_flag_t bitmask
-	char submap_name[MAXLEN];
-	char cmd[MAXLEN];
+	char *submap_name; // owned, NULL when the bind does not switch submaps
+	char *cmd; // owned, NULL when the bind runs nothing
 } keybind_t;
+
+void keybind_set(keybind_t *kb, uint32_t modifiers, xkb_keysym_t keysym, uint32_t keycode,
+	bool use_keycode, uint32_t flags, bind_kind_t kind, const char *submap_name, const char *cmd);
+void keybind_copy(keybind_t *dst, const keybind_t *src);
+void keybind_free(keybind_t *kb);
+void keybinds_clear(void);
 
 #define bind_keycode_is_mouse(keycode) ((keycode) >= MOUSE_BUTTON_SYNTH_KEYCODE_BASE)
 

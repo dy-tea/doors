@@ -17,6 +17,10 @@
 # Misc
 - Multimon is barely tested
 
+# Plugins
+- Add a way to do server side decorations
+- Think about what else can be added to plugins
+
 # Potential
 - Per desktop rules (e.g. force master_stack on a desktop)
 - Focus grab protocol

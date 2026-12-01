@@ -332,6 +332,7 @@ void cancel_bind_repeat(void) {
 		bind_repeat_source = NULL;
 	}
 	bind_repeat.active = false;
+	keybind_free(&bind_repeat.kb);
 }
 
 static void schedule_bind_repeat(const keybind_t *kb, keyboard_t *keyboard) {
@@ -343,7 +344,7 @@ static void schedule_bind_repeat(const keybind_t *kb, keyboard_t *keyboard) {
 	if (rate <= 0)
 		return;
 
-	bind_repeat.kb = *kb;
+	keybind_copy(&bind_repeat.kb, kb);
 	bind_repeat.rate = rate;
 	bind_repeat.active = true;
 

@@ -438,6 +438,59 @@ static bool bind_flags_valid(const keybind_t *kb) {
 	return true;
 }
 
+static char *keybind_dup(const char *s) {
+	return (s != NULL && s[0] != '\0') ? strdup(s) : NULL;
+}
+
+void keybind_free(keybind_t *kb) {
+	if (kb == NULL)
+		return;
+
+	free(kb->submap_name);
+	free(kb->cmd);
+	kb->submap_name = NULL;
+	kb->cmd = NULL;
+}
+
+void keybind_set(keybind_t *kb, const uint32_t modifiers, const xkb_keysym_t keysym,
+		const uint32_t keycode, const bool use_keycode, const uint32_t flags, const bind_kind_t kind,
+		const char *submap_name, const char *cmd) {
+	if (kb == NULL)
+		return;
+
+	// duplicate first, submap_name/cmd may point into kb's own strings
+	char *submap_copy = keybind_dup(submap_name);
+	char *cmd_copy = keybind_dup(cmd);
+
+	keybind_free(kb);
+	kb->modifiers = modifiers;
+	kb->keysym = keysym;
+	kb->keycode = keycode;
+	kb->use_keycode = use_keycode;
+	kb->kind = kind;
+	kb->flags = flags;
+	kb->submap_name = submap_copy;
+	kb->cmd = cmd_copy;
+}
+
+void keybind_copy(keybind_t *dst, const keybind_t *src) {
+	if (dst == NULL || src == NULL || dst == src)
+		return;
+
+	char *submap_copy = keybind_dup(src->submap_name);
+	char *cmd_copy = keybind_dup(src->cmd);
+
+	keybind_free(dst);
+	dst->modifiers = src->modifiers;
+	dst->keysym = src->keysym;
+	dst->keycode = src->keycode;
+	dst->use_keycode = src->use_keycode;
+	dst->kind = src->kind;
+	dst->flags = src->flags;
+	dst->submap_name = submap_copy;
+	dst->cmd = cmd_copy;
+}
+
 void add_keybind(const uint32_t modifiers, const xkb_keysym_t keysym, const uint32_t keycode,
 		const bool use_keycode, const uint32_t flags, const bind_kind_t kind, const char *submap_name,
 		const char *cmd) {
@@ -473,25 +526,13 @@ void add_keybind(const uint32_t modifiers, const xkb_keysym_t keysym, const uint
 		return;
 
 	keybind_t *kb = &kb_array[(*num_ptr)++];
-	kb->modifiers = modifiers;
-	kb->keysym = keysym;
-	kb->keycode = keycode;
-	kb->use_keycode = use_keycode;
-	kb->kind = kind;
-	kb->flags = flags;
-	if (submap_name)
-		str_copy(kb->submap_name, sizeof(kb->submap_name), submap_name);
-	else
-		kb->submap_name[0] = '\0';
-	if (cmd)
-		str_copy(kb->cmd, sizeof(kb->cmd), cmd);
-	else
-		kb->cmd[0] = '\0';
+	keybind_set(kb, modifiers, keysym, keycode, use_keycode, flags, kind, submap_name, cmd);
 
 	char flag_text[128];
 	bind_flags_text(flags, flag_text, sizeof(flag_text));
 	wlr_log(WLR_DEBUG, "Added keybind: mod=%u keysym=%u keycode=%u kind=%d flags=%s cmd='%s' submap=%s",
-		modifiers, keysym, keycode, kind, flag_text, kb->cmd, submap_name ? submap_name : "global");
+		modifiers, keysym, keycode, kind, flag_text, kb->cmd ? kb->cmd : "",
+		kb->submap_name ? kb->submap_name : "global");
 }
 
 static void add_gesturebind(const enum gesture_type type, const uint8_t fingers,
@@ -611,12 +652,9 @@ static void parse_hotkey_line(const char *hotkey_str, const char *command_str) {
 
 	if (streq(hotkey_str, "bell")) {
 		char submap_name[MAXLEN];
-		bell_bind = (keybind_t){
-			.kind = parse_bind_kind(command_str, submap_name),
-		};
-		str_copy(bell_bind.cmd, sizeof(bell_bind.cmd), command_str);
-		if (submap_name[0] != '\0')
-			str_copy(bell_bind.submap_name, sizeof(bell_bind.submap_name), submap_name);
+		const bind_kind_t kind = parse_bind_kind(command_str, submap_name);
+		keybind_set(&bell_bind, 0, XKB_KEY_NoSymbol, 0, false, 0, kind,
+			submap_name[0] != '\0' ? submap_name : NULL, command_str);
 		wlr_log(WLR_DEBUG, "Parsed bell bind: kind=%d cmd='%s'", bell_bind.kind, command_str);
 		return;
 	}
@@ -700,6 +738,23 @@ static submap_t *find_or_create_submap(const char *name) {
 	return sm;
 }
 
+void keybinds_clear(void) {
+	for (size_t i = 0; i < num_keybinds; i++)
+		keybind_free(&keybinds[i]);
+	num_keybinds = 0;
+
+	for (size_t i = 0; i < num_submaps; i++) {
+		for (size_t j = 0; j < submaps[i].num_keybinds; j++)
+			keybind_free(&submaps[i].keybinds[j]);
+		submaps[i].num_keybinds = 0;
+		submaps[i].parent = NULL;
+	}
+	num_submaps = 0;
+
+	keybind_free(&bell_bind);
+	active_submap = NULL;
+}
+
 submap_t *find_submap_by_name(const char *name) {
 	if (!name || name[0] == '\0')
 		return NULL;
@@ -738,13 +793,10 @@ void load_hotkeys(const char *path) {
 	}
 
 	bind_state_reset();
-	num_keybinds = 0;
-	num_submaps = 0;
+	keybinds_clear();
 	num_hotcornerbinds = 0;
 	num_gesturebinds = 0;
-	active_submap = NULL;
 	current_parsing_submap = NULL;
-	bell_bind = (keybind_t){0};
 
 	char line[MAXLEN * 2];
 	unsigned long offset = 0;

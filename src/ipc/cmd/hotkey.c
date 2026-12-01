@@ -29,10 +29,11 @@ static void hotkey_list(ipc_args_t *a) {
 			xkb_keysym_get_name(kb->keysym, key_name, sizeof(key_name));
 
 		char action_buf[MAXLEN * 2 + 32];
-		if (kb->submap_name[0])
-			snprintf(action_buf, sizeof(action_buf), "%s [submap: %s]", kb->cmd, kb->submap_name);
+		if (kb->submap_name)
+			snprintf(action_buf, sizeof(action_buf), "%s [submap: %s]", kb->cmd ? kb->cmd : "",
+				kb->submap_name);
 		else
-			snprintf(action_buf, sizeof(action_buf), "%s", kb->cmd);
+			snprintf(action_buf, sizeof(action_buf), "%s", kb->cmd ? kb->cmd : "");
 
 		char flags_buf[64];
 		bind_flags_text(kb->flags, flags_buf, sizeof(flags_buf));

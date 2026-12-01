@@ -99,7 +99,7 @@ void config_init_with_config_dir(const char *config_dir) {
 void config_fini(void) {
 	ONCE();
 	hotkey_watch_fini();
-	num_keybinds = 0;
+	keybinds_clear();
 	num_gesturebinds = 0;
 }
 
@@ -118,10 +118,12 @@ void execute_keybind(const keybind_t *kb) {
 
 	switch (kb->kind) {
 	case BIND_KIND_COMMAND:
-		execute_bind_command(kb->cmd);
+		if (kb->cmd)
+			execute_bind_command(kb->cmd);
 		break;
 	case BIND_KIND_ENTER_SUBMAP:
-		enter_submap(kb->submap_name);
+		if (kb->submap_name)
+			enter_submap(kb->submap_name);
 		break;
 	case BIND_KIND_EXIT_SUBMAP:
 		exit_submap();
@@ -130,7 +132,7 @@ void execute_keybind(const keybind_t *kb) {
 }
 
 void execute_bell_bind(void) {
-	if (bell_bind.kind != BIND_KIND_COMMAND || bell_bind.cmd[0] != '\0')
+	if (bell_bind.kind != BIND_KIND_COMMAND || bell_bind.cmd)
 		execute_keybind(&bell_bind);
 }
 
