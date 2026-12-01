@@ -1,5 +1,6 @@
 #include "animation.h"
 #include "config.h"
+#include "decoration.h"
 #include "effects/effects.h"
 #include "input/cursor.h"
 #include "input/input.h"
@@ -185,6 +186,11 @@ static void apply_leaf_positions(desktop_t *d) {
 			continue;
 
 		view_t *tl = c->view;
+		struct wlr_box content = view_content_rectangle(tl, r);
+		c->content_rectangle = content;
+		struct wlr_box configure_rect = content;
+		configure_rect.x = r.x;
+		configure_rect.y = r.y;
 
 		animation_cancel_node(n);
 		if (tl->saved_surface_tree)
@@ -200,13 +206,13 @@ static void apply_leaf_positions(desktop_t *d) {
 		c->tiled_rectangle = r;
 		c->committed_tiled_rectangle = r;
 
-		const bool size_changed = r.width != tl->last_requested.width ||
-			r.height != tl->last_requested.height;
+		const bool size_changed = configure_rect.width != tl->last_requested.width ||
+			configure_rect.height != tl->last_requested.height;
 		const bool pos_changed = r.x != tl->last_requested.x || r.y != tl->last_requested.y;
 
 		if (size_changed || (pos_changed && view_to_xwayland(tl))) {
-			view_configure(tl, r);
-			tl->last_requested = r;
+			view_configure(tl, configure_rect);
+			tl->last_requested = configure_rect;
 		}
 
 		view_center_and_clip_surface(tl);
@@ -428,12 +434,11 @@ static void process_cursor_resize(void) {
 		}
 	}
 
-	view_configure(view, (struct wlr_box){
-		.x = new_left,
-		.y = new_top,
-		.width = new_width,
-		.height = new_height,
-	});
+	struct wlr_box content = view_content_rectangle(view, c->floating_rectangle);
+	c->content_rectangle = content;
+	content.x = new_left;
+	content.y = new_top;
+	view_configure(view, content);
 
 	// update borders
 	const unsigned int bw = effective_border_width(view->node->desktop);

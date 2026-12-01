@@ -255,6 +255,7 @@ void view_set_title(const view_t *view, const char *title) {
 
 	client_update_ext_foreign_toplevel(c);
 	tabs_update_label_for_leaf(view->node);
+	decoration_view_update(view);
 
 	ipc_put_status(SUB_MASK_NODE_CHANGE, "node_change[%s,%s,%u,title]\n",
 		c->app_id[0] ? c->app_id : "?", title ? title : "?", view->node ? view->node->id : 0);
@@ -276,6 +277,7 @@ void view_set_app_id(const view_t *view, const char *app_id) {
 
 	client_update_ext_foreign_toplevel(c);
 	tabs_update_label_for_leaf(view->node);
+	decoration_view_update(view);
 
 	ipc_put_status(SUB_MASK_NODE_CHANGE, "node_change[%s,%s,%u,app_id]\n", app_id ? app_id : "?",
 		c->title[0] ? c->title : "?", view->node ? view->node->id : 0);
@@ -502,6 +504,50 @@ void view_resolve_tiled_layout(const view_t *view, const struct wlr_box containe
 		};
 }
 
+void view_resolve_layout(const view_t *view, const struct wlr_box container,
+		const decoration_insets_t insets, view_layout_t *out) {
+	if (out == NULL)
+		return;
+
+	const decoration_insets_t in = {
+		.top = insets.top > 0 ? insets.top : 0,
+		.right = insets.right > 0 ? insets.right : 0,
+		.bottom = insets.bottom > 0 ? insets.bottom : 0,
+		.left = insets.left > 0 ? insets.left : 0,
+	};
+	const struct wlr_box content_rect = view_frame_to_content(container, in);
+
+	struct wlr_box content_offset = {0};
+	struct wlr_box surface_size = {0};
+	struct wlr_box surface_offset = {0};
+
+	if (view != NULL && view->client != NULL && IS_TILED(view->client)) {
+		view_resolve_tiled_layout(view, content_rect, &content_offset, &surface_size, &surface_offset);
+	} else {
+		view_resolve_content_layout(view, content_rect, &content_offset, &surface_size);
+		surface_offset = content_offset;
+	}
+
+	out->content = (struct wlr_box){
+		.x = surface_offset.x + in.left,
+		.y = surface_offset.y + in.top,
+		.width = surface_size.width,
+		.height = surface_size.height,
+	};
+
+	if (in.top == 0 && in.right == 0 && in.bottom == 0 && in.left == 0) {
+		out->frame = out->content;
+		return;
+	}
+
+	out->frame = (struct wlr_box){
+		.x = surface_offset.x,
+		.y = surface_offset.y,
+		.width = surface_size.width + in.left + in.right,
+		.height = surface_size.height + in.top + in.bottom,
+	};
+}
+
 void view_center_and_clip_surface(view_t *view) {
 	if (!view || !view->content_tree || !view->client)
 		return;
@@ -521,27 +567,43 @@ void view_center_and_clip_surface(view_t *view) {
 	} else if (tiled)
 		container_rect = &c->tiled_rectangle;
 
+	const decoration_insets_t insets = decoration_insets_for(view);
+	view->decoration_insets = insets;
+
+	struct wlr_box content_rect = {0};
+	if (container_rect != NULL) {
+		content_rect = view_frame_to_content(*container_rect, insets);
+		view->client->content_rectangle = content_rect;
+	}
+
 	const int bw = effective_border_width(view->node->desktop);
-	struct wlr_box content_offset = {0};
-	struct wlr_box border_size = {0};
-	struct wlr_box border_offset = {0};
+	view_layout_t layout = {0};
+	if (container_rect != NULL)
+		view_resolve_layout(view, *container_rect, insets, &layout);
+
+	const struct wlr_box content_offset = {
+		.x = layout.content.x,
+		.y = layout.content.y,
+	};
+	const struct wlr_box border_size = {
+		.width = layout.frame.width,
+		.height = layout.frame.height,
+	};
+	const struct wlr_box border_offset = {
+		.x = layout.frame.x,
+		.y = layout.frame.y,
+	};
 
 	if (tiled && container_rect) {
-		view_resolve_tiled_layout(view, *container_rect, &content_offset, &border_size, &border_offset);
-
 		if (!server.tiled_resize.node) {
-			if (view->geometry.width == container_rect->width)
+			if (view->geometry.width == content_rect.width)
 				view->content_anchor_x = 0;
-			if (view->geometry.height == container_rect->height)
+			if (view->geometry.height == content_rect.height)
 				view->content_anchor_y = 0;
 		}
 	} else {
 		view->content_anchor_x = 0;
 		view->content_anchor_y = 0;
-		if (container_rect) {
-			view_resolve_content_layout(view, *container_rect, &content_offset, &border_size);
-			border_offset = content_offset;
-		}
 	}
 
 	const int x = content_offset.x, y = content_offset.y;
@@ -578,22 +640,21 @@ void view_center_and_clip_surface(view_t *view) {
 	if (!wl_list_empty(&view->content_tree->children) && container_rect) {
 		int clip_x = view->geometry.x;
 		int clip_y = view->geometry.y;
-		int clip_w = container_rect->width;
-		int clip_h = container_rect->height;
+		int clip_w = content_rect.width;
+		int clip_h = content_rect.height;
 		if (tiled && view->geometry.width > 0 && view->geometry.height > 0) {
 			if (x < 0) {
 				clip_x -= x;
-				clip_w = container_rect->width;
+				clip_w = content_rect.width;
 			} else {
-				clip_w = view->geometry.width < container_rect->width ? view->geometry.width :
-					container_rect->width;
+				clip_w = view->geometry.width < content_rect.width ? view->geometry.width : content_rect.width;
 			}
 			if (y < 0) {
 				clip_y -= y;
-				clip_h = container_rect->height;
+				clip_h = content_rect.height;
 			} else {
-				clip_h = view->geometry.height < container_rect->height ? view->geometry.height :
-					container_rect->height;
+				clip_h = view->geometry.height < content_rect.height ? view->geometry.height :
+					content_rect.height;
 			}
 		}
 
@@ -611,6 +672,9 @@ void view_center_and_clip_surface(view_t *view) {
 		view->shadow->shadow_geometry_dirty = true;
 
 	view_update_image_capture_block_out(view);
+
+	// the frame is drawn in the tile's local coordinates
+	decoration_arrange(view, container_rect != NULL ? layout.frame : (struct wlr_box){0});
 }
 
 void view_update_image_capture_block_out(view_t *view) {
@@ -951,6 +1015,11 @@ bool view_init(view_t *view, view_type_t type) {
 		return false;
 	}
 
+	view->decoration = DECORATION_NONE_ID;
+	view->decoration_tree = wlr_scene_tree_create(view->scene_tree);
+	if (!view->decoration_tree)
+		wlr_log(WLR_ERROR, "Failed to create decoration tree for view %p", (void *)view);
+
 	for (int i = 0; i < 4; i++)
 		view->border_rects[i] = NULL;
 
@@ -973,6 +1042,8 @@ bool view_init(view_t *view, view_type_t type) {
 void view_destroy(view_t *view) {
 	if (view == NULL)
 		return;
+
+	decoration_view_destroyed(view);
 
 	// stop any playing animation and detach the client
 	animation_cancel_view(view);

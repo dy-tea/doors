@@ -20,6 +20,7 @@ static void ipc_cmd_commands(ipc_args_t *a);
 static const char *const dry_run_commands[] = {
 	"bezier",
 	"config",
+	"decoration",
 	"env",
 	"hotkey",
 	"input",
@@ -43,6 +44,9 @@ static const ipc_cmd_t commands[] = {
 		ipc_cmd_actions),
 	CMD("commands", "list every command and its subcommands", "commands", ipc_cmd_commands),
 	CMD_SUB("config", "get, set or reset a setting", NULL, ipc_cmd_config, config_subs),
+	CMD_SUB("decoration",
+		"list decorations, or get, set and run a decoration's own options and commands", NULL,
+		ipc_cmd_decoration, NULL),
 	CMD_SUB("desktop", "focus, create, rename or reorder desktops", NULL, ipc_cmd_desktop,
 		desktop_subs),
 	CMD_SUB("env", "set or unset environment variables for launched clients", NULL, ipc_cmd_env,

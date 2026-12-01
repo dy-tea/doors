@@ -2,6 +2,7 @@
 #include "backend.h"
 #include "bezier.h"
 #include "config.h"
+#include "decoration.h"
 #include "effects/effects.h"
 #include "input/cursor.h"
 #include "input/input.h"
@@ -177,6 +178,7 @@ void server_init(void) {
 	output_init();
 
 	layout_init();
+	decoration_init();
 	plugin_init();
 
 	// scene

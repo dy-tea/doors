@@ -105,6 +105,8 @@ struct client_t {
 
 	client_flags_t flags;
 	client_layer_t layer;
+
+	struct wlr_box content_rectangle;
 };
 
 struct node_t {

@@ -1,5 +1,6 @@
 #include "animation.h"
 #include "config_internal.h"
+#include "decoration.h"
 #include "effects/effects.h"
 #include "ipc/helpers.h"
 #include "settings.h"
@@ -74,6 +75,12 @@ static void cfg_extra_screen_shader(const cfg_extra_t *e, char *buf, size_t bufs
 	snprintf(buf, bufsz, "%s", screen_shader_get_name());
 }
 
+static void cfg_extra_decoration(const cfg_extra_t *e, char *buf, size_t bufsz) {
+	(void)e;
+
+	snprintf(buf, bufsz, "%s", decoration_active_name());
+}
+
 static void cfg_extra_animation_bezier(const cfg_extra_t *e, char *buf, size_t bufsz) {
 	(void)e;
 
@@ -92,6 +99,11 @@ static void cfg_extra_animation_duration(const cfg_extra_t *e, char *buf, size_t
 #define CFG_COLOR_ENTRY(n, c) {n, "rgba", "\"r g b [a]\"", NULL, c}
 
 static const cfg_extra_t cfg_extras[] = {
+	// decorations
+	{
+		"decoration", "decoration", "registered decoration", cfg_extra_decoration, NULL
+	},
+
 	// tab bar colours
 	CFG_COLOR_ENTRY("tab_color_bar_bg", settings.color_bar_bg),
 	CFG_COLOR_ENTRY("tab_color_bg", settings.color_tab_bg),

@@ -1,0 +1,280 @@
+#include "client.h"
+#include "decoration.h"
+#include "settings.h"
+#include "str.h"
+#include "test.h"
+#include "view.h"
+#include <wlr/util/box.h>
+
+static int test_thickness;
+static int test_style;
+
+static const str_pair_t test_styles[] = {
+	{"plain", 0},
+	{"fancy", 1},
+	{NULL, 0},
+};
+
+static const setting_t test_settings[] = {
+	{
+		.name = "style",
+		.type = SETTING_ENUM,
+		.ptr = &test_style,
+		.values = test_styles,
+	},
+	{
+		.name = "thickness",
+		.type = SETTING_INT,
+		.ptr = &test_thickness,
+		.min = 0,
+		.max = 64,
+		.fmt = "%d",
+	},
+};
+
+static decoration_insets_t test_insets(const view_t *view) {
+	(void)view;
+	return (decoration_insets_t){
+		.top = 4,
+		.right = 5,
+		.bottom = 6,
+		.left = 7
+	};
+}
+
+static const decoration_impl_t test_decoration = {
+	.name = "registry_test_frame",
+	.insets = test_insets,
+	.settings = test_settings,
+	.settings_count = sizeof(test_settings) / sizeof(test_settings[0]),
+};
+
+static void test_builtin_registry(void) {
+	CHECK(decoration_count() == DECORATION_BUILTIN_COUNT);
+	CHECK_STREQ(decoration_name(DECORATION_NONE_ID), "none");
+	CHECK(decoration_get_impl(DECORATION_NONE_ID) == &decoration_none_impl);
+	CHECK_STREQ(decoration_name(1), "titlebar");
+	CHECK(decoration_get_impl(1) == &decoration_titlebar_impl);
+	CHECK(decoration_get_impl((decoration_t)DECORATION_BUILTIN_COUNT) == NULL);
+	CHECK_STREQ(decoration_active_name(), "none");
+	CHECK(decoration_active_id() == DECORATION_NONE_ID);
+	CHECK(decoration_active() == &decoration_none_impl);
+	CHECK(!decoration_find_by_name(NULL, NULL));
+}
+
+static void test_geometry(void) {
+	decoration_insets_t none = decoration_insets_for(NULL);
+	CHECK(none.top == 0 && none.right == 0 && none.bottom == 0 && none.left == 0);
+
+	struct wlr_box frame = {
+		.x = 10,
+		.y = 20,
+		.width = 100,
+		.height = 50
+	};
+	struct wlr_box content = view_frame_to_content(frame, (decoration_insets_t){
+		.top = 4,
+		.left = 7,
+		.right = 5,
+		.bottom = 6
+	});
+	CHECK(content.x == 17 && content.y == 24);
+	CHECK(content.width == 88 && content.height == 40);
+
+	// insets never take the whole frame
+	struct wlr_box small = view_frame_to_content((struct wlr_box){
+		.x = 0,
+		.y = 0,
+		.width = 4,
+		.height = 4
+	}, (decoration_insets_t){
+		.top = 99,
+		.left = 99,
+		.right = 99,
+		.bottom = 99
+	});
+	CHECK(small.width == 1 && small.height == 1);
+
+	// an empty frame stays empty
+	struct wlr_box empty = view_frame_to_content((struct wlr_box){
+		.x = 3,
+		.y = 4,
+		.width = 0,
+		.height = 8
+	}, (decoration_insets_t){
+		.top = 1,
+		.left = 1,
+		.right = 1,
+		.bottom = 1
+	});
+	CHECK(empty.width == 0 && empty.height == 0);
+	CHECK(empty.x == 3 && empty.y == 4);
+}
+
+static void test_titlebar(void) {
+	decoration_t id;
+	CHECK(decoration_find_by_name("titlebar", &id));
+	CHECK(id == (decoration_t)1);
+
+	const decoration_impl_t *impl = decoration_get_impl(id);
+	CHECK(impl != NULL);
+	if (impl == NULL || impl->insets == NULL)
+		return;
+
+	client_t client = {0};
+	view_t view = {0};
+	view.client = &client;
+
+	client.state = STATE_TILED;
+	decoration_insets_t insets = impl->insets(&view);
+	CHECK(insets.top == 28);
+	CHECK(insets.left == 0 && insets.right == 0 && insets.bottom == 0);
+
+	client.state = STATE_FLOATING;
+	CHECK(impl->insets(&view).top == 28);
+
+	client.state = STATE_FULLSCREEN;
+	CHECK(impl->insets(&view).top == 0);
+
+	client.state = STATE_TILED;
+	char err[128] = {0};
+	CHECK(decoration_setting_set(id, "height", "32", err, sizeof(err), false));
+	CHECK(impl->insets(&view).top == 32);
+
+	CHECK(decoration_setting_reset(id, "height", err, sizeof(err), false));
+	CHECK(impl->insets(&view).top == 28);
+
+	// an unattached view has no frame
+	CHECK(impl->insets(NULL).top == 0);
+}
+
+static void test_registration(void) {
+	decoration_t id = decoration_register(&test_decoration);
+	CHECK(id == (decoration_t)DECORATION_BUILTIN_COUNT);
+	CHECK(decoration_count() == DECORATION_BUILTIN_COUNT + 1);
+	CHECK_STREQ(decoration_name(id), "registry_test_frame");
+	CHECK(decoration_get_impl(id) == &test_decoration);
+
+	decoration_t found = DECORATION_INVALID;
+	CHECK(decoration_find_by_name("registry_test_frame", &found));
+	CHECK(found == id);
+	CHECK(!decoration_find_by_name("no_such_decoration", &found));
+
+	// duplicate names and unnamed decorations are refused
+	CHECK(decoration_register(&test_decoration) == DECORATION_INVALID);
+	CHECK(decoration_register(NULL) == DECORATION_INVALID);
+	const decoration_impl_t unnamed = {
+		.name = "",
+	};
+	CHECK(decoration_register(&unnamed) == DECORATION_INVALID);
+	CHECK(decoration_count() == DECORATION_BUILTIN_COUNT + 1);
+
+	// an unregistered id resolves to nothing
+	CHECK(decoration_get_impl((decoration_t)9999) == NULL);
+	CHECK(decoration_name((decoration_t)9999) == NULL);
+}
+
+static void test_selection(void) {
+	decoration_t id;
+	CHECK(decoration_find_by_name("registry_test_frame", &id));
+
+	char err[128] = {0};
+	CHECK(decoration_set_active_name("registry_test_frame", err, sizeof(err)));
+	CHECK(err[0] == '\0');
+	CHECK(decoration_active_id() == id);
+	CHECK_STREQ(decoration_active_name(), "registry_test_frame");
+	CHECK(decoration_active() == &test_decoration);
+
+	decoration_insets_t insets = decoration_insets_for(NULL);
+	CHECK(insets.top == 4 && insets.right == 5 && insets.bottom == 6 && insets.left == 7);
+
+	err[0] = '\0';
+	CHECK(!decoration_set_active_name("no_such_decoration", err, sizeof(err)));
+	CHECK(strstr(err, "Unknown decoration") != NULL);
+	CHECK(decoration_active_id() == id);
+
+	// ids that were never registered cannot be selected
+	decoration_set_active_id((decoration_t)9999);
+	CHECK(decoration_active_id() == id);
+
+	CHECK(decoration_set_active_name("none", err, sizeof(err)));
+	CHECK(decoration_active_id() == DECORATION_NONE_ID);
+	CHECK_STREQ(decoration_active_name(), "none");
+	CHECK(decoration_insets_for(NULL).top == 0);
+}
+
+static void test_setting_access(void) {
+	decoration_t id;
+	CHECK(decoration_find_by_name("registry_test_frame", &id));
+
+	const setting_t *s = decoration_setting_find(id, "thickness");
+	CHECK(s == &test_settings[1]);
+	CHECK(decoration_setting_find(id, "no_such_setting") == NULL);
+	CHECK(decoration_setting_find(DECORATION_INVALID, "thickness") == NULL);
+	CHECK(decoration_command_find(id, "thickness") == NULL);
+
+	char buf[64];
+	CHECK(decoration_setting_format(id, "thickness", buf, sizeof(buf)));
+	CHECK_STREQ(buf, "0");
+
+	char err[128] = {0};
+	CHECK(decoration_setting_set(id, "thickness", "12", err, sizeof(err), false));
+	CHECK(test_thickness == 12);
+	CHECK(decoration_setting_set(id, "style", "fancy", err, sizeof(err), false));
+	CHECK(test_style == 1);
+
+	// a dry run validates without writing
+	CHECK(decoration_setting_set(id, "thickness", "20", err, sizeof(err), true));
+	CHECK(test_thickness == 12);
+
+	err[0] = '\0';
+	CHECK(!decoration_setting_set(id, "thickness", "999", err, sizeof(err), false));
+	CHECK(test_thickness == 12);
+	CHECK(err[0] != '\0');
+
+	// defaults were captured when the decoration was registered
+	CHECK(decoration_setting_default(id, "thickness", buf, sizeof(buf)));
+	CHECK_STREQ(buf, "0");
+	CHECK(decoration_setting_reset(id, "thickness", err, sizeof(err), false));
+	CHECK(test_thickness == 0);
+	CHECK(decoration_setting_reset(id, "style", err, sizeof(err), false));
+	CHECK(test_style == 0);
+
+	// unknown settings are refused
+	err[0] = '\0';
+	CHECK(!decoration_setting_reset(id, "no_such_setting", err, sizeof(err), false));
+	CHECK(err[0] != '\0');
+}
+
+static void test_ipc_values(void) {
+	const str_pair_t *values = decoration_ipc_values();
+	CHECK(values != NULL);
+
+	size_t n = 0;
+	bool found = false;
+	for (; values[n].name != NULL; n++) {
+		if (streq(values[n].name, "registry_test_frame")) {
+			decoration_t id;
+			CHECK(decoration_find_by_name("registry_test_frame", &id));
+			CHECK(values[n].value == (long)id);
+			found = true;
+		}
+	}
+
+	CHECK(found);
+	CHECK(n == decoration_count());
+	CHECK_STREQ(values[0].name, "none");
+}
+
+int main(void) {
+	decoration_init();
+	test_builtin_registry();
+	test_geometry();
+	test_titlebar();
+	test_registration();
+	test_selection();
+	test_setting_access();
+	test_ipc_values();
+	printf("%d checks passed\n", test_checks);
+	return test_failures ? 1 : 0;
+}

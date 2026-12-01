@@ -1,5 +1,6 @@
 #pragma once
 
+#include "decoration.h"
 #include "surface.h"
 
 #include <wayland-server-core.h>
@@ -63,6 +64,12 @@ struct view_t {
 	enum wp_tearing_control_v1_presentation_hint tearing_hint;
 
 	struct wl_listener outputs_update;
+
+	// server-side decorations
+	struct wlr_scene_tree *decoration_tree;
+	void *decoration_state;
+	decoration_t decoration;
+	decoration_insets_t decoration_insets;
 };
 
 typedef struct view_impl_t {
@@ -85,6 +92,14 @@ void view_resolve_content_layout(const view_t *view, struct wlr_box container,
 
 void view_resolve_tiled_layout(const view_t *view, struct wlr_box container,
 	struct wlr_box *content_offset, struct wlr_box *border_size, struct wlr_box *border_offset);
+
+typedef struct {
+	struct wlr_box content; // surface box, relative to the tile
+	struct wlr_box frame; // box the decoration and the border wrap
+} view_layout_t;
+
+void view_resolve_layout(const view_t *view, struct wlr_box container, decoration_insets_t insets,
+	view_layout_t *out);
 
 void view_center_and_clip_surface(view_t *view);
 bool view_get_surface_offset(view_t *view, int *ox, int *oy);

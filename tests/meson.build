@@ -20,6 +20,8 @@ test_programs = {
 	'bezier': 'test_bezier.c',
 	'spring': 'test_spring.c',
 	'layout-registry': 'test_layout_registry.c',
+	'decoration-geometry': 'test_decoration_geometry.c',
+	'decoration-registry': 'test_decoration_registry.c',
 	'layout-config': 'test_layout_config.c',
 	'config-table': 'test_config_table.c',
 	'config-validate': 'test_config_validate.c',

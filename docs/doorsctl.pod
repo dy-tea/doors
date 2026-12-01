@@ -46,7 +46,7 @@ Note that a running doors compositor is required for commands to function.
 =head1 COMMANDS
 
 I<command> is one of the top-level commands, which include: L</"bezier">,
-L</"commands">, L</"config">, L</"desktop">, L</"env">, L</"focus">,
+L</"commands">, L</"config">, L</"decoration">, L</"desktop">, L</"env">, L</"focus">,
 L</"globalshortcuts">, L</"hotkey">, L</"input">, L</"layer_rule">,
 L</"layout">, L</"node">, L</"output">, L</"permission">, L</"plugin">,
 L</"query">, L</"quit">, L</"resize">, L</"rule">, L</"scratchpad">,
@@ -581,6 +581,14 @@ C<doorsctl config direct_scanout [true|false]>
 
 When true, fullscreen toplevels may use direct scanout. Defaults to C<false>.
 
+=item I<decoration>
+
+C<doorsctl config decoration [I<name>]>
+
+Selects the decoration used for new frames. The built-in C<none> decoration
+draws no frame and C<titlebar> draws a title bar. Plugins may register more.
+Defaults to C<none>.
+
 =item I<decoration_mode>
 
 C<doorsctl config decoration_mode [none|tabs|always|csd]>
@@ -700,6 +708,47 @@ Sets the screen shader. Defaults to C<none>.
 C<doorsctl config screen_shader_file [I<path>]>
 
 Sets the screen shader file.
+
+=back
+
+=item decoration
+
+C<doorsctl decoration -l>
+
+C<doorsctl decoration I<decoration> -l>
+
+List the registered decorations, and configure or execute actions.
+C<decoration -l> lists every decoration. C<decoration I<decoration> -l> lists
+one decoration's settings.
+
+C<doorsctl decoration I<decoration> I<setting> [I<value>]>
+
+C<doorsctl decoration I<decoration> I<command> [I<args>...]>
+
+C<doorsctl decoration I<decoration> reset [I<setting>...]>
+
+C<reset> restores named settings.
+
+=over 4
+
+=item none
+
+The built-in C<none> decoration draws no frame, so windows fill their tile.
+
+=item titlebar
+
+C<doorsctl decoration titlebar height [I<pixels>]>
+
+C<doorsctl decoration titlebar color [I<r> I<g> I<b> [I<a>]]>
+
+C<doorsctl decoration titlebar color_focused [I<r> I<g> I<b> [I<a>]]>
+
+C<doorsctl decoration titlebar text_color [I<r> I<g> I<b> [I<a>]]>
+
+The built-in C<titlebar> decoration reserves space at the top of tiled and
+floating windows and draws their title. Tab groups keep the tab bar instead,
+fullscreen windows are never framed, and with C<decoration_mode=csd> the
+client keeps its own decorations. I<height> defaults to C<28>.
 
 =back
 

@@ -110,6 +110,8 @@ static bool focus_node_impl(output_t *m, desktop_t *d, node_t *n, const bool giv
 				continue;
 
 			update_border_colors(node->client);
+			if (node->client->view != NULL)
+				decoration_view_update(node->client->view);
 		}
 	}
 

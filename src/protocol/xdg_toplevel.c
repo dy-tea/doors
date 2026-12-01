@@ -1,4 +1,5 @@
 #include "animation.h"
+#include "decoration.h"
 #include "dim.h"
 #include "effects/effects.h"
 #include "input/cursor.h"
@@ -69,6 +70,17 @@ void xdg_toplevel_refresh_capabilities(void) {
 static bool xdg_toplevel_should_use_server_decorations(xdg_toplevel_t *tl) {
 	if (!tl || !tl->view.node)
 		return false;
+
+	// fullscreen windows are never framed
+	if (tl->view.client != NULL && tl->view.client->state == STATE_FULLSCREEN)
+		return false;
+
+	if (settings.decoration_mode == DECORATION_CSD)
+		return false;
+
+	// a selected frame is drawn by the compositor
+	if (decoration_active_id() != DECORATION_NONE_ID)
+		return true;
 
 	switch (settings.decoration_mode) {
 	case DECORATION_NONE:
@@ -141,11 +153,15 @@ static void xdg_toplevel_set_floating(xdg_toplevel_t *toplevel, node_t *n, outpu
 	wlr_scene_node_reparent(&toplevel->view.scene_tree->node, server.float_tree);
 	struct wlr_box mon_rect = output->rectangle;
 	struct wlr_box base_rect = view_to_xdg(n->client->view)->xdg_toplevel->base->geometry;
+	// the floating rectangle is the frame, the client keeps the size it asked for
+	const decoration_insets_t insets = decoration_insets_for(&toplevel->view);
+	const int frame_w = base_rect.width + insets.left + insets.right;
+	const int frame_h = base_rect.height + insets.top + insets.bottom;
 	n->client->floating_rectangle = (struct wlr_box){
-		.x = mon_rect.x + (mon_rect.width - base_rect.width) / 2,
-		.y = mon_rect.y + (mon_rect.height - base_rect.height) / 2,
-		.width = base_rect.width,
-		.height = base_rect.height
+		.x = mon_rect.x + (mon_rect.width - frame_w) / 2,
+		.y = mon_rect.y + (mon_rect.height - frame_h) / 2,
+		.width = frame_w,
+		.height = frame_h
 	};
 	wlr_scene_node_set_position(&toplevel->view.scene_tree->node, n->client->floating_rectangle.x,
 		n->client->floating_rectangle.y);
@@ -571,12 +587,15 @@ void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 
 				if (c->state == STATE_FLOATING) {
 					if (c->floating_rectangle.width > 0) {
+						const decoration_insets_t insets = decoration_insets_for(&toplevel->view);
+						const int frame_w = toplevel->view.geometry.width + insets.left + insets.right;
+						const int frame_h = toplevel->view.geometry.height + insets.top + insets.bottom;
 						int old_w = c->floating_rectangle.width;
 						int old_h = c->floating_rectangle.height;
-						c->floating_rectangle.width = toplevel->view.geometry.width;
-						c->floating_rectangle.height = toplevel->view.geometry.height;
-						c->floating_rectangle.x += (old_w - toplevel->view.geometry.width) / 2;
-						c->floating_rectangle.y += (old_h - toplevel->view.geometry.height) / 2;
+						c->floating_rectangle.width = frame_w;
+						c->floating_rectangle.height = frame_h;
+						c->floating_rectangle.x += (old_w - frame_w) / 2;
+						c->floating_rectangle.y += (old_h - frame_h) / 2;
 						wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, toplevel->view.geometry.width,
 							toplevel->view.geometry.height);
 						toplevel->view.last_requested.width = toplevel->view.geometry.width;

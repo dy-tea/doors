@@ -1,6 +1,7 @@
 #include "animation.h"
 #include "bezier.h"
 #include "config_internal.h"
+#include "decoration.h"
 #include "effects/effects.h"
 #include "ipc/helpers.h"
 #include "parse.h"
@@ -234,6 +235,41 @@ static void cfg_acrylic_light_anchor(ipc_args_t *a) {
 		settings.acrylic_light_anchor[1] = y;
 	}
 	ipc_okf(a, "acrylic_light_anchor %s\n", a->dry_run ? "would be set" : "set");
+}
+
+static bool cfg_decoration_apply(const char *value, bool dry_run, char *err, size_t errsz) {
+	decoration_t id;
+	if (!decoration_find_by_name(value, &id)) {
+		setting_err(err, errsz, "Unknown decoration \"%s\"\n", value != NULL ? value : "");
+		return false;
+	}
+
+	if (!dry_run) {
+		const bool changed = decoration_active_id() != id;
+		decoration_set_active_id(id);
+		if (changed)
+			decoration_reflow_all();
+	}
+	return true;
+}
+
+static void cfg_decoration(ipc_args_t *a) {
+	if (!ipc_peek(a)) {
+		ipc_okf(a, "%s\n", decoration_active_name());
+		return;
+	}
+
+	const char *name;
+	if (!ipc_need(a, "name", &name))
+		return;
+
+	char err[128];
+	if (!cfg_decoration_apply(name, a->dry_run, err, sizeof(err))) {
+		ipc_fail(a, "%s", err);
+		return;
+	}
+
+	ipc_okf(a, "decoration %s\n", a->dry_run ? "would be set" : "set");
 }
 
 static bool cfg_blur_algorithm_apply(const char *value, bool dry_run, char *err, size_t errsz) {
@@ -476,6 +512,7 @@ typedef struct {
 
 static const cfg_named_handler_t special_settings[] = {
 	{"acrylic_light_anchor", cfg_acrylic_light_anchor, cfg_anchor_apply},
+	{"decoration", cfg_decoration, cfg_decoration_apply},
 	{"blur_algorithm", cfg_blur_algorithm, cfg_blur_algorithm_apply},
 	{"screen_shader", cfg_screen_shader, cfg_screen_shader_apply},
 	{"screen_shader_file", cfg_screen_shader_file, NULL},

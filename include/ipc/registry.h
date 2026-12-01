@@ -13,6 +13,7 @@ typedef struct ipc_cmd_t {
 
 void ipc_cmd_actions(ipc_args_t *a);
 void ipc_cmd_config(ipc_args_t *a);
+void ipc_cmd_decoration(ipc_args_t *a);
 void ipc_cmd_desktop(ipc_args_t *a);
 void ipc_cmd_env(ipc_args_t *a);
 void ipc_cmd_globalshortcuts(ipc_args_t *a);

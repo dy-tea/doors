@@ -489,6 +489,7 @@ in
       (mkFloat "split_ratio" [ "layout" "split-ratio" ] exclusive "Default split ratio for new containers." 0.5)
       (mkEnum "focus_on_activate" [ "layout" "focus-on-activate" ] [ "focus" "none" "smart" "urgent" ] "How window activation requests are handled." "focus")
       (mkEnum "decoration_mode" [ "layout" "decoration-mode" ] [ "none" "tabs" "always" "csd" ] "How window decorations and tab bars are drawn." "always")
+      (mkStr "decoration" [ "layout" "decoration" ] types.str "Decoration used for window frames. Built-in: none; plugins may register more." "none")
       (mkEnum "automatic_scheme" [ "layout" "automatic-scheme" ] [ "longest_side" "alternate" "spiral" ] "Automatic tiling scheme for new windows." "longest_side")
       (mkEnum "initial_polarity" [ "layout" "initial-polarity" ] [ "first_child" "second_child" ] "Initial insertion side for new windows." "second_child")
       (mkEnum "focus_follows_pointer" [ "layout" "focus-follows-pointer" ] [ "no" "yes" "always" ] "Whether keyboard focus follows the pointer cursor." "no")

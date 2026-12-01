@@ -1,4 +1,5 @@
 #include "config_internal.h"
+#include "decoration.h"
 #include "dim.h"
 #include "effects/effects.h"
 #include "input/keyboard.h"
@@ -52,11 +53,7 @@ static void on_window_gap(void) {
 
 static void on_decoration_mode(void) {
 	tabs_rebuild_all();
-
-	// refresh decor
-	view_t *tl;
-	wl_list_for_each(tl, &server.views, link)
-		tl->impl->set_decorations(tl);
+	decoration_reflow_all();
 }
 
 static void on_text(void) {

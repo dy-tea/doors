@@ -1,4 +1,5 @@
 #include "animation.h"
+#include "decoration.h"
 #include "diagnostics.h"
 #include "effects/effects.h"
 #include "input/cursor.h"
@@ -93,6 +94,13 @@ static void transaction_destroy(transaction_t *txn) {
 		wl_event_source_remove(txn->timer);
 
 	free(txn);
+}
+
+static struct wlr_box configure_box(view_t *view, const struct wlr_box *frame) {
+	struct wlr_box content = view_content_rectangle(view, *frame);
+	content.x = frame->x;
+	content.y = frame->y;
+	return content;
 }
 
 static void copy_node_state(node_t *node, transaction_inst_t *instruction) {
@@ -267,18 +275,25 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 		return;
 	}
 
+	struct wlr_box content_rect = view_content_rectangle(view, *rect);
+	node->client->content_rectangle = content_rect;
+	struct wlr_box configure_rect = content_rect;
+	configure_rect.x = rect->x;
+	configure_rect.y = rect->y;
+
 	// don't wait for roundtrip with xwayland toplevels
 	if (view_to_xwayland(view)) {
-		wlr_log(WLR_INFO, "Transaction xwayland node %u: target=(%d,%d %dx%d) current=(%dx%d) state=%d",
-			node->id, rect->x, rect->y, rect->width, rect->height, view->geometry.width,
-			view->geometry.height, instruction->state);
-		if ((int)rect->width != (int)view->geometry.width ||
-				(int)rect->height != (int)view->geometry.height) {
-			view_configure(view, *rect);
-			view->geometry.width = rect->width;
-			view->geometry.height = rect->height;
-			wlr_log(WLR_INFO, "Transaction configured Xwayland: (%d,%d %dx%d)", rect->x, rect->y, rect->width,
-				rect->height);
+		wlr_log(WLR_INFO, "Transaction xwayland node %u: frame=(%d,%d %dx%d) content=(%dx%d) "
+			"current=(%dx%d) state=%d", node->id, rect->x, rect->y, rect->width, rect->height,
+				configure_rect.width, configure_rect.height, view->geometry.width, view->geometry.height,
+				instruction->state);
+		if ((int)configure_rect.width != (int)view->geometry.width ||
+				(int)configure_rect.height != (int)view->geometry.height) {
+			view_configure(view, configure_rect);
+			view->geometry.width = configure_rect.width;
+			view->geometry.height = configure_rect.height;
+			wlr_log(WLR_INFO, "Transaction configured Xwayland: (%d,%d %dx%d)", configure_rect.x,
+				configure_rect.y, configure_rect.width, configure_rect.height);
 		} else {
 			wlr_log(WLR_INFO, "Transaction skipped Xwayland configure (size unchanged)");
 		}
@@ -479,21 +494,22 @@ static bool should_configure(node_t *node, transaction_inst_t *instruction) {
 	if (target_rect.width < 1 || target_rect.height < 1)
 		return false;
 
-	// compare target size against client's committed geometry
+	// compare the content size against the client's committed geometry
+	struct wlr_box content_rect = view_content_rectangle(node->client->view, target_rect);
 	int client_w = node->client->view->geometry.width;
 	int client_h = node->client->view->geometry.height;
-	bool size_changed = client_w != target_rect.width || client_h != target_rect.height;
+	bool size_changed = client_w != content_rect.width || client_h != content_rect.height;
 
 	wlr_log(WLR_DEBUG, "Node %u configure check: client_geometry=(%dx%d) "
-		"target=(%dx%d) last_requested=(%dx%d) changed=%d", node->id, client_w, client_h,
-			target_rect.width, target_rect.height, node->client->view->last_requested.width,
+		"content=(%dx%d) last_requested=(%dx%d) changed=%d", node->id, client_w, client_h,
+			content_rect.width, content_rect.height, node->client->view->last_requested.width,
 			node->client->view->last_requested.height, size_changed);
 
 	if (!size_changed)
 		return false;
 
-	if (node->client->view->last_requested.width == target_rect.width &&
-			node->client->view->last_requested.height == target_rect.height) {
+	if (node->client->view->last_requested.width == content_rect.width &&
+			node->client->view->last_requested.height == content_rect.height) {
 		wlr_log(WLR_DEBUG, "Node %u target unchanged since last configure, skipping", node->id);
 		return false;
 	}
@@ -588,11 +604,12 @@ static void transaction_commit(transaction_t *txn) {
 				else
 					rect = &instruction->tiled_rectangle;
 
-				// send configure with new size
+				// send configure with the content size, inside the frame
+				struct wlr_box configure_rect = configure_box(node->client->view, rect);
 				instruction->serial = wlr_xdg_toplevel_set_size(view_to_xdg(node->client->view)->xdg_toplevel,
-					rect->width, rect->height);
+					configure_rect.width, configure_rect.height);
 
-				node->client->view->last_requested = *rect;
+				node->client->view->last_requested = configure_rect;
 
 				const bool has_stable_frame = node->client->view->geometry.width > 0 ||
 					node->client->view->geometry.height > 0;

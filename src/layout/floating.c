@@ -1,3 +1,4 @@
+#include "decoration.h"
 #include "effects/effects.h"
 #include "ipc/ipc.h"
 #include "layout/floating.h"
@@ -79,6 +80,23 @@ static struct wlr_box client_requested_size(const client_t *c, const struct wlr_
 		size.height = fallback.height;
 
 	return size;
+}
+
+// floating rectangles are frames, so a size that belongs to the client's surface
+// has to be enlarged by the decoration it is wrapped in
+static struct wlr_box client_add_frame(const client_t *c, struct wlr_box size) {
+	// X11 clients are still sized from the rectangle they are given
+	if (c->view != NULL && view_to_xwayland(c->view) == NULL) {
+		const decoration_insets_t insets = decoration_insets_for(c->view);
+		size.width += insets.left + insets.right;
+		size.height += insets.top + insets.bottom;
+	}
+
+	return size;
+}
+
+static struct wlr_box client_requested_frame(const client_t *c, const struct wlr_box area) {
+	return client_add_frame(c, client_requested_size(c, area));
 }
 
 static struct wlr_box cascade_rect(const struct wlr_box area, struct wlr_box size, int index) {
@@ -194,10 +212,11 @@ static void float_node_impl(output_t *m, desktop_t *d, node_t *n, const struct w
 		// keep the place the toplevel had in the tree, sized to its own geometry
 		target = c->tiled_rectangle;
 		if (c->view != NULL && c->view->geometry.width > 0 && c->view->geometry.height > 0) {
-			const int off_x = (target.width - c->view->geometry.width) / 2;
-			const int off_y = (target.height - c->view->geometry.height) / 2;
-			target.width = c->view->geometry.width;
-			target.height = c->view->geometry.height;
+			const struct wlr_box frame = client_add_frame(c, c->view->geometry);
+			const int off_x = (target.width - frame.width) / 2;
+			const int off_y = (target.height - frame.height) / 2;
+			target.width = frame.width;
+			target.height = frame.height;
 			target.x += off_x > 0 ? off_x : 0;
 			target.y += off_y > 0 ? off_y : 0;
 		}
@@ -206,7 +225,7 @@ static void float_node_impl(output_t *m, desktop_t *d, node_t *n, const struct w
 		const int index = d != NULL ? desktop_toplevels(d, &toplevels) : 0;
 		free(toplevels);
 		const struct wlr_box area = float_area(m, d);
-		target = cascade_rect(area, client_requested_size(c, area), index);
+		target = cascade_rect(area, client_requested_frame(c, area), index);
 	}
 
 	if (d != NULL && (n->parent != NULL || d->root == n)) {
@@ -330,7 +349,7 @@ bool floating_init_client(output_t *m, desktop_t *d, client_t *c) {
 	free(toplevels);
 
 	const struct wlr_box area = float_area(m, d);
-	const struct wlr_box rect = cascade_rect(area, client_requested_size(c, area), index);
+	const struct wlr_box rect = cascade_rect(area, client_requested_frame(c, area), index);
 	float_node_impl(m, d, n, &rect, false);
 
 	return true;
@@ -355,7 +374,7 @@ void floating_enter(output_t *m, desktop_t *d) {
 		if (n->client == NULL || !IS_TILED(n->client))
 			continue;
 
-		const struct wlr_box size = client_requested_size(n->client, area);
+		const struct wlr_box size = client_requested_frame(n->client, area);
 		struct wlr_box rect = cascade_rect(area, size, index++);
 		float_node(m, d, n, &rect);
 	}
@@ -430,7 +449,7 @@ void floating_arrange(output_t *m, desktop_t *d, struct wlr_box available) {
 		const struct wlr_box r = c->floating_rectangle;
 
 		if (r.width < MIN_RENDER_WIDTH || r.height < MIN_RENDER_HEIGHT) {
-			apply_float_rect(n, cascade_rect(available, client_requested_size(c, available), index));
+			apply_float_rect(n, cascade_rect(available, client_requested_frame(c, available), index));
 		} else if (!rect_on_any_output(r)) {
 			struct wlr_box size = {0};
 			size.width = r.width < available.width ? r.width : available.width;

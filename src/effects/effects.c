@@ -10,7 +10,9 @@
 #include "transaction.h"
 #include "tree.h"
 #include "types.h"
+#include "view.h"
 #include <drm_fourcc.h>
+#include <math.h>
 #include <pixman.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -429,6 +431,7 @@ static void hide_workspace_slide_out_tree(output_t *output, node_t *node,
 
 static struct wlr_box get_client_rect(view_t *tl);
 static struct wlr_box get_animated_client_rect(view_t *tl);
+static struct wlr_box rounded_frame_rect(view_t *tl);
 static struct wlr_box get_animated_visible_rect(view_t *tl);
 
 // union of rects hidden during shared backdrop capture
@@ -1304,7 +1307,7 @@ static bool rebuild_live_acrylic(output_t *output, pixman_region32_t *damage,
 
 		client_t *c = tl->node->client;
 		if (c && c->border_radius > 0.0f && c->state != STATE_FULLSCREEN) {
-			struct wlr_box content_r = get_animated_client_rect(tl);
+			struct wlr_box content_r = rounded_frame_rect(tl);
 			float ow = (float)w, oh = (float)h;
 			float win_u = (float)(content_r.x - output->lx) / ow;
 			float win_v = (float)(content_r.y - output->ly) / oh;
@@ -1593,16 +1596,19 @@ static bool blur_render_shadow(view_t *tl) {
 	if (c->state == STATE_FULLSCREEN)
 		return false;
 
-	struct wlr_box client_r = get_animated_client_rect(tl);
-	if (client_r.width <= 0 || client_r.height <= 0)
+	struct wlr_box container_r = get_animated_client_rect(tl);
+	view_layout_t layout = {0};
+	view_resolve_layout(tl, container_r, tl->decoration_insets, &layout);
+	const struct wlr_box frame = layout.frame;
+	if (frame.width <= 0 || frame.height <= 0)
 		return false;
 
 	int size = (int)settings.shadow_size;
 	if (size <= 0)
 		return false;
 	int bw_i = effective_border_width(tl->node->desktop);
-	int buf_w = client_r.width + 2 * (bw_i + size);
-	int buf_h = client_r.height + 2 * (bw_i + size);
+	int buf_w = frame.width + 2 * (bw_i + size);
+	int buf_h = frame.height + 2 * (bw_i + size);
 	if (buf_w <= 0 || buf_h <= 0)
 		return false;
 
@@ -1615,11 +1621,11 @@ static bool blur_render_shadow(view_t *tl) {
 	}
 
 	float scale = tl->node->output ? tl->node->output->wlr_output->scale : 1.0f;
-	double phys_buf_w = buf_w * scale;
-	double phys_buf_h = buf_h * scale;
+	int phys_buf_w = (int)ceil((double)buf_w * scale);
+	int phys_buf_h = (int)ceil((double)buf_h * scale);
 
 	if (!ensure_sized_buf(&tl->shadow->shadow_buf, tl->shadow->shadow_native, &tl->shadow->shadow_buf_w,
-		&tl->shadow->shadow_buf_h, (int)phys_buf_w, (int)phys_buf_h))
+		&tl->shadow->shadow_buf_h, phys_buf_w, phys_buf_h))
 		return false;
 
 	struct be_shadow_params sp = {
@@ -1628,20 +1634,20 @@ static bool blur_render_shadow(view_t *tl) {
 		.shadow_offset_y = settings.shadow_offset_y,
 		.shadow_color = {c->shadow_color[0], c->shadow_color[1], c->shadow_color[2], c->shadow_color[3]},
 		.border_radius = c->border_radius * scale,
-		.inner_width = (client_r.width + 2 * bw_i) * scale,
-		.inner_height = (client_r.height + 2 * bw_i) * scale,
-		.hole_x = (tl->content_tree->node.x - settings.shadow_offset_x + size) * scale,
-		.hole_y = (tl->content_tree->node.y - settings.shadow_offset_y + size) * scale,
-		.hole_width = (client_r.width + 2 * bw_i) * scale,
-		.hole_height = (client_r.height + 2 * bw_i) * scale,
+		.inner_width = (frame.width + 2 * bw_i) * scale,
+		.inner_height = (frame.height + 2 * bw_i) * scale,
+		.hole_x = (frame.x - settings.shadow_offset_x + size) * scale,
+		.hole_y = (frame.y - settings.shadow_offset_y + size) * scale,
+		.hole_width = (frame.width + 2 * bw_i) * scale,
+		.hole_height = (frame.height + 2 * bw_i) * scale,
 		.scale = scale,
-		.buf_w = (int)phys_buf_w,
-		.buf_h = (int)phys_buf_h,
+		.buf_w = phys_buf_w,
+		.buf_h = phys_buf_h,
 	};
 	be_buffer_t shadow_buf = {
 		.native_handle = {tl->shadow->shadow_native[0], tl->shadow->shadow_native[1]},
-		.width = (int)phys_buf_w,
-		.height = (int)phys_buf_h,
+		.width = phys_buf_w,
+		.height = phys_buf_h,
 		.state = BE_RESOURCE_COLOR_ATTACHMENT,
 		.owned = false,
 	};
@@ -1652,14 +1658,15 @@ static bool blur_render_shadow(view_t *tl) {
 	struct wlr_fbox src_box = {
 		0,
 		0,
-		phys_buf_w,
-		phys_buf_h
+		(float)phys_buf_w,
+		(float)phys_buf_h
 	};
 	wlr_scene_buffer_set_source_box(tl->shadow->shadow_node, &src_box);
 	wlr_scene_buffer_set_dest_size(tl->shadow->shadow_node, buf_w, buf_h);
 
-	wlr_scene_node_set_position(&tl->shadow->shadow_node->node, settings.shadow_offset_x - bw_i - size,
-		settings.shadow_offset_y - bw_i - size);
+	wlr_scene_node_set_position(&tl->shadow->shadow_node->node,
+		frame.x + settings.shadow_offset_x - bw_i - size,
+		frame.y + settings.shadow_offset_y - bw_i - size);
 	wlr_scene_node_set_enabled(&tl->shadow->shadow_node->node, true);
 
 	return true;
@@ -1891,32 +1898,30 @@ static be_effect_resource_t capture_corner_mask_bg(output_t *output, effects_out
 	return result;
 }
 
-static struct wlr_box corner_mask_content_rect(view_t *tl) {
+// the box the rounded border, corner masks and material effects wrap, in output
+// coordinates
+static struct wlr_box rounded_frame_rect(view_t *tl) {
 	struct wlr_box container_r = get_animated_client_rect(tl);
-	struct wlr_box content_offset = {0};
-	struct wlr_box border_size = {0};
-	struct wlr_box border_offset = {0};
-
-	if (IS_TILED(tl->node->client))
-		view_resolve_tiled_layout(tl, container_r, NULL, &border_size, &border_offset);
-	else {
-		view_resolve_content_layout(tl, container_r, &content_offset, &border_size);
-		border_offset = content_offset;
-	}
+	view_layout_t layout = {0};
+	view_resolve_layout(tl, container_r, tl->decoration_insets, &layout);
 
 	// a resize animation owns the border geometry while it runs
 	struct wlr_box anim_offset = {0};
 	struct wlr_box anim_size = {0};
 	if (animation_get_resize_border(tl, &anim_offset, &anim_size)) {
-		border_offset = anim_offset;
-		border_size = anim_size;
+		layout.frame = (struct wlr_box){
+			.x = anim_offset.x,
+			.y = anim_offset.y,
+			.width = anim_size.width,
+			.height = anim_size.height,
+		};
 	}
 
 	return (struct wlr_box){
-		.x = container_r.x + border_offset.x,
-		.y = container_r.y + border_offset.y,
-		.width = border_size.width,
-		.height = border_size.height,
+		.x = container_r.x + layout.frame.x,
+		.y = container_r.y + layout.frame.y,
+		.width = layout.frame.width,
+		.height = layout.frame.height,
 	};
 }
 
@@ -1947,7 +1952,7 @@ static bool rebuild_corner_masks(output_t *output) {
 		if (c->border_radius <= 0.0f || c->state == STATE_FULLSCREEN)
 			continue;
 
-		struct wlr_box content_r = corner_mask_content_rect(tl);
+		struct wlr_box content_r = rounded_frame_rect(tl);
 		if (content_r.width <= 0 || content_r.height <= 0)
 			continue;
 
@@ -2021,7 +2026,7 @@ static void push_corner_masks_to_toplevels(output_t *output, bool rebuilt) {
 			continue;
 
 		if (!rebuilt) {
-			struct wlr_box content_r = corner_mask_content_rect(tl);
+			struct wlr_box content_r = rounded_frame_rect(tl);
 			int node_ox, node_oy;
 			corner_mask_node_offset(tl, output, content_r, &node_ox, &node_oy);
 			if (tl->rounded->corner_mask_node->node.x != node_ox ||
@@ -2037,7 +2042,7 @@ static void push_corner_masks_to_toplevels(output_t *output, bool rebuilt) {
 		if (tl->rounded->corner_mask_dirty)
 			continue;
 
-		struct wlr_box content_r = corner_mask_content_rect(tl);
+		struct wlr_box content_r = rounded_frame_rect(tl);
 
 		struct wlr_fbox src;
 		int dw, dh;
@@ -2418,7 +2423,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 					any_cm_dirty = true;
 
 				if (!any_cm_dirty && tl->node->client->flags.shown) {
-					struct wlr_box mask_r = corner_mask_content_rect(tl);
+					struct wlr_box mask_r = rounded_frame_rect(tl);
 					if (mask_r.width > 0 && mask_r.height > 0 && (mask_r.x != tl->rounded->corner_mask_rect.x ||
 							mask_r.y != tl->rounded->corner_mask_rect.y ||
 							mask_r.width != tl->rounded->corner_mask_rect.width ||
@@ -2646,30 +2651,7 @@ after_capture:
 			if (transaction_layout_pending(tl->node))
 				continue;
 
-			struct wlr_box container = get_animated_client_rect(tl);
-			struct wlr_box content_offset = {0};
-			struct wlr_box border_size = {0};
-			struct wlr_box border_offset = {0};
-			if (IS_TILED(c))
-				view_resolve_tiled_layout(tl, container, NULL, &border_size, &border_offset);
-			else {
-				view_resolve_content_layout(tl, container, &content_offset, &border_size);
-				border_offset = content_offset;
-			}
-
-			struct wlr_box anim_offset = {0};
-			struct wlr_box anim_size = {0};
-			if (animation_get_resize_border(tl, &anim_offset, &anim_size)) {
-				border_offset = anim_offset;
-				border_size = anim_size;
-			}
-
-			struct wlr_box content = {
-				.x = container.x + border_offset.x,
-				.y = container.y + border_offset.y,
-				.width = border_size.width,
-				.height = border_size.height,
-			};
+			struct wlr_box content = rounded_frame_rect(tl);
 
 			if (tl->geometry.width <= 0 || tl->geometry.height <= 0)
 				continue;
