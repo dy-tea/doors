@@ -3,6 +3,7 @@
 #include "output/output.h"
 #include "server.h"
 #include "surface.h"
+#include "view.h"
 #include <pixman.h>
 #include <stdlib.h>
 #include <string.h>
@@ -210,6 +211,11 @@ void surface_set_border_radius(struct wlr_scene_tree *scene_tree,
 			(*rounded)->corner_mask_node = wlr_scene_buffer_create(scene_tree, NULL);
 			if ((*rounded)->corner_mask_node) {
 				wlr_scene_node_place_above(&(*rounded)->corner_mask_node->node, &content_tree->node);
+
+				if (node != NULL && node->client != NULL && node->client->view != NULL &&
+					node->client->view->decoration_tree != NULL)
+					wlr_scene_node_place_above(&(*rounded)->corner_mask_node->node,
+						&node->client->view->decoration_tree->node);
 
 				if (border_tree)
 					wlr_scene_node_place_below(&(*rounded)->corner_mask_node->node, &border_tree->node);
