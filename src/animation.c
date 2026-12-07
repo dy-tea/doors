@@ -949,6 +949,10 @@ bool animation_apply_geometry_from(node_t *node, struct wlr_scene_tree *scene_tr
 	if (!node || !scene_tree)
 		return false;
 
+	animation_entry_t *slide = find_animation(node);
+	if (slide && slide->kind == ANIM_KIND_WORKSPACE_SLIDE && slide->slide_out)
+		return true;
+
 	// if the size changes, delegate to the resize animation system
 	if ((from.width != target.width || from.height != target.height) && node->client &&
 			node->client->view && from.width > 0 && from.height > 0) {
