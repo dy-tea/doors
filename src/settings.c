@@ -81,6 +81,11 @@ settings_t settings = {
 	.dim_strength = 0.1f,
 	.dim_color = {0.0f, 0.0f, 0.0f, 1.0f},
 
+	// opacity per window state
+	.active_opacity = 1.0f,
+	.inactive_opacity = 1.0f,
+	.fullscreen_opacity = 1.0f,
+
 	// animations
 	.enable_animations = false,
 	.workspace_anim_direction = WORKSPACE_ANIM_VERTICAL,

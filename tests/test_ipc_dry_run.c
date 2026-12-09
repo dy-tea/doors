@@ -137,6 +137,51 @@ static void test_dry_run_layer_rule(void) {
 	CHECK(reply[0] == '\x01');
 	CHECK(strstr(reply + 1, "Unknown layer rule option") != NULL);
 	CHECK(layer_rule_count() == before);
+
+	const char ignore_alpha[] = "--dry-run\0layer_rule\0-a\0waybar\0blur=on\0ignore_alpha=on\0";
+	n = exchange(ignore_alpha, sizeof(ignore_alpha) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+	CHECK(strstr(reply + 1, "would be added") != NULL);
+	CHECK(layer_rule_count() == before);
+}
+
+static void test_dry_run_rule_phase1(void) {
+	size_t before = rule_count();
+
+	const char msg[] = "--dry-run\0rule\0-a\0firefox\0"
+		"no_blur=on\0no_shadow=on\0no_anim=on\0no_initial_focus=on\0"
+		"stay_focused=on\0idle_inhibit=on\0no_close_for=250\0";
+	char reply[512];
+
+	size_t n = exchange(msg, sizeof(msg) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+	CHECK(strstr(reply + 1, "would be added") != NULL);
+	CHECK(rule_count() == before);
+}
+
+static void test_rule_phase1_merge(void) {
+	const char msg[] = "rule\0-a\0phase1app\0"
+		"no_blur=on\0idle_inhibit=on\0no_close_for=1000\0";
+	char reply[512];
+
+	size_t n = exchange(msg, sizeof(msg) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+
+	rule_consequence_t *rule = find_matching_rule("phase1app", NULL, NULL);
+	CHECK(rule != NULL);
+	if (!rule)
+		return;
+
+	CHECK(rule->has & RULE_TYPE_BLUR);
+	CHECK(!(rule->flags & RULE_TYPE_BLUR));
+	CHECK(rule->flags & RULE_TYPE_IDLE_INHIBIT);
+	CHECK(rule->has & RULE_TYPE_NO_CLOSE_FOR);
+	CHECK(rule->close_block_ms == 1000);
+
+	CHECK(find_matching_rule("other-app", NULL, NULL) == NULL);
 }
 
 static void test_query_layers(void) {
@@ -333,6 +378,8 @@ static void run_tests(void) {
 	test_dry_run_special_setting();
 	test_dry_run_special_value();
 	test_dry_run_rule();
+	test_dry_run_rule_phase1();
+	test_rule_phase1_merge();
 	test_dry_run_layer_rule();
 	test_query_layers();
 	test_dry_run_hotkey();

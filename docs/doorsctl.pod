@@ -315,6 +315,27 @@ C<doorsctl config dim_color [I<color>]>
 
 Sets the dim color (0.0-1.0). Defaults to C<0.0 0.0 0.0 1.0>.
 
+=item I<active_opacity>
+
+C<doorsctl config active_opacity [I<value>]>
+
+Opacity of the focused window, multiplied with the window's own opacity.
+(0.0-1.0). Defaults to C<1.0>.
+
+=item I<inactive_opacity>
+
+C<doorsctl config inactive_opacity [I<value>]>
+
+Opacity of unfocused windows, multiplied with the window's own opacity.
+(0.0-1.0). Defaults to C<1.0>.
+
+=item I<fullscreen_opacity>
+
+C<doorsctl config fullscreen_opacity [I<value>]>
+
+Opacity of fullscreen windows, multiplied with the window's own opacity.
+(0.0-1.0). Defaults to C<1.0>.
+
 =item I<normal_border_color>
 
 C<doorsctl config normal_border_color [I<color>]>
@@ -954,7 +975,8 @@ I<scroll_button_lock> makes the button a toggle.
 C<doorsctl layer_rule -a|--add I<namespace> [output=I<pattern>] [blur=on|off]
  [opacity=0-1] [animations_disable=on|off]
  [keyboard_interactivity=none|exclusive|on_demand]
- [layer=background|bottom|top|overlay] [block_out_from_screenshare=on|off]>
+ [layer=background|bottom|top|overlay] [block_out_from_screenshare=on|off]
+ [ignore_alpha=on|off]>
 
 C<doorsctl layer_rule -r|--remove I<index>>
 
@@ -966,9 +988,11 @@ Patterns accept C<exact:>, C<glob:>, C<regex:> and the C<i:> caseless prefix.
 
 Consequences are C<blur=on|off>, C<opacity=0-1>, C<animations_disable=on|off>,
 C<keyboard_interactivity=none|exclusive|on_demand>,
-C<layer=background|bottom|top|overlay>, and
-C<block_out_from_screenshare=on|off>. Rules apply when a layer surface is
-created. Blur also requires blur to be enabled.
+C<layer=background|bottom|top|overlay>,
+C<block_out_from_screenshare=on|off>, and C<ignore_alpha=on|off>. Rules apply
+when a layer surface is created. Blur also requires blur to be enabled.
+C<ignore_alpha> keeps the blur behind the opaque parts of the surface, so
+rounded or transparent panels do not blur outside their content.
 
 =item layout
 
@@ -1578,7 +1602,27 @@ C<doorsctl rule -r|--remove I<index>>
 C<doorsctl rule -l|--list>
 
 Manage window rules. Match fields accept C<exact:>, C<glob:> and C<regex:>
-prefixes, plus C<i:> for caseless matching.
+prefixes, plus C<i:> for caseless matching. Rules are appended and the last
+matching rule wins.
+
+The consequences that take a value are C<desktop=I<name>>, C<monitor=I<name>>,
+C<state=tiled|floating|pseudo_tiled|fullscreen>, C<opacity=0-1>,
+C<border_radius=I<px>>, C<render_unfocused_fps=I<n>>,
+C<scroller_proportion=0-1>, C<scroller_proportion_single=0-1>, and
+C<no_close_for=I<ms>>. C<no_close_for> ignores close requests for I<ms>
+milliseconds after the window opens.
+
+The consequences that take C<on|off> are C<follow>, C<focus>, C<manage>,
+C<locked>, C<hidden>, C<maximized>, C<minimized>, C<sticky>, C<blur>,
+C<mica>, C<acrylic>, C<shadow>, C<block_out_from_screenshare>,
+C<allow_tearing>, C<shortcuts_inhibitor>, C<animations_disable>,
+C<no_dim>, C<no_initial_focus>, C<stay_focused>, and C<idle_inhibit>.
+
+C<no_anim>, C<no_blur> and C<no_shadow> are the inverse of
+C<animations_disable>, C<blur> and C<shadow>. C<no_initial_focus> opens the
+window without giving it focus. C<stay_focused> keeps the window focused when
+another window asks for activation. C<idle_inhibit> keeps idle and DPMS from
+running while the window is visible.
 
 =item scratchpad
 

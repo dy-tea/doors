@@ -1,3 +1,4 @@
+#include "client.h"
 #include "ipc/args.h"
 #include "layout/layout.h"
 #include "macros.h"
@@ -181,6 +182,15 @@ bool list_rules(char *buf, size_t buf_size) {
 				r->consequence.flags & RULE_TYPE_ANIM_DISABLE ? "on" : "off");
 		if (r->consequence.has & RULE_TYPE_NO_DIM)
 			ipc_buff(&b, "no_dim=%s ", r->consequence.flags & RULE_TYPE_NO_DIM ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_NO_INITIAL_FOCUS)
+			ipc_buff(&b, "no_initial_focus=%s ",
+				r->consequence.flags & RULE_TYPE_NO_INITIAL_FOCUS ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_STAY_FOCUSED)
+			ipc_buff(&b, "stay_focused=%s ", r->consequence.flags & RULE_TYPE_STAY_FOCUSED ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_IDLE_INHIBIT)
+			ipc_buff(&b, "idle_inhibit=%s ", r->consequence.flags & RULE_TYPE_IDLE_INHIBIT ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_NO_CLOSE_FOR)
+			ipc_buff(&b, "no_close_for=%d ", r->consequence.close_block_ms);
 		if (r->consequence.has & RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE)
 			ipc_buff(&b, "block_out_from_screenshare=%s ",
 				r->consequence.flags & RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE ? "on" : "off");
@@ -446,6 +456,8 @@ rule_consequence_t *find_matching_rule(const char *app_id, const char *title, co
 				merged.opacity = r->consequence.opacity;
 			if (bits & RULE_TYPE_RENDER_UNFOCUSED_FPS)
 				merged.render_unfocused_fps = r->consequence.render_unfocused_fps;
+			if (bits & RULE_TYPE_NO_CLOSE_FOR)
+				merged.close_block_ms = r->consequence.close_block_ms;
 
 			if (r->match.one_shot)
 				remove_rule(r);
@@ -507,6 +519,21 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 	if (rule->has & RULE_TYPE_NO_DIM)
 		client->flags.no_dim = rule_flag(rule, RULE_TYPE_NO_DIM);
 
+	if (rule->has & RULE_TYPE_NO_INITIAL_FOCUS)
+		client->flags.no_initial_focus = rule_flag(rule, RULE_TYPE_NO_INITIAL_FOCUS);
+
+	if (rule->has & RULE_TYPE_STAY_FOCUSED)
+		client->flags.stay_focused = rule_flag(rule, RULE_TYPE_STAY_FOCUSED);
+
+	if (rule->has & RULE_TYPE_IDLE_INHIBIT)
+		client->flags.idle_inhibit = rule_flag(rule, RULE_TYPE_IDLE_INHIBIT);
+
+	if (rule->has & RULE_TYPE_NO_CLOSE_FOR) {
+		client->close_block_ms = rule->close_block_ms;
+		client->close_block_until_ms = rule->close_block_ms > 0 ? client_now_ms() +
+			(uint64_t)rule->close_block_ms : 0;
+	}
+
 	if (rule->has & RULE_TYPE_SHADOW) {
 		client->flags.shadow = rule_flag(rule, RULE_TYPE_SHADOW);
 		client->shadow_size = settings.shadow_size;
@@ -536,7 +563,7 @@ void rule_apply_view_consequence(const view_t *view, const rule_consequence_t *r
 	if (rule->has & RULE_TYPE_SHADOW)
 		surface_client_set_shadow(view->client, rule_flag(rule, RULE_TYPE_SHADOW));
 	if (rule->has & RULE_TYPE_OPACITY)
-		surface_set_opacity(&view->scene_tree->node, rule->opacity);
+		surface_set_opacity(&view->scene_tree->node, client_effective_opacity(view->client));
 }
 
 void rule_init(void) {

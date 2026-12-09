@@ -1,9 +1,11 @@
 #include "client.h"
 #include "server.h"
+#include "settings.h"
 #include "tree.h"
 #include "types.h"
 #include "view.h"
 #include <string.h>
+#include <time.h>
 
 struct wlr_scene_tree *client_get_scene_tree(const client_t *client) {
 	return client && client->view ? client->view->scene_tree : NULL;
@@ -39,6 +41,40 @@ surface_shadow_t **client_shadow_slot(const client_t *client) {
 
 bool client_is_mapped(const client_t *client) {
 	return client && client->view && client->view->mapped;
+}
+
+uint64_t client_now_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+float client_effective_opacity(const client_t *client) {
+	if (client == NULL)
+		return 1.0f;
+
+	float opacity = client->opacity;
+
+	if (client->state == STATE_FULLSCREEN)
+		opacity *= settings.fullscreen_opacity;
+
+	const node_t *n = client->view ? client->view->node : NULL;
+	const bool focused = n && n->desktop && n->output && n->output->desk == n->desktop &&
+		n->desktop->focus == n;
+	opacity *= focused ? settings.active_opacity : settings.inactive_opacity;
+
+	if (opacity < 0.0f)
+		opacity = 0.0f;
+	if (opacity > 1.0f)
+		opacity = 1.0f;
+	return opacity;
+}
+
+bool client_close_blocked(const client_t *client) {
+	if (client == NULL || client->close_block_until_ms == 0)
+		return false;
+
+	return client_now_ms() < client->close_block_until_ms;
 }
 
 struct wlr_surface *client_wlr_surface(const client_t *client) {

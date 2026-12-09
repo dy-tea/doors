@@ -1,4 +1,5 @@
 #include "animation.h"
+#include "client.h"
 #include "decoration.h"
 #include "dim.h"
 #include "effects/effects.h"
@@ -256,6 +257,8 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 	bool should_focus = true;
 	if (rule) {
 		if (rule->has & RULE_TYPE_FOCUS && !(rule->flags & RULE_TYPE_FOCUS))
+			should_focus = false;
+		if (rule->has & RULE_TYPE_NO_INITIAL_FOCUS && rule_flag(rule, RULE_TYPE_NO_INITIAL_FOCUS))
 			should_focus = false;
 	}
 
@@ -666,7 +669,8 @@ void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 
 	// update opacity
 	if (toplevel->view.client && !animation_is_opacity_fading(&toplevel->view))
-		surface_set_opacity(&toplevel->view.scene_tree->node, toplevel->view.client->opacity);
+		surface_set_opacity(&toplevel->view.scene_tree->node,
+			client_effective_opacity(toplevel->view.client));
 
 	if (toplevel->view.node && toplevel->view.node->output)
 		output_schedule_frame(toplevel->view.node->output);

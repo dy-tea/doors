@@ -87,6 +87,12 @@ static void test_bind_flags(void) {
 	CHECK(flags == (BINDF_RELEASE | BINDF_LOCKED));
 	CHECK(parse_bind_flags("non_consuming", &flags));
 	CHECK(flags == BINDF_NON_CONSUMING);
+	CHECK(parse_bind_flags("transparent", &flags));
+	CHECK(flags == BINDF_NON_CONSUMING);
+	CHECK(parse_bind_flags("dont_inhibit, long_press", &flags));
+	CHECK(flags == (BINDF_DONT_INHIBIT | BINDF_LONG_PRESS));
+	CHECK(!parse_bind_flags("long_press, release", &flags));
+	CHECK(!parse_bind_flags("long_press, repeat", &flags));
 	CHECK(!parse_bind_flags("release, nonsense", &flags));
 
 	char buf[128];

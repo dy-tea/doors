@@ -1,3 +1,5 @@
+#include "animation.h"
+#include "client.h"
 #include "config_internal.h"
 #include "decoration.h"
 #include "dim.h"
@@ -14,7 +16,9 @@
 #include "settings.h"
 #include "settings_enum.h"
 #include "str.h"
+#include "surface.h"
 #include "tabs.h"
+#include "tree.h"
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -96,6 +100,25 @@ static void on_enable_maximize(void) {
 	xdg_toplevel_refresh_capabilities();
 }
 
+static void on_opacity(void) {
+	output_t *m;
+	wl_list_for_each(m, &mon_list, link) {
+		desktop_t *d = m->desk;
+		while (d) {
+			if (d->root) {
+				FOR_EACH_LEAF(n, d->root) {
+					if (n->client && n->client->view && !animation_is_opacity_fading(n->client->view)) {
+						surface_set_opacity(&n->client->view->scene_tree->node, client_effective_opacity(n->client));
+					}
+				}
+			}
+			if (d->link.next == &m->desk_list)
+				break;
+			d = wl_container_of(d->link.next, d, link);
+		}
+	}
+}
+
 static void on_dim(void) {
 	dim_update();
 	output_t *m;
@@ -158,6 +181,11 @@ const setting_t settings_table[] = {
 	B("dim_below", NULL, settings.dim_below, 0, on_dim),
 	F("dim_strength", NULL, settings.dim_strength, 0.0, 1.0, "%.3f\n", 0, on_dim),
 	C("dim_color", NULL, settings.dim_color, 0, on_dim),
+
+	/* opacity */
+	F("active_opacity", NULL, settings.active_opacity, 0.0, 1.0, "%.3f\n", 0, on_opacity),
+	F("inactive_opacity", NULL, settings.inactive_opacity, 0.0, 1.0, "%.3f\n", 0, on_opacity),
+	F("fullscreen_opacity", NULL, settings.fullscreen_opacity, 0.0, 1.0, "%.3f\n", 0, on_opacity),
 
 	/* borders */
 	S("normal_border_color", NULL, settings.normal_border_color, sizeof(settings.normal_border_color),

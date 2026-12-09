@@ -174,6 +174,11 @@ typedef struct {
 	float dim_strength;
 	float dim_color[4];
 
+	// opacity per window state
+	float active_opacity;
+	float inactive_opacity;
+	float fullscreen_opacity;
+
 	// animations
 	bool enable_animations;
 	workspace_anim_direction_t workspace_anim_direction;

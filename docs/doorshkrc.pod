@@ -134,6 +134,12 @@ combination. They control how the binding is triggered:
 
 Common flags include C<release> (trigger on key release), C<repeat>
 (allow auto-repeat) and C<non_consuming> (do not consume the key event).
+C<transparent> is another name for C<non_consuming>.
+
+C<long_press> runs the binding only after the key is held for 500 ms, and
+skips it when the key is released earlier. C<dont_inhibit> runs the binding
+even while a client holds a keyboard shortcuts inhibitor, which is useful for
+a break-out key in a virtual machine or a game.
 
 =head1 SUBMAPS
 

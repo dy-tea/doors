@@ -1,4 +1,5 @@
 #include "animation.h"
+#include "client.h"
 #include "effects/backend.h"
 #include "input/cursor.h"
 #include "input/input_method.h"
@@ -441,7 +442,7 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 	// update opacity
 	if (xwayland_toplevel->view.client && xwayland_toplevel->view.scene_tree)
 		surface_set_opacity(&xwayland_toplevel->view.scene_tree->node,
-			xwayland_toplevel->view.client->opacity);
+			client_effective_opacity(xwayland_toplevel->view.client));
 
 	if (xwayland_toplevel->view.node && xwayland_toplevel->view.node->output)
 		output_schedule_frame(xwayland_toplevel->view.node->output);
@@ -536,6 +537,8 @@ static void handle_map(struct wl_listener *listener, void *data) {
 
 	bool should_focus = true;
 	if (rule && rule->has & RULE_TYPE_FOCUS && !(rule->flags & RULE_TYPE_FOCUS))
+		should_focus = false;
+	if (rule && rule->has & RULE_TYPE_NO_INITIAL_FOCUS && rule_flag(rule, RULE_TYPE_NO_INITIAL_FOCUS))
 		should_focus = false;
 
 	desktop_t *target_desktop = d;

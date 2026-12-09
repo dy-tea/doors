@@ -25,8 +25,43 @@ static const str_pair_t rule_flag_names[] = {
 	{"shortcuts_inhibitor", RULE_TYPE_SHORTCUTS_INHIBITOR},
 	{"animations_disable", RULE_TYPE_ANIM_DISABLE},
 	{"no_dim", RULE_TYPE_NO_DIM},
+	{"no_initial_focus", RULE_TYPE_NO_INITIAL_FOCUS},
+	{"stay_focused", RULE_TYPE_STAY_FOCUSED},
+	{"idle_inhibit", RULE_TYPE_IDLE_INHIBIT},
 	IPC_ENUM_END,
 };
+
+// these names clear their flag when the value is on, and set it when off
+static const str_pair_t rule_inverted_flag_names[] = {
+	{"no_blur", RULE_TYPE_BLUR},
+	{"no_shadow", RULE_TYPE_SHADOW},
+	{"no_anim", RULE_TYPE_ANIM_DISABLE},
+	IPC_ENUM_END,
+};
+
+static bool rule_clear_flag(ipc_args_t *a, rule_t *r, const char *arg, bool *ok) {
+	*ok = true;
+
+	for (const str_pair_t *e = rule_inverted_flag_names; e->name; e++) {
+		const char *value;
+		if (!parse_kv_named(arg, e->name, &value))
+			continue;
+
+		long on;
+		if (!ipc_enum_names(a, e->name, value, parse_bool_values, &on)) {
+			*ok = false;
+			return true;
+		}
+
+		if (on)
+			r->consequence.flags &= ~e->value;
+		else
+			r->consequence.flags |= e->value;
+		r->consequence.has |= e->value;
+		return true;
+	}
+	return false;
+}
 
 static const str_pair_t rule_state_names[] = {
 	{"tiled", STATE_TILED},
@@ -38,6 +73,10 @@ static const str_pair_t rule_state_names[] = {
 
 static bool rule_apply_flag(ipc_args_t *a, rule_t *r, const char *arg, bool *ok) {
 	*ok = true;
+
+	// the no_* aliases offer the inverse of an existing flag
+	if (rule_clear_flag(a, r, arg, ok))
+		return true;
 
 	for (const str_pair_t *e = rule_flag_names; e->name; e++) {
 		const char *value;
@@ -115,6 +154,15 @@ static bool rule_apply_key(ipc_args_t *a, rule_t *r, const char *arg) {
 
 		r->consequence.border_radius = v;
 		r->consequence.has |= RULE_TYPE_BORDER_RADIUS;
+		return true;
+	}
+	if (parse_kv_named(arg, "no_close_for", &value)) {
+		int v;
+		if (!ipc_int_str(a, value, "no_close_for", 0, INT_MAX, &v))
+			return false;
+
+		r->consequence.close_block_ms = v;
+		r->consequence.has |= RULE_TYPE_NO_CLOSE_FOR;
 		return true;
 	}
 	if (parse_kv_named(arg, "render_unfocused_fps", &value)) {

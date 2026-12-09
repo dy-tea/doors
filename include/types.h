@@ -76,6 +76,9 @@ typedef struct {
 	uint32_t allow_tearing_from_rule : 1;
 	uint32_t anim_disabled : 1;
 	uint32_t no_dim : 1;
+	uint32_t no_initial_focus : 1;
+	uint32_t stay_focused : 1;
+	uint32_t idle_inhibit : 1;
 } client_flags_t;
 
 struct client_t {
@@ -105,6 +108,9 @@ struct client_t {
 
 	client_flags_t flags;
 	client_layer_t layer;
+
+	int close_block_ms;
+	uint64_t close_block_until_ms;
 
 	struct wlr_box content_rectangle;
 };

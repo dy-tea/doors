@@ -113,6 +113,9 @@ bool list_layer_rules(char *buf, size_t buf_size) {
 		if (r->consequence.has & LAYER_RULE_BLOCK_OUT_FROM_SCREENSHARE)
 			ipc_buff(&b, "block_out_from_screenshare=%s ", layer_rule_flag(&r->consequence,
 				LAYER_RULE_BLOCK_OUT_FROM_SCREENSHARE) ? "on" : "off");
+		if (r->consequence.has & LAYER_RULE_IGNORE_ALPHA)
+			ipc_buff(&b, "ignore_alpha=%s ", layer_rule_flag(&r->consequence,
+				LAYER_RULE_IGNORE_ALPHA) ? "on" : "off");
 
 		ipc_buff(&b, "\n");
 		idx++;

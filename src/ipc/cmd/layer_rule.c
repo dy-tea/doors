@@ -24,6 +24,7 @@ static const str_pair_t layer_rule_flag_names[] = {
 	{"blur", LAYER_RULE_BLUR},
 	{"animations_disable", LAYER_RULE_ANIMATIONS_DISABLE},
 	{"block_out_from_screenshare", LAYER_RULE_BLOCK_OUT_FROM_SCREENSHARE},
+	{"ignore_alpha", LAYER_RULE_IGNORE_ALPHA},
 	IPC_ENUM_END,
 };
 
@@ -177,7 +178,8 @@ const ipc_sub_t layer_rule_subs[] = {
 	IPC_SUB("-a", "--add", "layer_rule -a|--add <namespace> [output=<pattern>] "
 		"[blur=on|off] [opacity=0-1] [animations_disable=on|off] "
 		"[keyboard_interactivity=none|exclusive|on_demand] "
-		"[layer=background|bottom|top|overlay] [block_out_from_screenshare=on|off]", layer_rule_add),
+		"[layer=background|bottom|top|overlay] [block_out_from_screenshare=on|off] "
+		"[ignore_alpha=on|off]", layer_rule_add),
 	IPC_SUB("-r", "--remove", "layer_rule -r|--remove <index>", layer_rule_remove),
 	IPC_SUB("-l", "--list", "layer_rule -l|--list", layer_rule_show_list),
 	IPC_SUB_END,

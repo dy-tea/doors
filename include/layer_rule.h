@@ -18,6 +18,7 @@ typedef enum {
 	LAYER_RULE_KEYBOARD_INTERACTIVITY = 1 << 3,
 	LAYER_RULE_LAYER = 1 << 4,
 	LAYER_RULE_BLOCK_OUT_FROM_SCREENSHARE = 1 << 5,
+	LAYER_RULE_IGNORE_ALPHA = 1 << 6,
 } layer_rule_type_t;
 
 typedef struct {

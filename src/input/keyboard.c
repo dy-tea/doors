@@ -97,8 +97,20 @@ keyboard_t *keyboard_create(struct wlr_input_device *device) {
 }
 
 static void schedule_bind_repeat(const keybind_t *kb, keyboard_t *keyboard);
+static void arm_long_press(const keybind_t *kb, uint32_t keycode, xkb_keysym_t keysym);
+static void cancel_long_press(void);
 static bool bind_may_execute(const keybind_t *kb);
 static keybind_t *find_catchall_bind(submap_t *sm);
+
+typedef struct long_press_state {
+	keybind_t kb; // copy
+	uint32_t keycode;
+	xkb_keysym_t keysym;
+	struct wl_event_source *source;
+	bool active;
+} long_press_state_t;
+
+static long_press_state_t long_press = {0};
 
 void keyboard_modifiers(struct wl_listener *listener, void *data) {
 	(void)data;
@@ -127,6 +139,11 @@ void keyboard_key(struct wl_listener *listener, void *data) {
 	idle_power_notify_activity();
 	cancel_bind_repeat();
 
+	// releasing the key before the timer ends skips a long press bind
+	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED && long_press.active &&
+		long_press.keycode == event->keycode)
+		cancel_long_press();
+
 	// get keysym
 	const uint32_t keycode = event->keycode + 8;
 	const xkb_keysym_t *syms;
@@ -146,6 +163,21 @@ void keyboard_key(struct wl_listener *listener, void *data) {
 				shortcuts_inhibited = true;
 				break;
 			}
+		}
+	}
+
+	// dont_inhibit binds stay reachable while a client holds a shortcuts inhibitor
+	if (shortcuts_inhibited && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		keybind_t *kb = find_keybind(modifiers, XKB_KEY_NoSymbol, event->keycode, true, true);
+		if ((!kb || !(kb->flags & BINDF_DONT_INHIBIT)) && nsyms > 0)
+			kb = find_keybind(modifiers, syms[0], 0, false, true);
+
+		if (kb && (kb->flags & BINDF_DONT_INHIBIT) && bind_may_execute(kb)) {
+			if (kb->flags & BINDF_LONG_PRESS)
+				arm_long_press(kb, event->keycode, nsyms > 0 ? syms[0] : XKB_KEY_NoSymbol);
+			else
+				execute_keybind(kb);
+			handled = true;
 		}
 	}
 
@@ -266,6 +298,55 @@ typedef struct bind_repeat_state {
 static bind_repeat_state_t bind_repeat = {0};
 static struct wl_event_source *bind_repeat_source = NULL;
 
+// long_press binds run after the key was held for LONG_PRESS_MS
+#define LONG_PRESS_MS 500
+
+static void cancel_long_press(void) {
+	if (long_press.source) {
+		wl_event_source_remove(long_press.source);
+		long_press.source = NULL;
+	}
+	if (long_press.active)
+		keybind_free(&long_press.kb);
+	long_press.active = false;
+	long_press.keycode = 0;
+	long_press.keysym = XKB_KEY_NoSymbol;
+}
+
+static int long_press_timer(void *data) {
+	(void)data;
+	if (!long_press.active)
+		return 0;
+
+	execute_keybind(&long_press.kb);
+	keybind_free(&long_press.kb);
+	long_press.active = false;
+	return 0;
+}
+
+static void arm_long_press(const keybind_t *kb, const uint32_t keycode, const xkb_keysym_t keysym) {
+	cancel_long_press();
+	cancel_bind_repeat();
+
+	keybind_copy(&long_press.kb, kb);
+	long_press.keycode = keycode;
+	long_press.keysym = keysym;
+	long_press.active = true;
+
+	if (!long_press.source) {
+		struct wl_event_loop *loop = wl_display_get_event_loop(server.wl_display);
+		long_press.source = wl_event_loop_add_timer(loop, long_press_timer, NULL);
+		if (!long_press.source) {
+			wlr_log(WLR_ERROR, "Failed to create long press timer");
+			keybind_free(&long_press.kb);
+			long_press.active = false;
+			return;
+		}
+	}
+
+	wl_event_source_timer_update(long_press.source, LONG_PRESS_MS);
+}
+
 static bind_press_record_t *find_bind_press_record(const uint32_t keycode) {
 	for (int i = 0; i < MAX_BIND_PRESSES; i++)
 		if (bind_press_records[i].used && bind_press_records[i].keycode == keycode)
@@ -363,6 +444,7 @@ static void schedule_bind_repeat(const keybind_t *kb, keyboard_t *keyboard) {
 
 void bind_state_reset(void) {
 	cancel_bind_repeat();
+	cancel_long_press();
 	memset(bind_press_records, 0, sizeof(bind_press_records));
 }
 
@@ -376,6 +458,13 @@ static bind_event_result_t dispatch_bind_press(const uint32_t modifiers, const x
 
 	if (!bind_may_execute(kb)) {
 		result.consumed = true;
+		return result;
+	}
+
+	if (kb->flags & BINDF_LONG_PRESS) {
+		arm_long_press(kb, keycode, keysym);
+		result.consumed = true;
+		result.forward = (kb->flags & BINDF_NON_CONSUMING) != 0;
 		return result;
 	}
 
@@ -422,6 +511,11 @@ bind_event_result_t handle_keybind_raw(const uint32_t modifiers, const uint32_t 
 	keysym_at_press = r->keysym;
 	snprintf(submap_at_press, sizeof(submap_at_press), "%s", r->submap_at_press);
 	r->used = false;
+
+	// a long press bind that is released before its timer does not run
+	if (long_press.active && (long_press.keycode == keycode || (long_press.keysym != XKB_KEY_NoSymbol &&
+		long_press.keysym == keysym_at_press)))
+		cancel_long_press();
 
 	keybind_t *kb = find_release_bind(mods_at_press, keysym_at_press, keycode, submap_at_press);
 	if (!kb)

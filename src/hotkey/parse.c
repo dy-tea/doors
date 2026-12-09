@@ -103,7 +103,10 @@ static const str_pair_t bind_flag_names[] = {
 	{"release", BINDF_RELEASE},
 	{"repeat", BINDF_REPEAT},
 	{"non_consuming", BINDF_NON_CONSUMING},
+	{"transparent", BINDF_NON_CONSUMING},
 	{"ignore_mods", BINDF_IGNORE_MODS},
+	{"dont_inhibit", BINDF_DONT_INHIBIT},
+	{"long_press", BINDF_LONG_PRESS},
 	{"universal", BINDF_SUBMAP_UNIVERSAL},
 	{"submap_universal", BINDF_SUBMAP_UNIVERSAL},
 	{"catch_all", BINDF_CATCH_ALL},
@@ -132,6 +135,11 @@ bool parse_bind_flags(const char *str, uint32_t *out_flags) {
 			wlr_log(WLR_ERROR, "Unknown bind flag '%s'", tokens[i]);
 			ok = false;
 		}
+	}
+
+	if (ok && (flags & BINDF_LONG_PRESS) && (flags & (BINDF_RELEASE | BINDF_REPEAT))) {
+		wlr_log(WLR_ERROR, "long_press cannot be combined with release or repeat");
+		ok = false;
 	}
 
 	if (ok && out_flags)

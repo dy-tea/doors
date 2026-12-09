@@ -1,3 +1,4 @@
+#include "animation.h"
 #include "borders.h"
 #include "client.h"
 #include "dim.h"
@@ -7,6 +8,7 @@
 #include "protocol/xwayland.h"
 #include "server.h"
 #include "settings.h"
+#include "surface.h"
 #include "tabs.h"
 #include "tree.h"
 #include "tree_focus.h"
@@ -110,8 +112,13 @@ static bool focus_node_impl(output_t *m, desktop_t *d, node_t *n, const bool giv
 				continue;
 
 			update_border_colors(node->client);
-			if (node->client->view != NULL)
+			if (node->client->view != NULL) {
 				decoration_view_update(node->client->view);
+				if (!animation_is_opacity_fading(node->client->view)) {
+					surface_set_opacity(&node->client->view->scene_tree->node,
+						client_effective_opacity(node->client));
+				}
+			}
 		}
 	}
 
@@ -143,6 +150,13 @@ bool focus_node(output_t *m, desktop_t *d, node_t *n) {
 }
 
 bool activate_node(output_t *m, desktop_t *d, node_t *n) {
+	// stay_focused keeps the current window on top of activation requests
+	if (d != NULL && d->focus != NULL && d->focus != n && d->focus->client != NULL &&
+			d->focus->client->flags.stay_focused) {
+		wlr_log(WLR_DEBUG, "Activation ignored, focused window has stay_focused=on");
+		return false;
+	}
+
 	if (settings.focus_on_activate == FOCUS_ON_ACTIVATE_FOCUS)
 		return focus_node_impl(m, d, n, true);
 

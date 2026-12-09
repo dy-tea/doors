@@ -1,6 +1,7 @@
 #include "macros.h"
 #include "protocol/idle.h"
 #include "server.h"
+#include "tree.h"
 #include "view.h"
 #include <stdbool.h>
 #include <stdlib.h>
@@ -34,6 +35,15 @@ bool idle_inhibitors_active(struct wlr_surface *sans) {
 		if (surface != sans && inhibitor_surface_is_presented(surface))
 			return true;
 	}
+
+	// windows with idle_inhibit=on keep the session awake while visible
+	view_t *view;
+	wl_list_for_each(view, &server.views, link) {
+		if (view->client && view->client->flags.idle_inhibit && view_is_ready(view) && view->node &&
+			!node_is_invisible(view->node))
+			return true;
+	}
+
 	return false;
 }
 

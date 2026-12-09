@@ -33,6 +33,20 @@ static bool layer_surface_rule_blur(const layer_surface_t *layer) {
 	return (layer->rule.has & LAYER_RULE_BLUR) && layer_rule_flag(&layer->rule, LAYER_RULE_BLUR);
 }
 
+static void layer_rule_clip_ignore_alpha(const layer_surface_t *layer, pixman_region32_t *region) {
+	if (layer == NULL || layer->layer_surface == NULL)
+		return;
+	if (!(layer->rule.has & LAYER_RULE_IGNORE_ALPHA) || !layer_rule_flag(&layer->rule,
+		LAYER_RULE_IGNORE_ALPHA))
+		return;
+
+	const pixman_region32_t *opaque = &layer->layer_surface->surface->opaque_region;
+	if (pixman_region32_empty(opaque))
+		return;
+
+	pixman_region32_intersect(region, region, opaque);
+}
+
 static enum zwlr_layer_surface_v1_keyboard_interactivity layer_keyboard_interactivity(const
 		layer_surface_t *layer) {
 	if (layer->rule.has & LAYER_RULE_KEYBOARD_INTERACTIVITY)
@@ -212,6 +226,7 @@ static void layer_surface_commit(struct wl_listener *listener, void *data) {
 			if (width > 0 && height > 0) {
 				pixman_region32_t region;
 				pixman_region32_init_rect(&region, 0, 0, width, height);
+				layer_rule_clip_ignore_alpha(layer, &region);
 				if (!pixman_region32_equal(&layer->blur_region, &region)) {
 					pixman_region32_copy(&layer->blur_region, &region);
 					layer->blur_region_dirty = true;
@@ -229,6 +244,8 @@ static void layer_surface_commit(struct wl_listener *listener, void *data) {
 		if (fx)
 			surface_blur_region_clip(&blur_region, &fx->blur_region, (int)layer_surface->current.actual_width,
 				(int)layer_surface->current.actual_height);
+
+		layer_rule_clip_ignore_alpha(layer, &blur_region);
 
 		bool wants_blur = fx && !pixman_region32_empty(&blur_region);
 		bool had_blur = blur_pool_count(&layer->blur_pool) > 0;

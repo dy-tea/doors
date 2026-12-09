@@ -228,8 +228,16 @@ void view_set_activated(view_t *view, const bool activated) {
 }
 
 void view_close(view_t *view) {
-	if (view)
-		view->impl->close(view);
+	if (view == NULL)
+		return;
+
+	if (view->client && client_close_blocked(view->client)) {
+		wlr_log(WLR_DEBUG, "Close blocked for %s for another %d ms",
+			view->client->app_id[0] ? view->client->app_id : "?", view->client->close_block_ms);
+		return;
+	}
+
+	view->impl->close(view);
 }
 
 void view_configure(view_t *view, const struct wlr_box rect) {

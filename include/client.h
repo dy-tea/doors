@@ -47,3 +47,12 @@ void client_connect_foreign_toplevel(client_t *client,
 	struct wlr_foreign_toplevel_handle_v1 *handle);
 void client_disconnect_foreign_toplevel(client_t *client);
 void client_send_activated(const client_t *client, bool activated);
+
+// opacity after the per-state settings are applied to the client's own opacity
+float client_effective_opacity(const client_t *client);
+
+// true while a RULE_TYPE_NO_CLOSE_FOR window refuses to close
+bool client_close_blocked(const client_t *client);
+
+// monotonic time in milliseconds
+uint64_t client_now_ms(void);
