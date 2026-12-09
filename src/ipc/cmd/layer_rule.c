@@ -25,6 +25,7 @@ static const str_pair_t layer_rule_flag_names[] = {
 	{"animations_disable", LAYER_RULE_ANIMATIONS_DISABLE},
 	{"block_out_from_screenshare", LAYER_RULE_BLOCK_OUT_FROM_SCREENSHARE},
 	{"ignore_alpha", LAYER_RULE_IGNORE_ALPHA},
+	{"dim_around", LAYER_RULE_DIM_AROUND},
 	IPC_ENUM_END,
 };
 
@@ -108,6 +109,16 @@ static void layer_rule_add(ipc_args_t *a) {
 			r->consequence.has |= LAYER_RULE_OPACITY;
 			continue;
 		}
+		if (parse_kv_named(arg, "order", &value)) {
+			int v;
+			if (!ipc_int_str(a, value, "order", -1000, 1000, &v)) {
+				free_layer_rule(r);
+				return;
+			}
+			r->consequence.order = v;
+			r->consequence.has |= LAYER_RULE_ORDER;
+			continue;
+		}
 		if (parse_kv_named(arg, "layer", &value)) {
 			long v;
 			if (!ipc_enum_names(a, "layer", value, layer_names, &v)) {
@@ -179,7 +190,7 @@ const ipc_sub_t layer_rule_subs[] = {
 		"[blur=on|off] [opacity=0-1] [animations_disable=on|off] "
 		"[keyboard_interactivity=none|exclusive|on_demand] "
 		"[layer=background|bottom|top|overlay] [block_out_from_screenshare=on|off] "
-		"[ignore_alpha=on|off]", layer_rule_add),
+		"[ignore_alpha=on|off] [dim_around=on|off] [order=N]", layer_rule_add),
 	IPC_SUB("-r", "--remove", "layer_rule -r|--remove <index>", layer_rule_remove),
 	IPC_SUB("-l", "--list", "layer_rule -l|--list", layer_rule_show_list),
 	IPC_SUB_END,

@@ -116,6 +116,11 @@ bool list_layer_rules(char *buf, size_t buf_size) {
 		if (r->consequence.has & LAYER_RULE_IGNORE_ALPHA)
 			ipc_buff(&b, "ignore_alpha=%s ", layer_rule_flag(&r->consequence,
 				LAYER_RULE_IGNORE_ALPHA) ? "on" : "off");
+		if (r->consequence.has & LAYER_RULE_DIM_AROUND)
+			ipc_buff(&b, "dim_around=%s ", layer_rule_flag(&r->consequence,
+				LAYER_RULE_DIM_AROUND) ? "on" : "off");
+		if (r->consequence.has & LAYER_RULE_ORDER)
+			ipc_buff(&b, "order=%d ", r->consequence.order);
 
 		ipc_buff(&b, "\n");
 		idx++;
@@ -148,6 +153,8 @@ layer_rule_consequence_t *find_matching_layer_rule(const char *namespace, const 
 			merged.layer = r->consequence.layer;
 		if (bits & LAYER_RULE_KEYBOARD_INTERACTIVITY)
 			merged.keyboard_interactivity = r->consequence.keyboard_interactivity;
+		if (bits & LAYER_RULE_ORDER)
+			merged.order = r->consequence.order;
 	}
 
 	return merged.has ? &merged : NULL;

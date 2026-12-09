@@ -21,6 +21,8 @@ void apply_layout(output_t *m, desktop_t *d, node_t *n, struct wlr_box rect,
 void render_leaf(const output_t *m, desktop_t *d, const node_t *n, struct wlr_box rect,
 	struct wlr_box root_rect, bool omit_window_gap);
 
+struct wlr_box node_apply_size_limits(const node_t *n, struct wlr_box r, struct wlr_box slot);
+
 unsigned int node_area(const node_t *n);
 
 // tiles in a subtree, counting empty leaves as tiles when asked

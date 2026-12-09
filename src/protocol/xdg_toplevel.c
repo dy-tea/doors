@@ -560,6 +560,19 @@ void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 			uint16_t min_h = state->min_height > 0 &&
 				state->min_height <= UINT16_MAX ? (uint16_t)state->min_height : 0;
 
+			if (toplevel->view.client != NULL) {
+				if (toplevel->view.client->rule_min_width > min_w)
+					min_w = toplevel->view.client->rule_min_width;
+				if (toplevel->view.client->rule_min_height > min_h)
+					min_h = toplevel->view.client->rule_min_height;
+
+				if (toplevel->view.node->constraints.max_width != toplevel->view.client->rule_max_width ||
+					toplevel->view.node->constraints.max_height != toplevel->view.client->rule_max_height)
+					constraints_changed = true;
+				toplevel->view.node->constraints.max_width = toplevel->view.client->rule_max_width;
+				toplevel->view.node->constraints.max_height = toplevel->view.client->rule_max_height;
+			}
+
 			if (min_w != toplevel->view.node->constraints.min_width) {
 				toplevel->view.node->constraints.min_width = min_w;
 				constraints_changed = true;

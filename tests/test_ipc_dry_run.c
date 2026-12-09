@@ -144,6 +144,19 @@ static void test_dry_run_layer_rule(void) {
 	CHECK(reply[0] == '\0');
 	CHECK(strstr(reply + 1, "would be added") != NULL);
 	CHECK(layer_rule_count() == before);
+
+	const char stacking[] = "--dry-run\0layer_rule\0-a\0waybar\0dim_around=on\0order=-5\0";
+	n = exchange(stacking, sizeof(stacking) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+	CHECK(strstr(reply + 1, "would be added") != NULL);
+	CHECK(layer_rule_count() == before);
+
+	const char bad_order[] = "--dry-run\0layer_rule\0-a\0waybar\0order=sideways\0";
+	n = exchange(bad_order, sizeof(bad_order) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\x01');
+	CHECK(layer_rule_count() == before);
 }
 
 static void test_dry_run_rule_phase1(void) {
@@ -151,7 +164,8 @@ static void test_dry_run_rule_phase1(void) {
 
 	const char msg[] = "--dry-run\0rule\0-a\0firefox\0"
 		"no_blur=on\0no_shadow=on\0no_anim=on\0no_initial_focus=on\0"
-		"stay_focused=on\0idle_inhibit=on\0no_close_for=250\0";
+		"stay_focused=on\0idle_inhibit=on\0no_close_for=250\0"
+		"min_size=400x300\0max_size=1200x900\0";
 	char reply[512];
 
 	size_t n = exchange(msg, sizeof(msg) - 1, reply, sizeof(reply));
@@ -163,7 +177,8 @@ static void test_dry_run_rule_phase1(void) {
 
 static void test_rule_phase1_merge(void) {
 	const char msg[] = "rule\0-a\0phase1app\0"
-		"no_blur=on\0idle_inhibit=on\0no_close_for=1000\0";
+		"no_blur=on\0idle_inhibit=on\0no_close_for=1000\0"
+		"min_size=400x300\0max_size=1200x900\0";
 	char reply[512];
 
 	size_t n = exchange(msg, sizeof(msg) - 1, reply, sizeof(reply));
@@ -180,6 +195,10 @@ static void test_rule_phase1_merge(void) {
 	CHECK(rule->flags & RULE_TYPE_IDLE_INHIBIT);
 	CHECK(rule->has & RULE_TYPE_NO_CLOSE_FOR);
 	CHECK(rule->close_block_ms == 1000);
+	CHECK(rule->has & RULE_TYPE_MIN_SIZE);
+	CHECK(rule->min_width == 400 && rule->min_height == 300);
+	CHECK(rule->has & RULE_TYPE_MAX_SIZE);
+	CHECK(rule->max_width == 1200 && rule->max_height == 900);
 
 	CHECK(find_matching_rule("other-app", NULL, NULL) == NULL);
 }

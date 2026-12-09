@@ -13,6 +13,37 @@ struct wlr_box desktop_usable_area(const output_t *m, const desktop_t *d) {
 	return m->usable_area;
 }
 
+struct wlr_box node_apply_size_limits(const node_t *n, const struct wlr_box r,
+		const struct wlr_box slot) {
+	struct wlr_box out = r;
+	if (n == NULL)
+		return out;
+
+	if (settings.respect_tiled_min_size && n->constraints.min_width > 0 &&
+			out.width < (int)n->constraints.min_width && slot.width > 0) {
+		out.x = slot.x + (slot.width - (int)n->constraints.min_width) / 2;
+		out.width = n->constraints.min_width;
+	}
+	if (settings.respect_tiled_min_size && n->constraints.min_height > 0 &&
+			out.height < (int)n->constraints.min_height && slot.height > 0) {
+		out.y = slot.y + (slot.height - (int)n->constraints.min_height) / 2;
+		out.height = n->constraints.min_height;
+	}
+
+	if (n->constraints.max_width > 0 && out.width > (int)n->constraints.max_width) {
+		if (slot.width > 0)
+			out.x = slot.x + (slot.width - (int)n->constraints.max_width) / 2;
+		out.width = n->constraints.max_width;
+	}
+	if (n->constraints.max_height > 0 && out.height > (int)n->constraints.max_height) {
+		if (slot.height > 0)
+			out.y = slot.y + (slot.height - (int)n->constraints.max_height) / 2;
+		out.height = n->constraints.max_height;
+	}
+
+	return out;
+}
+
 void render_leaf(const output_t *m, desktop_t *d, const node_t *n, const struct wlr_box rect,
 		const struct wlr_box root_rect, const bool omit_window_gap) {
 	if (n == NULL || n->client == NULL)
@@ -53,18 +84,9 @@ void render_leaf(const output_t *m, desktop_t *d, const node_t *n, const struct 
 			r.height = n->client->floating_rectangle.height;
 	}
 
-	// clamp up to constraints and center within the tile slot
-	if (settings.respect_tiled_min_size && use_centering) {
-		if (n->constraints.min_width > 0 && r.width < (int)n->constraints.min_width && slot.width > 0) {
-			r.x = slot.x + (slot.width - (int)n->constraints.min_width) / 2;
-			r.width = n->constraints.min_width;
-		}
-		if (n->constraints.min_height > 0 && r.height < (int)n->constraints.min_height &&
-				slot.height > 0) {
-			r.y = slot.y + (slot.height - (int)n->constraints.min_height) / 2;
-			r.height = n->constraints.min_height;
-		}
-	}
+	// clamp to the size limits and centre within the tile slot
+	if (use_centering)
+		r = node_apply_size_limits(n, r, slot);
 
 	if (r.width < MIN_RENDER_WIDTH)
 		r.width = MIN_RENDER_WIDTH;

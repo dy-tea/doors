@@ -29,6 +29,9 @@ typedef struct layer_surface_t {
 	bool blur_scene_hidden, blur_region_dirty;
 	pixman_region32_t blur_region;
 
+	// scrim drawn under the surface for dim_around rules
+	struct wlr_scene_rect *dim_scrim;
+
 	struct wl_listener new_popup;
 	struct wl_listener destroy;
 	struct wl_listener map;

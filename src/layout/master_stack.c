@@ -216,17 +216,7 @@ static void set_node_geom(node_t *n, struct wlr_box geom, output_t *m, desktop_t
 			r.height = MIN_RENDER_HEIGHT;
 	}
 
-	if (settings.respect_tiled_min_size) {
-		if (n->constraints.min_width > 0 && r.width < (int)n->constraints.min_width && geom.width > 0) {
-			r.x = geom.x + (geom.width - (int)n->constraints.min_width) / 2;
-			r.width = n->constraints.min_width;
-		}
-		if (n->constraints.min_height > 0 && r.height < (int)n->constraints.min_height &&
-				geom.height > 0) {
-			r.y = geom.y + (geom.height - (int)n->constraints.min_height) / 2;
-			r.height = n->constraints.min_height;
-		}
-	}
+	r = node_apply_size_limits(n, r, geom);
 
 	n->client->tiled_rectangle = r;
 	n->client->arranged_rectangle = r;

@@ -61,6 +61,82 @@ static enum zwlr_layer_shell_v1_layer layer_effective_layer(const layer_surface_
 	return layer->layer_surface->current.layer;
 }
 
+static int layer_order_value(const layer_surface_t *layer) {
+	if (layer->rule.has & LAYER_RULE_ORDER)
+		return layer->rule.order;
+	return 0;
+}
+
+static void layer_apply_order(output_t *output, const enum zwlr_layer_shell_v1_layer layer) {
+	struct wl_list *list = &output->layers[layer];
+	if (wl_list_empty(list))
+		return;
+
+	bool swapped = true;
+	while (swapped) {
+		swapped = false;
+		layer_surface_t *curr;
+		wl_list_for_each(curr, list, link) {
+			if (curr->link.next == list)
+				break;
+
+			layer_surface_t *next = wl_container_of(curr->link.next, next, link);
+			if (layer_order_value(curr) <= layer_order_value(next))
+				continue;
+
+			wl_list_remove(&curr->link);
+			wl_list_insert(&next->link, &curr->link);
+			swapped = true;
+			break;
+		}
+	}
+
+	layer_surface_t *l;
+	wl_list_for_each(l, list, link) {
+		if (l->scene_tree)
+			wlr_scene_node_raise_to_top(&l->scene_tree->node);
+	}
+}
+
+static void layer_dim_update(layer_surface_t *layer) {
+	if (layer == NULL || layer->dim_scrim == NULL || layer->output == NULL)
+		return;
+
+	wlr_scene_rect_set_size(layer->dim_scrim, layer->output->rectangle.width,
+		layer->output->rectangle.height);
+	wlr_scene_node_set_position(&layer->dim_scrim->node, layer->output->rectangle.x,
+		layer->output->rectangle.y);
+}
+
+static void layer_dim_create(layer_surface_t *layer) {
+	if (layer == NULL || layer->output == NULL || layer->scene_tree == NULL)
+		return;
+	if (!(layer->rule.has & LAYER_RULE_DIM_AROUND) || !layer_rule_flag(&layer->rule,
+		LAYER_RULE_DIM_AROUND))
+		return;
+
+	struct wlr_scene_tree *parent = layer->scene_tree->node.parent;
+	if (parent == NULL)
+		return;
+
+	const float alpha = settings.dim_color[3] * settings.dim_strength;
+	const float color[4] = {
+		settings.dim_color[0] * alpha,
+		settings.dim_color[1] * alpha,
+		settings.dim_color[2] * alpha,
+		alpha,
+	};
+
+	layer->dim_scrim = wlr_scene_rect_create(parent, layer->output->rectangle.width,
+		layer->output->rectangle.height, color);
+	if (layer->dim_scrim == NULL)
+		return;
+
+	wlr_scene_node_set_position(&layer->dim_scrim->node, layer->output->rectangle.x,
+		layer->output->rectangle.y);
+	wlr_scene_node_place_below(&layer->dim_scrim->node, &layer->scene_tree->node);
+}
+
 static void layer_surface_damage_output(layer_surface_t *layer) {
 	if (!layer || !layer->output)
 		return;
@@ -142,6 +218,11 @@ static void layer_surface_destroy(struct wl_listener *listener, void *data) {
 	free(layer->blur_pool.nodes);
 	layer->blur_pool.nodes = NULL;
 
+	if (layer->dim_scrim != NULL) {
+		wlr_scene_node_destroy(&layer->dim_scrim->node);
+		layer->dim_scrim = NULL;
+	}
+
 	arrange_layers(layer->output);
 	free(layer);
 }
@@ -204,7 +285,15 @@ static void layer_surface_commit(struct wl_listener *listener, void *data) {
 		wl_list_insert(&layer->output->layers[effective_layer], &layer->link);
 		wlr_scene_node_reparent(&layer->scene_layer->tree->node, output_shell_layer(layer->output,
 			effective_layer));
+
+		if (layer->dim_scrim != NULL) {
+			wlr_scene_node_reparent(&layer->dim_scrim->node, output_shell_layer(layer->output,
+				effective_layer));
+			wlr_scene_node_place_below(&layer->dim_scrim->node, &layer->scene_tree->node);
+		}
+
 		layer->layer = effective_layer;
+		layer_apply_order(layer->output, effective_layer);
 		needs_arrange = true;
 	}
 
@@ -263,6 +352,8 @@ static void layer_surface_commit(struct wl_listener *listener, void *data) {
 
 	if (!animation_is_layer_opacity_fading(layer))
 		surface_set_opacity(&layer->scene_tree->node, layer->opacity);
+
+	layer_dim_update(layer);
 
 	output_schedule_frame(layer->output);
 }
@@ -343,6 +434,9 @@ void handle_new_layer_surface(struct wl_listener *listener, void *data) {
 	wl_signal_add(&layer_surface->surface->events.commit, &layer->surface_commit);
 
 	wl_list_insert(&output->layers[layer->layer], &layer->link);
+
+	layer_dim_create(layer);
+	layer_apply_order(output, layer->layer);
 
 	// fractional scale
 	wlr_fractional_scale_v1_notify_scale(layer_surface->surface, layer->output->wlr_output->scale);

@@ -191,6 +191,10 @@ bool list_rules(char *buf, size_t buf_size) {
 			ipc_buff(&b, "idle_inhibit=%s ", r->consequence.flags & RULE_TYPE_IDLE_INHIBIT ? "on" : "off");
 		if (r->consequence.has & RULE_TYPE_NO_CLOSE_FOR)
 			ipc_buff(&b, "no_close_for=%d ", r->consequence.close_block_ms);
+		if (r->consequence.has & RULE_TYPE_MIN_SIZE)
+			ipc_buff(&b, "min_size=%dx%d ", r->consequence.min_width, r->consequence.min_height);
+		if (r->consequence.has & RULE_TYPE_MAX_SIZE)
+			ipc_buff(&b, "max_size=%dx%d ", r->consequence.max_width, r->consequence.max_height);
 		if (r->consequence.has & RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE)
 			ipc_buff(&b, "block_out_from_screenshare=%s ",
 				r->consequence.flags & RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE ? "on" : "off");
@@ -458,6 +462,14 @@ rule_consequence_t *find_matching_rule(const char *app_id, const char *title, co
 				merged.render_unfocused_fps = r->consequence.render_unfocused_fps;
 			if (bits & RULE_TYPE_NO_CLOSE_FOR)
 				merged.close_block_ms = r->consequence.close_block_ms;
+			if (bits & RULE_TYPE_MIN_SIZE) {
+				merged.min_width = r->consequence.min_width;
+				merged.min_height = r->consequence.min_height;
+			}
+			if (bits & RULE_TYPE_MAX_SIZE) {
+				merged.max_width = r->consequence.max_width;
+				merged.max_height = r->consequence.max_height;
+			}
 
 			if (r->match.one_shot)
 				remove_rule(r);
@@ -532,6 +544,22 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 		client->close_block_ms = rule->close_block_ms;
 		client->close_block_until_ms = rule->close_block_ms > 0 ? client_now_ms() +
 			(uint64_t)rule->close_block_ms : 0;
+	}
+
+	if (rule->has & RULE_TYPE_MIN_SIZE) {
+		client->rule_min_width = (uint16_t)rule->min_width;
+		client->rule_min_height = (uint16_t)rule->min_height;
+		if (node->constraints.min_width < (uint16_t)rule->min_width)
+			node->constraints.min_width = (uint16_t)rule->min_width;
+		if (node->constraints.min_height < (uint16_t)rule->min_height)
+			node->constraints.min_height = (uint16_t)rule->min_height;
+	}
+
+	if (rule->has & RULE_TYPE_MAX_SIZE) {
+		client->rule_max_width = (uint16_t)rule->max_width;
+		client->rule_max_height = (uint16_t)rule->max_height;
+		node->constraints.max_width = (uint16_t)rule->max_width;
+		node->constraints.max_height = (uint16_t)rule->max_height;
 	}
 
 	if (rule->has & RULE_TYPE_SHADOW) {

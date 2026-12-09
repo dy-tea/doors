@@ -39,7 +39,8 @@ typedef enum {
 	RULE_TYPE_STAY_FOCUSED = 1 << 26,
 	RULE_TYPE_IDLE_INHIBIT = 1 << 27,
 	RULE_TYPE_NO_CLOSE_FOR = 1 << 28,
-	RULE_TYPE_LAST = 1 << 29,
+	RULE_TYPE_MIN_SIZE = 1 << 29,
+	RULE_TYPE_MAX_SIZE = 1 << 30,
 } rule_type_t;
 
 typedef enum {
@@ -78,6 +79,8 @@ typedef struct {
 	float opacity;
 	int render_unfocused_fps;
 	int close_block_ms; // RULE_TYPE_NO_CLOSE_FOR, 0 disables the block
+	int min_width, min_height; // RULE_TYPE_MIN_SIZE
+	int max_width, max_height; // RULE_TYPE_MAX_SIZE
 } rule_consequence_t;
 
 static inline bool rule_flag(const rule_consequence_t *rule, rule_type_t flag) {

@@ -976,7 +976,7 @@ C<doorsctl layer_rule -a|--add I<namespace> [output=I<pattern>] [blur=on|off]
  [opacity=0-1] [animations_disable=on|off]
  [keyboard_interactivity=none|exclusive|on_demand]
  [layer=background|bottom|top|overlay] [block_out_from_screenshare=on|off]
- [ignore_alpha=on|off]>
+ [ignore_alpha=on|off] [dim_around=on|off] [order=N]>
 
 C<doorsctl layer_rule -r|--remove I<index>>
 
@@ -989,10 +989,13 @@ Patterns accept C<exact:>, C<glob:>, C<regex:> and the C<i:> caseless prefix.
 Consequences are C<blur=on|off>, C<opacity=0-1>, C<animations_disable=on|off>,
 C<keyboard_interactivity=none|exclusive|on_demand>,
 C<layer=background|bottom|top|overlay>,
-C<block_out_from_screenshare=on|off>, and C<ignore_alpha=on|off>. Rules apply
-when a layer surface is created. Blur also requires blur to be enabled.
-C<ignore_alpha> keeps the blur behind the opaque parts of the surface, so
-rounded or transparent panels do not blur outside their content.
+C<block_out_from_screenshare=on|off>, C<ignore_alpha=on|off>,
+C<dim_around=on|off>, and C<order=I<n>>. Rules apply when a layer surface is
+created. Blur also requires blur to be enabled. C<ignore_alpha> keeps the blur
+behind the opaque parts of the surface, so rounded or transparent panels do
+not blur outside their content. C<dim_around> draws the dim colour around the
+surface. C<order> sets the stacking order among surfaces on the same layer;
+surfaces with a lower value are drawn first.
 
 =item layout
 
@@ -1608,9 +1611,11 @@ matching rule wins.
 The consequences that take a value are C<desktop=I<name>>, C<monitor=I<name>>,
 C<state=tiled|floating|pseudo_tiled|fullscreen>, C<opacity=0-1>,
 C<border_radius=I<px>>, C<render_unfocused_fps=I<n>>,
-C<scroller_proportion=0-1>, C<scroller_proportion_single=0-1>, and
-C<no_close_for=I<ms>>. C<no_close_for> ignores close requests for I<ms>
-milliseconds after the window opens.
+C<scroller_proportion=0-1>, C<scroller_proportion_single=0-1>,
+C<no_close_for=I<ms>>, C<min_size=WIDTHxHEIGHT>, and C<max_size=WIDTHxHEIGHT>.
+C<no_close_for> ignores close requests for I<ms> milliseconds after the window
+opens. C<min_size> and C<max_size> limit the tiled size of the window; the
+window is centred in its tile when the limit applies.
 
 The consequences that take C<on|off> are C<follow>, C<focus>, C<manage>,
 C<locked>, C<hidden>, C<maximized>, C<minimized>, C<sticky>, C<blur>,

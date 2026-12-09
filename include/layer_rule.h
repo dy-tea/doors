@@ -19,6 +19,8 @@ typedef enum {
 	LAYER_RULE_LAYER = 1 << 4,
 	LAYER_RULE_BLOCK_OUT_FROM_SCREENSHARE = 1 << 5,
 	LAYER_RULE_IGNORE_ALPHA = 1 << 6,
+	LAYER_RULE_ORDER = 1 << 7,
+	LAYER_RULE_DIM_AROUND = 1 << 8,
 } layer_rule_type_t;
 
 typedef struct {
@@ -27,6 +29,7 @@ typedef struct {
 
 	// non-boolean fields
 	float opacity;
+	int order;
 	enum zwlr_layer_shell_v1_layer layer;
 	enum zwlr_layer_surface_v1_keyboard_interactivity keyboard_interactivity;
 } layer_rule_consequence_t;

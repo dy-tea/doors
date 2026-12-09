@@ -72,10 +72,12 @@ static void test_merge_and_override(void) {
 	CHECK(second != NULL);
 	second->consequence.opacity = 0.8f;
 	second->consequence.has |= LAYER_RULE_LAYER | LAYER_RULE_BLUR |
-		LAYER_RULE_BLOCK_OUT_FROM_SCREENSHARE | LAYER_RULE_IGNORE_ALPHA;
+		LAYER_RULE_BLOCK_OUT_FROM_SCREENSHARE | LAYER_RULE_IGNORE_ALPHA | LAYER_RULE_DIM_AROUND |
+		LAYER_RULE_ORDER;
 	second->consequence.layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
 	second->consequence.flags |= LAYER_RULE_BLUR | LAYER_RULE_BLOCK_OUT_FROM_SCREENSHARE |
-		LAYER_RULE_IGNORE_ALPHA;
+		LAYER_RULE_IGNORE_ALPHA | LAYER_RULE_DIM_AROUND;
+	second->consequence.order = 7;
 
 	layer_rule_consequence_t *m = find_matching_layer_rule("merge-test", "DP-1");
 	CHECK(m != NULL);
@@ -84,6 +86,8 @@ static void test_merge_and_override(void) {
 	CHECK(layer_rule_flag(m, LAYER_RULE_BLUR));
 	CHECK(layer_rule_flag(m, LAYER_RULE_BLOCK_OUT_FROM_SCREENSHARE));
 	CHECK(layer_rule_flag(m, LAYER_RULE_IGNORE_ALPHA));
+	CHECK(layer_rule_flag(m, LAYER_RULE_DIM_AROUND));
+	CHECK(m->order == 7);
 }
 
 static void test_remove_and_list(void) {
@@ -101,6 +105,8 @@ static void test_remove_and_list(void) {
 	CHECK(strstr(buf, "blur=on") != NULL);
 	CHECK(strstr(buf, "block_out_from_screenshare=on") != NULL);
 	CHECK(strstr(buf, "ignore_alpha=on") != NULL);
+	CHECK(strstr(buf, "dim_around=on") != NULL);
+	CHECK(strstr(buf, "order=7") != NULL);
 	CHECK(strstr(buf, "namespace=exact-bar") == NULL);
 
 	CHECK(!remove_layer_rule_by_index(999));

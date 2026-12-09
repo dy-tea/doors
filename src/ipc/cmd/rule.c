@@ -156,6 +156,28 @@ static bool rule_apply_key(ipc_args_t *a, rule_t *r, const char *arg) {
 		r->consequence.has |= RULE_TYPE_BORDER_RADIUS;
 		return true;
 	}
+	if (parse_kv_named(arg, "min_size", &value)) {
+		int w, h;
+		if (!parse_size(value, &w, &h) || w <= 0 || h <= 0) {
+			ipc_fail(a, "min_size: expected WIDTHxHEIGHT\n");
+			return false;
+		}
+		r->consequence.min_width = w;
+		r->consequence.min_height = h;
+		r->consequence.has |= RULE_TYPE_MIN_SIZE;
+		return true;
+	}
+	if (parse_kv_named(arg, "max_size", &value)) {
+		int w, h;
+		if (!parse_size(value, &w, &h) || w <= 0 || h <= 0) {
+			ipc_fail(a, "max_size: expected WIDTHxHEIGHT\n");
+			return false;
+		}
+		r->consequence.max_width = w;
+		r->consequence.max_height = h;
+		r->consequence.has |= RULE_TYPE_MAX_SIZE;
+		return true;
+	}
 	if (parse_kv_named(arg, "no_close_for", &value)) {
 		int v;
 		if (!ipc_int_str(a, value, "no_close_for", 0, INT_MAX, &v))

@@ -52,6 +52,7 @@ typedef enum {
 // structures
 typedef struct {
 	uint16_t min_width, min_height;
+	uint16_t max_width, max_height;
 } constraints_t;
 
 typedef struct {
@@ -111,6 +112,10 @@ struct client_t {
 
 	int close_block_ms;
 	uint64_t close_block_until_ms;
+
+	// RULE_TYPE_MIN_SIZE / RULE_TYPE_MAX_SIZE
+	uint16_t rule_min_width, rule_min_height;
+	uint16_t rule_max_width, rule_max_height;
 
 	struct wlr_box content_rectangle;
 };
