@@ -19,14 +19,19 @@ struct wlr_box node_apply_size_limits(const node_t *n, const struct wlr_box r,
 	if (n == NULL)
 		return out;
 
-	if (settings.respect_tiled_min_size && n->constraints.min_width > 0 &&
-			out.width < (int)n->constraints.min_width && slot.width > 0) {
-		out.x = slot.x + (slot.width - (int)n->constraints.min_width) / 2;
+	const bool min_w = settings.respect_tiled_min_size || (n->client != NULL &&
+		n->client->rule_min_width > 0);
+	const bool min_h = settings.respect_tiled_min_size || (n->client != NULL &&
+		n->client->rule_min_height > 0);
+
+	if (min_w && n->constraints.min_width > 0 && out.width < (int)n->constraints.min_width) {
+		if (slot.width > 0)
+			out.x = slot.x + (slot.width - (int)n->constraints.min_width) / 2;
 		out.width = n->constraints.min_width;
 	}
-	if (settings.respect_tiled_min_size && n->constraints.min_height > 0 &&
-			out.height < (int)n->constraints.min_height && slot.height > 0) {
-		out.y = slot.y + (slot.height - (int)n->constraints.min_height) / 2;
+	if (min_h && n->constraints.min_height > 0 && out.height < (int)n->constraints.min_height) {
+		if (slot.height > 0)
+			out.y = slot.y + (slot.height - (int)n->constraints.min_height) / 2;
 		out.height = n->constraints.min_height;
 	}
 

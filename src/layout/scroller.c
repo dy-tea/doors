@@ -759,6 +759,8 @@ static void scroller_apply_rects(scroller_state_t *s, output_t *m, const struct 
 			if (inner.height > outer.height)
 				inner.height = outer.height;
 
+			inner = node_apply_size_limits(node, inner, outer);
+
 			c->tiled_rectangle = inner;
 			c->arranged_rectangle = inner;
 			node_set_pending_rectangle(node, outer);

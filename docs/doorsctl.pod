@@ -167,7 +167,9 @@ desktop. Defaults to C<false>.
 
 C<doorsctl config respect_tiled_min_size [true|false]>
 
-When true, tiled windows will not go below their configured minimum size. Defaults
+When true, tiled windows will not go below the minimum size that the client
+reports. A C<min_size> rule always applies, whatever this setting says.
+Defaults
 to C<false>.
 
 =item I<focus_wrapping>
@@ -1614,8 +1616,10 @@ C<border_radius=I<px>>, C<render_unfocused_fps=I<n>>,
 C<scroller_proportion=0-1>, C<scroller_proportion_single=0-1>,
 C<no_close_for=I<ms>>, C<min_size=WIDTHxHEIGHT>, and C<max_size=WIDTHxHEIGHT>.
 C<no_close_for> ignores close requests for I<ms> milliseconds after the window
-opens. C<min_size> and C<max_size> limit the tiled size of the window; the
-window is centred in its tile when the limit applies.
+opens. C<min_size> and C<max_size> limit the size of the window on every
+layout, tiled and floating. A tiled window is centred in its tile when the
+limit applies. The C<respect_tiled_min_size> setting does not block a rule
+minimum.
 
 The consequences that take C<on|off> are C<follow>, C<focus>, C<manage>,
 C<locked>, C<hidden>, C<maximized>, C<minimized>, C<sticky>, C<blur>,

@@ -7,6 +7,7 @@
 #include "input/keyboard.h"
 #include "input/pointer.h"
 #include "input/tablet.h"
+#include "layout/floating.h"
 #include "layout/layout.h"
 #include "macros.h"
 #include "output/output.h"
@@ -420,6 +421,26 @@ static void process_cursor_resize(void) {
 		return;
 
 	client_t *c = view->node->client;
+
+	struct wlr_box frame = {
+		.x = new_left,
+		.y = new_top,
+		.width = new_width,
+		.height = new_height,
+	};
+	const struct wlr_box limited = float_frame_apply_limits(c, frame);
+	if (limited.width != frame.width && (server.resize_edges & WLR_EDGE_LEFT))
+		frame.x = new_right - limited.width;
+	if (limited.height != frame.height && (server.resize_edges & WLR_EDGE_TOP))
+		frame.y = new_bottom - limited.height;
+	frame.width = limited.width;
+	frame.height = limited.height;
+
+	new_left = frame.x;
+	new_top = frame.y;
+	new_width = frame.width;
+	new_height = frame.height;
+
 	c->floating_rectangle.x = new_left;
 	c->floating_rectangle.y = new_top;
 	c->floating_rectangle.width = new_width;

@@ -27,6 +27,7 @@ test_programs = {
 	'config-validate': 'test_config_validate.c',
 	'ipc-dry-run': 'test_ipc_dry_run.c',
 	'layer-rule': 'test_layer_rule.c',
+	'size-limits': 'test_size_limits.c',
 	'permission': 'test_permission.c',
 	'subscribe': 'test_subscribe.c',
 	'config-reset': 'test_config_reset.c',

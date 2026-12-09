@@ -22,6 +22,9 @@ void tile_node(output_t *m, desktop_t *d, node_t *n);
 // moves or resizes a floating toplevel
 void float_node_set_rect(node_t *n, struct wlr_box r);
 
+// holds a floating frame, which keeps its position, to the rule size limits
+struct wlr_box float_frame_apply_limits(const client_t *c, struct wlr_box frame);
+
 // pulls a floating toplevel back into view when it is left outside of its output
 void float_node_clamp(output_t *m, desktop_t *d, node_t *n);
 

@@ -6,6 +6,7 @@
 #include "input/cursor.h"
 #include "input/input_method.h"
 #include "ipc/ipc.h"
+#include "layout/floating.h"
 #include "layout/layout.h"
 #include "output/output.h"
 #include "protocol/popup.h"
@@ -158,12 +159,12 @@ static void xdg_toplevel_set_floating(xdg_toplevel_t *toplevel, node_t *n, outpu
 	const decoration_insets_t insets = decoration_insets_for(&toplevel->view);
 	const int frame_w = base_rect.width + insets.left + insets.right;
 	const int frame_h = base_rect.height + insets.top + insets.bottom;
-	n->client->floating_rectangle = (struct wlr_box){
+	n->client->floating_rectangle = float_frame_apply_limits(n->client, (struct wlr_box){
 		.x = mon_rect.x + (mon_rect.width - frame_w) / 2,
 		.y = mon_rect.y + (mon_rect.height - frame_h) / 2,
 		.width = frame_w,
 		.height = frame_h
-	};
+	});
 	wlr_scene_node_set_position(&toplevel->view.scene_tree->node, n->client->floating_rectangle.x,
 		n->client->floating_rectangle.y);
 	effects_dirty_corner_masks(output);
@@ -340,12 +341,12 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 		xdg_toplevel_set_floating(toplevel, n, target_output);
 	} else if (rule && rule->state == STATE_PSEUDO_TILED) {
 		struct wlr_box base_rect = view_to_xdg(n->client->view)->xdg_toplevel->base->geometry;
-		n->client->floating_rectangle = (struct wlr_box){
+		n->client->floating_rectangle = float_frame_apply_limits(n->client, (struct wlr_box){
 			.x = 0,
 			.y = 0,
 			.width = base_rect.width,
 			.height = base_rect.height
-		};
+		});
 		n->client->state = STATE_PSEUDO_TILED;
 	} else if (settings.auto_float_dialogs && toplevel->is_dialog) {
 		xdg_toplevel_set_floating(toplevel, n, target_output);

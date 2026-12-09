@@ -99,6 +99,35 @@ static struct wlr_box client_requested_frame(const client_t *c, const struct wlr
 	return client_add_frame(c, client_requested_size(c, area));
 }
 
+struct wlr_box float_frame_apply_limits(const client_t *c, struct wlr_box frame) {
+	if (c == NULL)
+		return frame;
+
+	if (c->rule_min_width > 0 || c->rule_min_height > 0) {
+		const struct wlr_box min = client_add_frame(c, (struct wlr_box){
+			.width = c->rule_min_width,
+			.height = c->rule_min_height,
+		});
+		if (c->rule_min_width > 0 && frame.width < min.width)
+			frame.width = min.width;
+		if (c->rule_min_height > 0 && frame.height < min.height)
+			frame.height = min.height;
+	}
+
+	if (c->rule_max_width > 0 || c->rule_max_height > 0) {
+		const struct wlr_box max = client_add_frame(c, (struct wlr_box){
+			.width = c->rule_max_width,
+			.height = c->rule_max_height,
+		});
+		if (c->rule_max_width > 0 && frame.width > max.width)
+			frame.width = max.width;
+		if (c->rule_max_height > 0 && frame.height > max.height)
+			frame.height = max.height;
+	}
+
+	return frame;
+}
+
 static struct wlr_box cascade_rect(const struct wlr_box area, struct wlr_box size, int index) {
 	if (size.width > area.width)
 		size.width = area.width;
@@ -137,6 +166,9 @@ static struct wlr_box float_area(output_t *m, desktop_t *d) {
 // moves a toplevel to a floating geometry
 static void apply_float_rect(node_t *n, struct wlr_box r) {
 	client_t *c = n->client;
+
+	// keep the position, but hold the size to the rule limits
+	r = float_frame_apply_limits(c, r);
 	const struct wlr_scene_tree *st = client_get_scene_tree(c);
 	if (st != NULL && (st->node.x != r.x || st->node.y != r.y))
 		effects_dirty_corner_masks(n->output);
@@ -315,6 +347,8 @@ void tile_node(output_t *m, desktop_t *d, node_t *n) {
 			};
 		} else
 			c->floating_rectangle = c->tiled_rectangle;
+
+		c->floating_rectangle = float_frame_apply_limits(c, c->floating_rectangle);
 
 		remove_node(d, n);
 		node_set_hidden(n, false);
