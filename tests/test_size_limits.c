@@ -1,6 +1,5 @@
 #include "layout/floating.h"
 #include "layout/tree.h"
-#include "types.h"
 #include "test.h"
 #include <stdio.h>
 
@@ -34,8 +33,6 @@ int main(void) {
 	// a rule minimum applies even when respect_tiled_min_size is off
 	client.rule_min_width = 600;
 	client.rule_min_height = 500;
-	node.constraints.min_width = 600;
-	node.constraints.min_height = 500;
 	out = node_apply_size_limits(&node, (struct wlr_box){
 		.x = 120,
 		.y = 70,
@@ -49,8 +46,6 @@ int main(void) {
 	// a rule maximum clamps a large rect and centres it
 	client.rule_max_width = 400;
 	client.rule_max_height = 300;
-	node.constraints.max_width = 400;
-	node.constraints.max_height = 300;
 	out = node_apply_size_limits(&node, (struct wlr_box){
 		.x = 120,
 		.y = 70,
@@ -71,7 +66,7 @@ int main(void) {
 	CHECK(out.x == 33 && out.y == 44);
 	CHECK(out.width == 400 && out.height == 300);
 
-	struct wlr_box frame = float_frame_apply_limits(&client, (struct wlr_box){
+	struct wlr_box frame = float_frame_apply_limits(&node, (struct wlr_box){
 		.x = 10,
 		.y = 20,
 		.width = 900,
@@ -83,7 +78,7 @@ int main(void) {
 	client.rule_max_width = 0;
 	client.rule_max_height = 0;
 
-	frame = float_frame_apply_limits(&client, (struct wlr_box){
+	frame = float_frame_apply_limits(&node, (struct wlr_box){
 		.x = 10,
 		.y = 20,
 		.width = 100,

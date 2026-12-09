@@ -159,7 +159,7 @@ static void xdg_toplevel_set_floating(xdg_toplevel_t *toplevel, node_t *n, outpu
 	const decoration_insets_t insets = decoration_insets_for(&toplevel->view);
 	const int frame_w = base_rect.width + insets.left + insets.right;
 	const int frame_h = base_rect.height + insets.top + insets.bottom;
-	n->client->floating_rectangle = float_frame_apply_limits(n->client, (struct wlr_box){
+	n->client->floating_rectangle = float_frame_apply_limits(n, (struct wlr_box){
 		.x = mon_rect.x + (mon_rect.width - frame_w) / 2,
 		.y = mon_rect.y + (mon_rect.height - frame_h) / 2,
 		.width = frame_w,
@@ -341,7 +341,7 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 		xdg_toplevel_set_floating(toplevel, n, target_output);
 	} else if (rule && rule->state == STATE_PSEUDO_TILED) {
 		struct wlr_box base_rect = view_to_xdg(n->client->view)->xdg_toplevel->base->geometry;
-		n->client->floating_rectangle = float_frame_apply_limits(n->client, (struct wlr_box){
+		n->client->floating_rectangle = float_frame_apply_limits(n, (struct wlr_box){
 			.x = 0,
 			.y = 0,
 			.width = base_rect.width,
@@ -560,19 +560,6 @@ void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 				state->min_width <= UINT16_MAX ? (uint16_t)state->min_width : 0;
 			uint16_t min_h = state->min_height > 0 &&
 				state->min_height <= UINT16_MAX ? (uint16_t)state->min_height : 0;
-
-			if (toplevel->view.client != NULL) {
-				if (toplevel->view.client->rule_min_width > min_w)
-					min_w = toplevel->view.client->rule_min_width;
-				if (toplevel->view.client->rule_min_height > min_h)
-					min_h = toplevel->view.client->rule_min_height;
-
-				if (toplevel->view.node->constraints.max_width != toplevel->view.client->rule_max_width ||
-					toplevel->view.node->constraints.max_height != toplevel->view.client->rule_max_height)
-					constraints_changed = true;
-				toplevel->view.node->constraints.max_width = toplevel->view.client->rule_max_width;
-				toplevel->view.node->constraints.max_height = toplevel->view.client->rule_max_height;
-			}
 
 			if (min_w != toplevel->view.node->constraints.min_width) {
 				toplevel->view.node->constraints.min_width = min_w;

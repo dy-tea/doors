@@ -13,38 +13,43 @@ struct wlr_box desktop_usable_area(const output_t *m, const desktop_t *d) {
 	return m->usable_area;
 }
 
+// a rule minimum always applies, a minimum from the client only with the setting on
+static int node_limit(const node_t *n, const bool horizontal, const bool is_min) {
+	if (n == NULL || n->client == NULL)
+		return 0;
+
+	int value = horizontal ? (is_min ? n->client->rule_min_width : n->client->rule_max_width) : (is_min
+		? n->client->rule_min_height : n->client->rule_max_height);
+	if (is_min && settings.respect_tiled_min_size) {
+		const int client_min = horizontal ? n->constraints.min_width : n->constraints.min_height;
+		if (client_min > value)
+			value = client_min;
+	}
+
+	return value;
+}
+
 struct wlr_box node_apply_size_limits(const node_t *n, const struct wlr_box r,
 		const struct wlr_box slot) {
 	struct wlr_box out = r;
-	if (n == NULL)
-		return out;
 
-	const bool min_w = settings.respect_tiled_min_size || (n->client != NULL &&
-		n->client->rule_min_width > 0);
-	const bool min_h = settings.respect_tiled_min_size || (n->client != NULL &&
-		n->client->rule_min_height > 0);
+	const int min_w = node_limit(n, true, true), max_w = node_limit(n, true, false);
+	const int min_h = node_limit(n, false, true), max_h = node_limit(n, false, false);
 
-	if (min_w && n->constraints.min_width > 0 && out.width < (int)n->constraints.min_width) {
-		if (slot.width > 0)
-			out.x = slot.x + (slot.width - (int)n->constraints.min_width) / 2;
-		out.width = n->constraints.min_width;
-	}
-	if (min_h && n->constraints.min_height > 0 && out.height < (int)n->constraints.min_height) {
-		if (slot.height > 0)
-			out.y = slot.y + (slot.height - (int)n->constraints.min_height) / 2;
-		out.height = n->constraints.min_height;
-	}
+	if (min_w > 0 && out.width < min_w)
+		out.width = min_w;
+	if (min_h > 0 && out.height < min_h)
+		out.height = min_h;
+	if (max_w > 0 && out.width > max_w)
+		out.width = max_w;
+	if (max_h > 0 && out.height > max_h)
+		out.height = max_h;
 
-	if (n->constraints.max_width > 0 && out.width > (int)n->constraints.max_width) {
-		if (slot.width > 0)
-			out.x = slot.x + (slot.width - (int)n->constraints.max_width) / 2;
-		out.width = n->constraints.max_width;
-	}
-	if (n->constraints.max_height > 0 && out.height > (int)n->constraints.max_height) {
-		if (slot.height > 0)
-			out.y = slot.y + (slot.height - (int)n->constraints.max_height) / 2;
-		out.height = n->constraints.max_height;
-	}
+	// centre the box in its slot when a limit changed its size
+	if (out.width != r.width && slot.width > 0)
+		out.x = slot.x + (slot.width - out.width) / 2;
+	if (out.height != r.height && slot.height > 0)
+		out.y = slot.y + (slot.height - out.height) / 2;
 
 	return out;
 }

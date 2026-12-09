@@ -428,7 +428,7 @@ static void process_cursor_resize(void) {
 		.width = new_width,
 		.height = new_height,
 	};
-	const struct wlr_box limited = float_frame_apply_limits(c, frame);
+	const struct wlr_box limited = float_frame_apply_limits(view->node, frame);
 	if (limited.width != frame.width && (server.resize_edges & WLR_EDGE_LEFT))
 		frame.x = new_right - limited.width;
 	if (limited.height != frame.height && (server.resize_edges & WLR_EDGE_TOP))

@@ -52,7 +52,6 @@ typedef enum {
 // structures
 typedef struct {
 	uint16_t min_width, min_height;
-	uint16_t max_width, max_height;
 } constraints_t;
 
 typedef struct {

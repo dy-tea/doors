@@ -549,17 +549,11 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 	if (rule->has & RULE_TYPE_MIN_SIZE) {
 		client->rule_min_width = (uint16_t)rule->min_width;
 		client->rule_min_height = (uint16_t)rule->min_height;
-		if (node->constraints.min_width < (uint16_t)rule->min_width)
-			node->constraints.min_width = (uint16_t)rule->min_width;
-		if (node->constraints.min_height < (uint16_t)rule->min_height)
-			node->constraints.min_height = (uint16_t)rule->min_height;
 	}
 
 	if (rule->has & RULE_TYPE_MAX_SIZE) {
 		client->rule_max_width = (uint16_t)rule->max_width;
 		client->rule_max_height = (uint16_t)rule->max_height;
-		node->constraints.max_width = (uint16_t)rule->max_width;
-		node->constraints.max_height = (uint16_t)rule->max_height;
 	}
 
 	if (rule->has & RULE_TYPE_SHADOW) {
