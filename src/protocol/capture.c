@@ -6,10 +6,15 @@
 #include "types.h"
 #include <drm_fourcc.h>
 #include <math.h>
+#include <stdlib.h>
+#include <wlr/interfaces/wlr_output.h>
 #include <wlr/render/pass.h>
+#include <wlr/types/wlr_damage_ring.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/util/addon.h>
 #include <wlr/util/box.h>
+#include <wlr/util/log.h>
 
 static bool blocked_view_rect(const output_t *o, const view_t *view, struct wlr_box *logical) {
 	if (!view->node || !view->node->client || !view->scene_tree)
@@ -180,6 +185,85 @@ void capture_block_out_render(struct wlr_render_pass *pass, const struct wlr_box
 			.blend_mode = WLR_RENDER_BLEND_MODE_NONE,
 		});
 	}
+}
+
+typedef struct capture_lock_t {
+	struct wlr_addon addon;
+	int count;
+} capture_lock_t;
+
+static const struct wlr_addon_interface capture_lock_addon_impl;
+
+static void capture_lock_destroy(struct wlr_addon *addon) {
+	capture_lock_t *lock = wl_container_of(addon, lock, addon);
+	wlr_addon_finish(&lock->addon);
+	free(lock);
+}
+
+static const struct wlr_addon_interface capture_lock_addon_impl = {
+	.name = "doors_capture_lock",
+	.destroy = capture_lock_destroy,
+};
+
+static capture_lock_t *capture_lock_find(struct wlr_output *output) {
+	if (!output)
+		return NULL;
+
+	struct wlr_addon *addon = wlr_addon_find(&output->addons, NULL, &capture_lock_addon_impl);
+	if (!addon)
+		return NULL;
+
+	capture_lock_t *lock;
+	return wl_container_of(addon, lock, addon);
+}
+
+static capture_lock_t *capture_lock_get_or_create(struct wlr_output *output) {
+	capture_lock_t *lock = capture_lock_find(output);
+	if (lock)
+		return lock;
+
+	lock = calloc(1, sizeof(*lock));
+	if (!lock)
+		return NULL;
+
+	wlr_addon_init(&lock->addon, &output->addons, NULL, &capture_lock_addon_impl);
+	return lock;
+}
+
+void capture_begin_output(struct wlr_output *output) {
+	capture_lock_t *lock = capture_lock_get_or_create(output);
+	if (!lock)
+		return;
+
+	lock->count++;
+}
+
+void capture_end_output(struct wlr_output *output) {
+	capture_lock_t *lock = capture_lock_find(output);
+	if (!lock || lock->count == 0)
+		return;
+
+	lock->count--;
+}
+
+bool capture_output_pending(struct wlr_output *output) {
+	capture_lock_t *lock = capture_lock_find(output);
+	return lock != NULL && lock->count > 0;
+}
+
+void capture_force_frame(struct wlr_output *output) {
+	if (!output || !output->enabled)
+		return;
+
+	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(server.scene, output);
+	if (scene_output)
+		wlr_damage_ring_add_whole(&scene_output->damage_ring);
+
+	output_t *o = output_from_wlr_output(output);
+	if (o)
+		output_schedule_frame(o);
+
+	wlr_output_update_needs_frame(output);
 }
 
 void capture_block_out_fill_shm(void *data, const uint32_t format, const size_t stride,

@@ -22,6 +22,8 @@
 
 #define SCREENCOPY_MANAGER_VERSION 3
 
+#define SCREENCOPY_MAX_FORMATS 2
+
 typedef struct screencopy_frame_t {
 	struct wl_resource *resource;
 	struct wl_list link;
@@ -36,9 +38,15 @@ typedef struct screencopy_frame_t {
 	enum wlr_buffer_cap buffer_cap;
 	struct wlr_buffer *buffer;
 
+	uint32_t shm_formats[SCREENCOPY_MAX_FORMATS];
+	size_t n_shm_formats;
+	uint32_t dmabuf_formats[SCREENCOPY_MAX_FORMATS];
+	size_t n_dmabuf_formats;
+
 	uint32_t shm_format;
-	uint32_t dmabuf_format;
 	int shm_stride;
+
+	bool captures_output;
 
 	struct wl_listener output_commit;
 	struct wl_listener output_destroy;
@@ -77,6 +85,75 @@ static const struct zwlr_screencopy_frame_v1_interface frame_impl;
 
 static void client_unref(screencopy_client_t *client);
 
+static uint32_t screencopy_alpha_format(const uint32_t format) {
+	switch (format) {
+	case DRM_FORMAT_XRGB8888:
+		return DRM_FORMAT_ARGB8888;
+	case DRM_FORMAT_XBGR8888:
+		return DRM_FORMAT_ABGR8888;
+	default:
+		return format;
+	}
+}
+
+static size_t screencopy_add_formats(uint32_t *out, const uint32_t format) {
+	if (format == DRM_FORMAT_INVALID)
+		return 0;
+
+	const uint32_t alpha = screencopy_alpha_format(format);
+	out[0] = alpha;
+	if (alpha == format)
+		return 1;
+
+	out[1] = format;
+	return 2;
+}
+
+static bool screencopy_dmabuf_format_allowed(const screencopy_frame_t *frame,
+		const uint32_t format) {
+	for (size_t i = 0; i < frame->n_dmabuf_formats; i++) {
+		if (frame->dmabuf_formats[i] == format)
+			return true;
+	}
+	return false;
+}
+
+static uint32_t screencopy_drm_to_shm(const uint32_t format) {
+	switch (format) {
+	case DRM_FORMAT_ARGB8888:
+		return WL_SHM_FORMAT_ARGB8888;
+	case DRM_FORMAT_XRGB8888:
+		return WL_SHM_FORMAT_XRGB8888;
+	case DRM_FORMAT_ABGR8888:
+		return WL_SHM_FORMAT_ABGR8888;
+	case DRM_FORMAT_XBGR8888:
+		return WL_SHM_FORMAT_XBGR8888;
+	default:
+		return WL_SHM_FORMAT_XRGB8888;
+	}
+}
+
+static bool screencopy_shm_format_allowed(const screencopy_frame_t *frame,
+		const uint32_t shm_format) {
+	for (size_t i = 0; i < frame->n_shm_formats; i++) {
+		if (screencopy_drm_to_shm(frame->shm_formats[i]) == shm_format)
+			return true;
+	}
+	return false;
+}
+
+static uint32_t screencopy_shm_base_format(const uint32_t read_format) {
+	switch (read_format) {
+	case DRM_FORMAT_ARGB8888:
+	case DRM_FORMAT_XRGB8888:
+	case DRM_FORMAT_ABGR8888:
+	case DRM_FORMAT_XBGR8888:
+		return read_format;
+	default:
+		return DRM_FORMAT_XRGB8888;
+	}
+}
+
 static screencopy_frame_t *frame_from_resource(struct wl_resource *resource) {
 	assert(wl_resource_instance_of(resource, &zwlr_screencopy_frame_v1_interface, &frame_impl));
 	return wl_resource_get_user_data(resource);
@@ -94,6 +171,11 @@ static void frame_destroy(screencopy_frame_t *frame) {
 
 	permission_unpark(frame->waiter);
 	frame->waiter = NULL;
+
+	if (frame->captures_output) {
+		frame->captures_output = false;
+		capture_end_output(frame->output);
+	}
 
 	wl_list_remove(&frame->link);
 	wl_list_remove(&frame->output_commit.link);
@@ -348,7 +430,7 @@ static void frame_handle_copy(struct wl_client *wl_client, struct wl_resource *f
 	size_t stride;
 	if (wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
 		cap = WLR_BUFFER_CAP_DMABUF;
-		if (dmabuf.format != frame->dmabuf_format) {
+		if (!screencopy_dmabuf_format_allowed(frame, dmabuf.format)) {
 			wl_resource_post_error(frame->resource, ZWLR_SCREENCOPY_FRAME_V1_ERROR_INVALID_BUFFER,
 				"invalid buffer format");
 			return;
@@ -357,7 +439,7 @@ static void frame_handle_copy(struct wl_client *wl_client, struct wl_resource *f
 			&format, &stride)) {
 		wlr_buffer_end_data_ptr_access(buffer);
 		cap = WLR_BUFFER_CAP_DATA_PTR;
-		if (format != frame->shm_format) {
+		if (!screencopy_shm_format_allowed(frame, format)) {
 			wl_resource_post_error(frame->resource, ZWLR_SCREENCOPY_FRAME_V1_ERROR_INVALID_BUFFER,
 				"invalid buffer format");
 			return;
@@ -375,6 +457,11 @@ static void frame_handle_copy(struct wl_client *wl_client, struct wl_resource *f
 
 	frame->buffer = buffer;
 	frame->buffer_cap = cap;
+
+	capture_begin_output(output);
+	frame->captures_output = true;
+	if (!frame->with_damage)
+		capture_force_frame(output);
 
 	wl_signal_add(&output->events.commit, &frame->output_commit);
 	frame->output_commit.notify = frame_handle_output_commit;
@@ -433,19 +520,23 @@ static void capture_output_start(screencopy_frame_t *frame) {
 	if (!tex)
 		goto error;
 
-	frame->shm_format = wlr_texture_preferred_read_format(tex);
+	const uint32_t read_format = wlr_texture_preferred_read_format(tex);
 	wlr_texture_destroy(tex);
 
-	if (frame->shm_format == DRM_FORMAT_INVALID) {
+	if (read_format == DRM_FORMAT_INVALID) {
 		wlr_log(WLR_ERROR, "Failed to capture output %s: no read format supported by renderer",
 			output->name);
 		goto error;
 	}
 
+	frame->n_shm_formats = screencopy_add_formats(frame->shm_formats,
+		screencopy_shm_base_format(read_format));
+	frame->shm_format = screencopy_drm_to_shm(frame->shm_formats[0]);
+
 	if (output->allocator && (output->allocator->buffer_caps & WLR_BUFFER_CAP_DMABUF))
-		frame->dmabuf_format = output->render_format;
+		frame->n_dmabuf_formats = screencopy_add_formats(frame->dmabuf_formats, output->render_format);
 	else
-		frame->dmabuf_format = DRM_FORMAT_INVALID;
+		frame->n_dmabuf_formats = 0;
 
 	struct wlr_box buffer_box = {0};
 	if (frame->whole_output) {
@@ -466,31 +557,12 @@ static void capture_output_start(screencopy_frame_t *frame) {
 	frame->box = buffer_box;
 	frame->shm_stride = buffer_box.width * 4;
 
-	uint32_t shm_format;
-	switch (frame->shm_format) {
-	case DRM_FORMAT_ARGB8888:
-		shm_format = WL_SHM_FORMAT_ARGB8888;
-		break;
-	case DRM_FORMAT_XRGB8888:
-		shm_format = WL_SHM_FORMAT_XRGB8888;
-		break;
-	case DRM_FORMAT_ABGR8888:
-		shm_format = WL_SHM_FORMAT_ABGR8888;
-		break;
-	case DRM_FORMAT_XBGR8888:
-		shm_format = WL_SHM_FORMAT_XBGR8888;
-		break;
-	default:
-		shm_format = WL_SHM_FORMAT_XRGB8888;
-		break;
-	}
-
-	zwlr_screencopy_frame_v1_send_buffer(frame->resource, shm_format, buffer_box.width,
+	zwlr_screencopy_frame_v1_send_buffer(frame->resource, frame->shm_format, buffer_box.width,
 		buffer_box.height, frame->shm_stride);
 
 	if (wl_resource_get_version(frame->resource) >= 3) {
-		if (frame->dmabuf_format != DRM_FORMAT_INVALID) {
-			zwlr_screencopy_frame_v1_send_linux_dmabuf(frame->resource, frame->dmabuf_format,
+		if (frame->n_dmabuf_formats > 0) {
+			zwlr_screencopy_frame_v1_send_linux_dmabuf(frame->resource, frame->dmabuf_formats[0],
 				buffer_box.width, buffer_box.height);
 		}
 		zwlr_screencopy_frame_v1_send_buffer_done(frame->resource);

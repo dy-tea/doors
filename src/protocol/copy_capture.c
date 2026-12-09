@@ -184,7 +184,7 @@ static void parked_frame_resolve(void *data, bool allow) {
 		return;
 	}
 
-	wlr_output_update_needs_frame(source->output);
+	capture_force_frame(source->output);
 }
 
 static void output_source_start(struct wlr_ext_image_capture_source_v1 *base, bool with_cursors) {
@@ -193,6 +193,9 @@ static void output_source_start(struct wlr_ext_image_capture_source_v1 *base, bo
 	source->num_started++;
 	if (source->num_started > 1)
 		return;
+
+	capture_begin_output(source->output);
+	capture_force_frame(source->output);
 
 	wlr_output_lock_attach_render(source->output, true);
 	if (with_cursors) {
@@ -211,6 +214,8 @@ static void output_source_stop(struct wlr_ext_image_capture_source_v1 *base) {
 	if (source->num_started > 0)
 		return;
 
+	capture_end_output(source->output);
+
 	wlr_output_lock_attach_render(source->output, false);
 	if (source->software_cursors_locked) {
 		wlr_output_lock_software_cursors(source->output, false);
@@ -223,7 +228,7 @@ static void output_source_request_frame(struct wlr_ext_image_capture_source_v1 *
 	output_capture_source_t *source = source_from_base(base);
 
 	if (schedule_frame)
-		wlr_output_update_needs_frame(source->output);
+		capture_force_frame(source->output);
 }
 
 static void output_source_copy_frame(struct wlr_ext_image_capture_source_v1 *base,
@@ -344,6 +349,11 @@ static void source_handle_output_commit(struct wl_listener *listener, void *data
 static void source_addon_destroy(struct wlr_addon *addon) {
 	output_capture_source_t *source = wl_container_of(addon, source, addon);
 	wlr_ext_image_capture_source_v1_finish(&source->base);
+
+	if (source->num_started > 0) {
+		source->num_started = 0;
+		capture_end_output(source->output);
+	}
 
 	parked_frame_t *ctx, *tmp;
 	wl_list_for_each_safe(ctx, tmp, &source->parked, link) {

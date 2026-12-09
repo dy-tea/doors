@@ -8,6 +8,7 @@
 #include "layout/layout.h"
 #include "output/config.h"
 #include "output/output.h"
+#include "protocol/capture.h"
 #include "protocol/idle.h"
 #include "protocol/layer.h"
 #include "protocol/lock.h"
@@ -285,6 +286,8 @@ static bool output_try_direct_scanout(output_t *output) {
 	if (!output_has_fullscreen_cover(output))
 		return false;
 	if (output_needs_software_cursor(output))
+		return false;
+	if (capture_output_pending(output->wlr_output))
 		return false;
 	if (fullscreen_has_effects(output))
 		return false;
