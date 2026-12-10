@@ -308,6 +308,18 @@ static void node_flag(ipc_args_t *a) {
 	if (val && !numeric && !ipc_bool_str(a, val, key, &want))
 		return;
 
+	if (streq(key, "group_lock")) {
+		node_t *tab = tabbed_ancestor(n);
+		if (tab == NULL) {
+			ipc_fail(a, "Focused node not in tab group\n");
+			return;
+		}
+
+		tab->group_locked = val ? want : !tab->group_locked;
+		ipc_okf(a, "Group lock %s\n", tab->group_locked ? "on" : "off");
+		return;
+	}
+
 	bool *field = node_flag_field(n, key);
 	if (streq(key, "hidden")) {
 		node_set_hidden(n, val ? want : !n->hidden);

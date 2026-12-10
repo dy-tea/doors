@@ -73,9 +73,9 @@ bool client_set_minimized(struct output_t *m, desktop_t *d, node_t *n, bool valu
 bool node_is_minimized(const node_t *n);
 
 static inline bool node_is_pinned(const node_t *n) {
-	return n != NULL && n->sticky && n->client != NULL &&
-		n->client->state == STATE_FLOATING;
+	return n != NULL && n->sticky && n->client != NULL && n->client->state == STATE_FLOATING;
 }
+
 bool node_is_invisible(const node_t *n);
 
 static inline bool node_is_visible_tiled(const node_t *n) {

@@ -126,7 +126,7 @@ struct node_t {
 	presel_t *presel;
 	struct wlr_box rectangle;
 	constraints_t constraints;
-	bool vacant, hidden, sticky, scratchpad, private_node, locked, marked;
+	bool vacant, hidden, sticky, scratchpad, private_node, locked, group_locked, marked;
 	struct node_t *first_child, *second_child, *parent;
 	client_t *client;
 	struct output_t *output;

@@ -595,6 +595,12 @@ void swap_dir(const direction_t dir) {
 	if (focused == NULL || focused->desk == NULL || focused->desk->focus == NULL)
 		return;
 
+	node_t *tab = tabbed_ancestor(focused->desk->focus);
+	if (tab != NULL && tab->group_locked) {
+		wlr_log(WLR_DEBUG, "Swap blocked, tab group is locked");
+		return;
+	}
+
 	const layout_impl_t *impl = layout_get_impl(focused->desk->layout);
 	if (impl && impl->swap)
 		impl->swap(focused, focused->desk, dir);

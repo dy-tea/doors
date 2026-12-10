@@ -37,6 +37,7 @@ node_t *make_node(uint32_t id) {
 	n->private_node = false;
 	n->locked = false;
 	n->marked = false;
+	n->group_locked = false;
 	n->presel = NULL;
 	n->first_child = NULL;
 	n->second_child = NULL;
@@ -719,6 +720,10 @@ void swap_nodes(output_t *m1, desktop_t *d1, node_t *n1, output_t *m2, desktop_t
 
 	const bool tmp_vacant = n1->vacant;
 	const bool tmp_marked = n1->marked;
+	const bool tmp_group_locked = n1->group_locked;
+	n1->group_locked = n2->group_locked;
+	n2->group_locked = tmp_group_locked;
+
 	const bool tmp_locked = n1->locked;
 	const bool tmp_sticky = n1->sticky;
 	const bool tmp_private = n1->private_node;
