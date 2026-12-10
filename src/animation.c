@@ -629,6 +629,23 @@ bool animation_start_workspace_slide(output_t *output, node_t *node,
 	return true;
 }
 
+bool animation_start_overlay_slide(output_t *output, node_t *node, struct wlr_scene_tree *scene_tree,
+		const struct wlr_box from, const struct wlr_box to, const bool slide_out) {
+	if (!animation_start_workspace_slide(output, node, scene_tree, from, to, slide_out))
+		return false;
+
+	animation_entry_t *entry = find_animation(node);
+	if (entry == NULL || node->client == NULL)
+		return true;
+
+	entry->from_opacity = slide_out ? node->client->opacity : 0.0f;
+	entry->to_opacity = slide_out ? 0.0f : node->client->opacity;
+	if (entry->from_opacity != entry->to_opacity)
+		surface_set_opacity(&scene_tree->node, entry->from_opacity);
+
+	return true;
+}
+
 static void update_resize_entry(animation_entry_t *entry);
 
 static bool anim_entry_box(const animation_entry_t *entry, struct wlr_box *out) {

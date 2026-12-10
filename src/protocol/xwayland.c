@@ -738,6 +738,8 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
 		xwayland_toplevel->view.node->destroying = true;
 		xwayland_toplevel->view.node = NULL;
 		xwayland_toplevel->view.client = NULL;
+
+		desktop_special_close_if_empty(desk);
 	}
 }
 

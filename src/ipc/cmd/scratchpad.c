@@ -65,7 +65,9 @@ static void sp_list(ipc_args_t *a) {
 			continue;
 
 		// where it was minimized from
-		const char *desk = n->desktop != NULL ? n->desktop->name : "-";
+		const char *desk = scratchpad_origin_name(n);
+		if (desk == NULL)
+			desk = "-";
 
 		const char *state = "tiled";
 		if (n->client->state == STATE_FULLSCREEN)

@@ -923,6 +923,9 @@ static void send_focused_node_to_desktop(desktop_t *target, const bool apply_ini
 
 	wlr_log(WLR_INFO, "Sent window to desktop: %s (n->output=%p target_mon=%p)", target->name,
 		(void *)n->output, (void *)target_mon);
+
+	// a special desktop with no windows left goes away
+	desktop_special_close_if_empty(src_desk);
 }
 
 void send_to_desktop(const int desktop_index) {

@@ -243,6 +243,7 @@ static void node_to_desktop(ipc_args_t *a) {
 			wlr_scene_node_set_enabled(&st->node, true);
 	}
 	arrange(m, src, true);
+	desktop_special_close_if_empty(src);
 
 	ipc_ok(a, "node sent to desktop\n");
 }

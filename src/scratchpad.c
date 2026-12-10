@@ -3,7 +3,7 @@
 #include "layout/layout.h"
 #include "macros.h"
 #include "output/output.h"
-#include "protocol/xwayland.h"
+#include "protocol/workspace.h"
 #include "scratchpad.h"
 #include "server.h"
 #include "str.h"
@@ -11,6 +11,7 @@
 #include "tree.h"
 #include "tree_focus.h"
 #include "types.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/util/log.h>
@@ -20,10 +21,9 @@ typedef struct scratchpad_entry_t {
 	node_t *node;
 	client_state_t saved_state;
 	bool saved_maximized;
-	struct wlr_box saved_tiled_rect;
 	struct wlr_box saved_floating_rect;
-	struct output_t *saved_output;
-	struct desktop_t *saved_desktop;
+	char saved_output_name[SMALEN];
+	char saved_desktop_name[SMALEN];
 	node_t *saved_anchor;
 	bool saved_first_child;
 	split_type_t saved_split_type;
@@ -81,20 +81,69 @@ static void restore_tree_position(const bool was_first_child, const split_type_t
 	p->current.split_ratio = p->split_ratio;
 }
 
+static output_t *scratchpad_output_by_name(const char *name) {
+	if (name == NULL || name[0] == '\0')
+		return NULL;
+
+	output_t *m;
+	wl_list_for_each(m, &mon_list, link) {
+		if (m->enabled && streq(m->name, name))
+			return m;
+	}
+
+	return NULL;
+}
+
+static desktop_t *scratchpad_origin_desktop(const scratchpad_entry_t *entry) {
+	if (entry == NULL || entry->saved_desktop_name[0] == '\0')
+		return NULL;
+
+	output_t *m = scratchpad_output_by_name(entry->saved_output_name);
+	if (m == NULL)
+		return NULL;
+
+	return find_desktop_by_name_in_monitor(m, entry->saved_desktop_name);
+}
+
+static desktop_t *scratchpad_first_normal(output_t *m) {
+	if (m == NULL)
+		return NULL;
+
+	desktop_t *d;
+	wl_list_for_each(d, &m->desk_list, link) {
+		if (!d->special)
+			return d;
+	}
+
+	return NULL;
+}
+
 // pick the desktop a parked window should be restored onto
 static void scratchpad_target(desktop_t **out_d, output_t **out_m,
 		const scratchpad_entry_t *entry) {
 	desktop_t *d = NULL;
 	output_t *m = NULL;
 
-	if (entry != NULL && settings.scratchpad_restore_to_origin && entry->saved_desktop != NULL) {
-		d = entry->saved_desktop;
-		m = d->output != NULL ? d->output : entry->saved_output;
+	if (entry != NULL && settings.scratchpad_restore_to_origin) {
+		d = scratchpad_origin_desktop(entry);
+		if (d != NULL)
+			m = d->output;
 	}
 
-	if (d == NULL && server.focused_output != NULL) {
-		d = server.focused_output->desk;
+	if (d == NULL) {
 		m = server.focused_output;
+		d = m != NULL ? m->desk : NULL;
+	}
+
+	if (d == NULL && entry != NULL) {
+		m = scratchpad_output_by_name(entry->saved_output_name);
+		d = scratchpad_first_normal(m);
+	}
+
+	// a scratchpad window never goes back onto the scratch overlay
+	if (d != NULL && d->special) {
+		desktop_t *under = m != NULL ? m->desk_under : NULL;
+		d = under != NULL ? under : scratchpad_first_normal(m);
 	}
 
 	if (m == NULL && d != NULL)
@@ -118,13 +167,17 @@ static void scratchpad_park(node_t *n, scratchpad_entry_t *entry) {
 	desktop_t *d = n->desktop;
 	output_t *out = n->output;
 
-	entry->saved_state = n->client->state;
-	entry->saved_maximized = n->client->flags.maximized;
-	entry->saved_tiled_rect = n->client->tiled_rectangle;
-	entry->saved_floating_rect = n->client->floating_rectangle;
-	entry->saved_output = out;
-	entry->saved_desktop = d;
-	save_tree_position(entry, n);
+	// keep the data of the first park, so a parked window keeps its origin
+	if (!n->scratchpad) {
+		entry->saved_state = n->client->state;
+		entry->saved_maximized = n->client->flags.maximized;
+		entry->saved_floating_rect = n->client->floating_rectangle;
+		snprintf(entry->saved_output_name, sizeof(entry->saved_output_name), "%s",
+			out != NULL ? out->name : "");
+		snprintf(entry->saved_desktop_name, sizeof(entry->saved_desktop_name), "%s",
+			d != NULL ? d->name : "");
+		save_tree_position(entry, n);
+	}
 
 	// detach from the split tree
 	if (d != NULL && (n->parent != NULL || d->root == n)) {
@@ -140,25 +193,32 @@ static void scratchpad_park(node_t *n, scratchpad_entry_t *entry) {
 			arrange(out, d, true);
 	}
 
+	desktop_t *scratch = out != NULL ? desktop_special_get(out, "scratch") : NULL;
+	if (scratch == NULL) {
+		wlr_log(WLR_ERROR, "Node %u has no output to park on", n->id);
+		return;
+	}
+
 	n->client->flags.maximized = false;
-	n->client->flags.minimized = true;
-	n->client->state = STATE_FLOATING;
+	n->client->flags.minimized = false;
 	n->client->last_state = entry->saved_state;
+	n->client->state = STATE_FLOATING;
 	n->client->floating_rectangle = entry->saved_floating_rect;
-	node_set_hidden(n, true);
+	n->output = out;
+	n->desktop = scratch;
+	n->scratchpad = true;
 
 	struct wlr_scene_tree *st = client_get_scene_tree(n->client);
 	if (st != NULL) {
 		client_apply_layer(n->client);
 		wlr_scene_node_set_position(&st->node, n->client->floating_rectangle.x,
 			n->client->floating_rectangle.y);
-		wlr_scene_node_set_enabled(&st->node, false);
 	}
 
-	n->client->flags.shown = false;
-	n->desktop = NULL;
-	n->output = NULL;
-	n->scratchpad = true;
+	if (scratch->focus == NULL)
+		scratch->focus = n;
+
+	workspace_update_visibility(out, out->desk);
 }
 
 void scratchpad_add(node_t *n) {
@@ -214,16 +274,21 @@ void scratchpad_show(node_t *n) {
 		wlr_log(WLR_ERROR, "No desktop to show on");
 		return;
 	}
+	if (d->output != NULL)
+		m = d->output;
 
 	wlr_log(WLR_INFO, "Node=%u output=%s desktop=%s restoring state=%d", n->id, m ? m->name : "(none)",
 		d->name, entry->saved_state);
 
 	client_state_t saved_state = entry->saved_state;
 	bool saved_maximized = entry->saved_maximized;
+	struct wlr_box saved_floating = entry->saved_floating_rect;
 	node_t *saved_anchor = entry->saved_anchor;
 	bool saved_first_child = entry->saved_first_child;
 	split_type_t saved_split_type = entry->saved_split_type;
 	struct wlr_scene_tree *st = client_get_scene_tree(n->client);
+	desktop_t *src = n->desktop;
+	output_t *src_out = n->output;
 
 	n->desktop = d;
 	n->output = m;
@@ -232,14 +297,25 @@ void scratchpad_show(node_t *n) {
 	node_set_hidden(n, false);
 	desktop_minimized_forget(n);
 
+	// drop the window from the scratch desktop it was parked on
+	if (src != NULL && src->focus == n) {
+		src->focus = NULL;
+		if (src_out != NULL && src_out->desk == src)
+			focus_after_removal(src_out, src);
+	}
+
 	wl_list_remove(&entry->link);
 	free(entry);
+
+	// the scratch desktop has no reason to stay without its window
+	desktop_special_close_if_empty(src);
 
 	if (saved_state == STATE_FLOATING) {
 		// restore as floating
 		n->client->state = STATE_FLOATING;
 		n->client->last_state = STATE_FLOATING;
 		n->client->flags.maximized = false;
+		n->client->floating_rectangle = saved_floating;
 
 		if (st) {
 			client_apply_layer(n->client);
@@ -285,14 +361,15 @@ void scratchpad_show(node_t *n) {
 			n->id);
 	}
 
+	// the scratch desktop below the window may still be visible
+	workspace_update_visibility(m, m != NULL ? m->desk : NULL);
+
 	transaction_commit_dirty();
 	wlr_log(WLR_INFO, "Done, node=%u shown on %s", n->id, d->name);
 }
 
 void scratchpad_hide(node_t *n) {
-	if (n == NULL || n->client == NULL)
-		return;
-	if (!n->scratchpad && n->desktop == NULL)
+	if (n == NULL || n->client == NULL || n->scratchpad)
 		return;
 
 	wlr_log(WLR_INFO, "Node=%u scratchpad=%d", n->id, n->scratchpad);
@@ -306,15 +383,15 @@ void scratchpad_toggle(node_t *n) {
 	if (n == NULL || n->client == NULL)
 		return;
 
-	output_t *focused = server.focused_output;
-	wlr_log(WLR_INFO, "Node=%u scratchpad=%d desktop=%p", n->id, n->scratchpad, (void *)n->desktop);
+	wlr_log(WLR_INFO, "Node=%u scratchpad=%d", n->id, n->scratchpad);
 
-	if (n->scratchpad && n->desktop == NULL) {
+	if (n->scratchpad) {
 		scratchpad_show(n);
 		return;
 	}
 
-	if (focused == NULL) {
+	output_t *focused = server.focused_output;
+	if (focused == NULL || focused->desk == NULL) {
 		wlr_log(WLR_ERROR, "No focused output");
 		return;
 	}
@@ -326,38 +403,41 @@ void scratchpad_toggle(node_t *n) {
 }
 
 void scratchpad_toggle_auto(void) {
-	const output_t *out = server.focused_output;
+	output_t *out = server.focused_output;
 	if (out == NULL || out->desk == NULL)
 		return;
 
-	const desktop_t *current_desk = out->desk;
-
-	node_t *focused = current_desk->focus;
-	if (focused != NULL && focused->client != NULL && focused->scratchpad &&
-			focused->desktop == current_desk) {
-		scratchpad_hide(focused);
+	if (out->desk->special && streq(out->desk->name, "special:scratch")) {
+		desktop_special_toggle(out, "scratch");
 		transaction_commit_dirty();
 		return;
 	}
 
 	scratchpad_entry_t *entry;
 	wl_list_for_each(entry, &scratchpad_list, link) {
-		if (entry->node != NULL && entry->node->client != NULL && entry->node->desktop == current_desk) {
-			scratchpad_hide(entry->node);
-			transaction_commit_dirty();
-			return;
-		}
-	}
-
-	wl_list_for_each(entry, &scratchpad_list, link) {
-		if (entry->node != NULL && entry->node->client != NULL && entry->node->desktop == NULL) {
+		if (entry->node != NULL && entry->node->client != NULL && entry->node->output == out) {
 			scratchpad_show(entry->node);
 			transaction_commit_dirty();
 			return;
 		}
 	}
 
+	node_t *focused = out->desk->focus;
+	if (focused != NULL && focused->client != NULL && !focused->scratchpad) {
+		scratchpad_add(focused);
+		transaction_commit_dirty();
+		return;
+	}
+
 	wlr_log(WLR_DEBUG, "No scratchpad entries to show");
+}
+
+const char *scratchpad_origin_name(const node_t *n) {
+	const scratchpad_entry_t *entry = scratchpad_find_entry((node_t *)n);
+	if (entry == NULL || entry->saved_desktop_name[0] == '\0')
+		return NULL;
+
+	return entry->saved_desktop_name;
 }
 
 node_t *scratchpad_find_by_app_id(const char *app_id) {

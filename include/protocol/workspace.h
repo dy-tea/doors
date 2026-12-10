@@ -27,3 +27,4 @@ bool desktop_special_name(const char *name, char *out, size_t size);
 desktop_t *desktop_special_get(output_t *m, const char *name);
 bool desktop_special_toggle(output_t *m, const char *name);
 desktop_t *desktop_next_normal(desktop_t *d, bool forward);
+void desktop_special_close_if_empty(desktop_t *desk);

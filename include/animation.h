@@ -37,6 +37,10 @@ bool animation_apply_geometry_from(node_t *node, struct wlr_scene_tree *scene_tr
 bool animation_start_workspace_slide(output_t *output, node_t *node,
 	struct wlr_scene_tree *scene_tree, struct wlr_box from, struct wlr_box to, bool slide_out);
 
+// slide and fade a window of a special desktop when it is shown or hidden
+bool animation_start_overlay_slide(output_t *output, node_t *node, struct wlr_scene_tree *scene_tree,
+	struct wlr_box from, struct wlr_box to, bool slide_out);
+
 bool animation_start_resize(view_t *view, struct wlr_box from, struct wlr_box to);
 
 bool animation_fade_in(view_t *view);

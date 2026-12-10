@@ -229,7 +229,7 @@ void workspace_remove_desktop(desktop_t *desk) {
 		return;
 
 	wlr_ext_workspace_handle_v1_set_active(workspace, true);
-	wlr_ext_workspace_handle_v1_set_hidden(workspace, false);
+	wlr_ext_workspace_handle_v1_set_hidden(workspace, current->special);
 }
 
 void workspace_create_desktop(const char *name) {
@@ -548,6 +548,51 @@ static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desk
 		settings.workspace_anim_direction == WORKSPACE_ANIM_VERTICAL ? "vertical" : "horizontal");
 }
 
+static void workspace_animate_special(output_t *output, desktop_t *old_desk, desktop_t *new_desk) {
+	const bool showing = new_desk != NULL && new_desk->special;
+	desktop_t *anim_desk = showing ? new_desk : old_desk;
+	if (output == NULL || anim_desk == NULL)
+		return;
+
+	const int dy = settings.workspace_anim_slide_up ? output->height : -output->height;
+
+	// the windows of the leaving desktop stay on screen until their slide ends
+	if (!showing) {
+		desktop_window_iter_t it;
+		desktop_window_iter_init(&it, old_desk);
+		node_t *n;
+		struct wlr_scene_tree *tree;
+		while (desktop_window_iter_advance(&it, &n, &tree)) {
+			if (!tree || node_is_minimized(n) || node_is_pinned(n))
+				continue;
+			n->client->flags.shown = true;
+			wlr_scene_node_set_enabled(&tree->node, true);
+		}
+	}
+
+	desktop_window_iter_t it;
+	desktop_window_iter_init(&it, anim_desk);
+	node_t *n;
+	struct wlr_scene_tree *tree;
+	while (desktop_window_iter_advance(&it, &n, &tree)) {
+		if (!tree || node_is_minimized(n) || node_is_pinned(n))
+			continue;
+
+		struct wlr_box target = window_target_rect(n);
+		struct wlr_box from = target;
+		struct wlr_box to = target;
+		if (showing)
+			from.y += dy;
+		else
+			to.y += dy;
+
+		wlr_scene_node_set_position(&tree->node, from.x, from.y);
+		animation_start_overlay_slide(output, n, tree, from, to, !showing);
+	}
+
+	output_schedule_frame(output);
+}
+
 void workspace_switch_to_desktop(const char *name) {
 	if (!server.workspace_manager)
 		return;
@@ -625,13 +670,20 @@ void workspace_switch_to_desktop(const char *name) {
 		wlr_log(WLR_DEBUG, "Desktop %s has no toplevels, skipping arrange/focus", name);
 	}
 
+	if (settings.enable_animations && old_desktop != NULL && old_desktop != d && (d->special ||
+		old_desktop->special))
+		workspace_animate_special(output, old_desktop, d);
+
 	wlr_log(WLR_INFO, "Switched to desktop: %s", name);
 
 	if (old)
 		wlr_ext_workspace_handle_v1_set_active(old, false);
 
 	wlr_ext_workspace_handle_v1_set_active(workspace, true);
-	wlr_ext_workspace_handle_v1_set_hidden(workspace, false);
+	wlr_ext_workspace_handle_v1_set_hidden(workspace, d->special);
+
+	// a special desktop does not stay behind without windows
+	desktop_special_close_if_empty(old_desktop);
 }
 
 void workspace_switch_to_last_desktop(void) {
@@ -694,7 +746,7 @@ struct wlr_ext_workspace_handle_v1 *workspace_get_active(void) {
 
 	struct wlr_ext_workspace_handle_v1 *workspace;
 	wl_list_for_each(workspace, &server.workspace_manager->workspaces, link)
-		if (workspace->state == EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE)
+		if ((workspace->state & EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE) != 0)
 			return workspace;
 
 	return NULL;
@@ -838,6 +890,52 @@ desktop_t *desktop_special_get(output_t *m, const char *name) {
 
 	wlr_log(WLR_INFO, "Created special desktop %s on %s", d->name, m->name);
 	return d;
+}
+
+void desktop_special_close_if_empty(desktop_t *d) {
+	if (d == NULL || !d->special || desktop_has_toplevels(d))
+		return;
+
+	if (!wl_list_empty(&d->minimized))
+		return;
+
+	output_t *m = d->output;
+	if (m == NULL)
+		return;
+
+	if (m->desk == d) {
+		desktop_t *back = m->desk_under != NULL ? m->desk_under : desktop_first_normal(m);
+		if (back == NULL || back == d)
+			return;
+
+		m->desk_under = NULL;
+		m->desk = back;
+		m->last_desk = NULL;
+		workspace_update_visibility(m, back);
+
+		if (back->focus == NULL)
+			back->focus = desktop_fallback_focus(back, NULL);
+		if (back->focus != NULL)
+			focus_node(m, back, back->focus);
+
+		struct wlr_ext_workspace_handle_v1 *back_ws = find_workspace_by_name(back->name);
+		if (back_ws != NULL) {
+			wlr_ext_workspace_handle_v1_set_active(back_ws, true);
+			wlr_ext_workspace_handle_v1_set_hidden(back_ws, false);
+		}
+	}
+
+	if (m->desk_under == d)
+		m->desk_under = NULL;
+	if (m->last_desk == d)
+		m->last_desk = NULL;
+
+	wl_list_remove(&d->link);
+	workspace_remove_desktop(d);
+	desktop_minimized_clear(d);
+	layout_states_clear(d);
+	wlr_log(WLR_INFO, "Removed empty special desktop %s", d->name);
+	free(d);
 }
 
 bool desktop_special_toggle(output_t *m, const char *name) {

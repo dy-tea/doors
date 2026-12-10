@@ -537,6 +537,8 @@ void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 		if (n->destroying && n->ntxnrefs == 0)
 			free_node(n);
 	}
+
+	desktop_special_close_if_empty(d);
 }
 
 void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
