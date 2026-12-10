@@ -3,6 +3,7 @@
 #include "fwd.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <wlr/types/wlr_ext_workspace_v1.h>
 
 void workspace_init(void);
@@ -20,3 +21,8 @@ desktop_t *find_desktop_by_name(const char *name);
 desktop_t *find_desktop_by_name_in_monitor(output_t *mon, const char *name);
 
 void desktop_init(desktop_t *d, output_t *output, const char *name);
+
+bool desktop_special_name(const char *name, char *out, size_t size);
+desktop_t *desktop_special_get(output_t *m, const char *name);
+bool desktop_special_toggle(output_t *m, const char *name);
+desktop_t *desktop_next_normal(desktop_t *d, bool forward);

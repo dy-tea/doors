@@ -797,6 +797,18 @@ C<doorsctl desktop -l|--layout I<layout> [--all]>
 Set desktop layout. Layouts registered by plugins (see L<doors-plugins(7)>
 and C<doorsctl plugin load>) can be set by name as well.
 
+=item I<--special>
+
+C<doorsctl desktop -S|--special [name]>
+
+Show a named special desktop over the current one, or hide it. The command
+creates the desktop on first use. The name turns into C<special:I<name>>.
+A special desktop holds floating windows, takes new windows, and stays out of
+C<next>/C<prev> cycling, number keys and index-based switching. The desktop
+below stays on screen but takes no pointer input while the special desktop is
+shown. Hide it again with the same command, or move away with a normal desktop
+switch.
+
 =item I<--rename>
 
 C<doorsctl desktop -n|--rename I<name>>
@@ -813,7 +825,9 @@ Swap contents with another desktop.
 
 C<doorsctl desktop -r|--remove>
 
-Remove current empty desktop.
+Remove the current desktop when it has no windows.
+To remove a special desktop run:
+C<doorsctl desktop special:I<name> -r>.
 
 =item I<--bubble>
 

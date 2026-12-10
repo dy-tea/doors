@@ -28,6 +28,7 @@ test_programs = {
 	'ipc-dry-run': 'test_ipc_dry_run.c',
 	'layer-rule': 'test_layer_rule.c',
 	'size-limits': 'test_size_limits.c',
+	'special-desktop': 'test_special_desktop.c',
 	'permission': 'test_permission.c',
 	'subscribe': 'test_subscribe.c',
 	'config-reset': 'test_config_reset.c',

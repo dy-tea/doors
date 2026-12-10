@@ -812,8 +812,7 @@ void focus_next_desktop(void) {
 	if (!server.focused_output || !server.focused_output->desk)
 		return;
 
-	desktop_t *next = server.focused_output->desk->link.next != &server.focused_output->desk_list ?
-		wl_container_of(server.focused_output->desk->link.next, next, link) : NULL;
+	desktop_t *next = desktop_next_normal(server.focused_output->desk, true);
 	if (next != NULL)
 		workspace_switch_to_desktop(next->name);
 }
@@ -822,8 +821,7 @@ void focus_prev_desktop(void) {
 	if (!server.focused_output || !server.focused_output->desk)
 		return;
 
-	desktop_t *prev = server.focused_output->desk->link.prev != &server.focused_output->desk_list ?
-		wl_container_of(server.focused_output->desk->link.prev, prev, link) : NULL;
+	desktop_t *prev = desktop_next_normal(server.focused_output->desk, false);
 	if (prev != NULL) {
 		wlr_log(WLR_DEBUG, "Focus prev desktop - %s", prev->name);
 		workspace_switch_to_desktop(prev->name);
@@ -935,6 +933,8 @@ void send_to_desktop(const int desktop_index) {
 	desktop_t *target = NULL, *d;
 	int idx = 0;
 	wl_list_for_each(d, &output_focused()->desk_list, link) {
+		if (d->special)
+			continue;
 		if (idx == desktop_index) {
 			target = d;
 			break;
@@ -969,8 +969,7 @@ void send_to_next_desktop(void) {
 	if (focused == NULL || focused->desk == NULL)
 		return;
 
-	desktop_t *next = focused->desk->link.next != &focused->desk_list ?
-		wl_container_of(focused->desk->link.next, next, link) : NULL;
+	desktop_t *next = desktop_next_normal(focused->desk, true);
 	if (next != NULL) {
 		send_to_desktop_by_name(next->name);
 		wlr_log(WLR_INFO, "Sent window to next desktop");
@@ -983,8 +982,7 @@ void send_to_prev_desktop(void) {
 	if (focused == NULL || focused->desk == NULL)
 		return;
 
-	desktop_t *prev = focused->desk->link.prev != &focused->desk_list ?
-		wl_container_of(focused->desk->link.prev, prev, link) : NULL;
+	desktop_t *prev = desktop_next_normal(focused->desk, false);
 	if (prev != NULL) {
 		send_to_desktop_by_name(prev->name);
 		wlr_log(WLR_INFO, "Sent window to previous desktop");

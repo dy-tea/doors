@@ -81,6 +81,7 @@ static void output_orphan_desktops(output_t *output) {
 	}
 	wl_list_init(&output->desk_list);
 	output->desk = NULL;
+	output->desk_under = NULL;
 }
 
 static void output_recover_after_removal(desktop_t *active_desk, bool was_focused) {

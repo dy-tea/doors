@@ -146,6 +146,28 @@ static void desk_layout(ipc_args_t *a) {
 	ipc_ok(a, "layout changed\n");
 }
 
+// desktop -S|--special [name] shows or hides a named overlay desktop
+static void desk_special(ipc_args_t *a) {
+	const char *arg = ipc_peek(a);
+	const char *name = (arg != NULL && arg[0] != '-') ? ipc_take(a) : NULL;
+	if (!ipc_end(a))
+		return;
+
+	output_t *m = server.focused_output;
+	if (m == NULL) {
+		ipc_fail(a, "No focused monitor\n");
+		return;
+	}
+
+	if (!desktop_special_toggle(m, name)) {
+		ipc_fail(a, "Cannot toggle special desktop\n");
+		return;
+	}
+
+	transaction_commit_dirty();
+	ipc_ok(a, "special desktop toggled\n");
+}
+
 static void desk_rename(ipc_args_t *a) {
 	output_t *m;
 	desktop_t *desk = desk_target(a, &m);
@@ -198,18 +220,33 @@ static void desk_swap(ipc_args_t *a) {
 	ipc_ok(a, "swapped\n");
 }
 
+static size_t desk_count_normal(output_t *mon) {
+	size_t count = 0;
+
+	desktop_t *d;
+	wl_list_for_each(d, &mon->desk_list, link)
+		if (!d->special)
+			count++;
+
+	return count;
+}
+
 static void desk_remove(ipc_args_t *a) {
 	output_t *mon;
 	desktop_t *desk = desk_target(a, &mon);
 	if (!desk)
 		return;
 
-	if (wl_list_length(&mon->desk_list) == 1) {
+	if (!desk->special && desk_count_normal(mon) <= 1) {
 		ipc_fail(a, "Cannot remove the only desktop\n");
 		return;
 	}
-	if (desktop_has_toplevels(desk)) {
-		ipc_fail(a, "Cannot remove a desktop with windows\n");
+
+	node_t **windows = NULL;
+	const int window_count = desktop_toplevels(desk, &windows);
+	free(windows);
+	if (window_count > 0) {
+		ipc_fail(a, "Desktop \"%s\" still has %d window(s)\n", desk->name, window_count);
 		return;
 	}
 
@@ -222,11 +259,16 @@ static void desk_remove(ipc_args_t *a) {
 
 	if (mon->desk == desk) {
 		mon->desk = next ? next : prev;
+		// the desktop under a removed overlay must not stay visible
+		if (desk->special)
+			mon->desk_under = NULL;
 		if (mon->desk)
 			focus_node(mon, mon->desk, mon->desk->focus);
 	}
 	if (mon->last_desk == desk)
 		mon->last_desk = next ? next : prev;
+	if (mon->desk_under == desk)
+		mon->desk_under = NULL;
 
 	ipc_put_status(SUB_MASK_DESKTOP_REMOVE, "desktop_remove[%s]\n", desk->name);
 	desktop_minimized_clear(desk);
@@ -272,7 +314,7 @@ static void desk_to_monitor(ipc_args_t *a) {
 		ipc_fail(a, "Already on target monitor\n");
 		return;
 	}
-	if (wl_list_length(&mon->desk_list) == 1) {
+	if (!desk->special && desk_count_normal(mon) <= 1) {
 		ipc_fail(a, "Cannot move the only desktop\n");
 		return;
 	}
@@ -295,6 +337,8 @@ static void desk_to_monitor(ipc_args_t *a) {
 	}
 	if (src_mon->last_desk == desk)
 		src_mon->last_desk = src_mon->desk;
+	if (src_mon->desk_under == desk)
+		src_mon->desk_under = NULL;
 
 	transaction_commit_dirty();
 	ipc_ok(a, "desktop moved to monitor\n");
@@ -312,6 +356,7 @@ static void desk_focus_sub(ipc_args_t *a) {
 const ipc_sub_t desktop_subs[] = {
 	IPC_SUB("-f", "--focus", "desktop -f|--focus [next|last|prev]", desk_focus_sub),
 	IPC_SUB("-l", "--layout", "desktop -l|--layout <layout> [--all]", desk_layout),
+	IPC_SUB("-S", "--special", "desktop -S|--special [name]", desk_special),
 	IPC_SUB("-n", "--rename", "desktop -n|--rename <name>", desk_rename),
 	IPC_SUB("-s", "--swap", "desktop -s|--swap <desktop>", desk_swap),
 	IPC_SUB("-r", "--remove", "desktop -r|--remove", desk_remove),

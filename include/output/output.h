@@ -65,6 +65,7 @@ typedef struct output_t {
 
 	struct wlr_box rectangle;
 	desktop_t *desk, *last_desk;
+	desktop_t *desk_under;
 	struct wl_list desk_list;
 	struct wl_list link;
 

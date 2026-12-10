@@ -110,6 +110,15 @@ void *desktop_type_at(const double lx, const double ly, struct wlr_surface **sur
 
 	*surface = scene_surface->surface;
 
+	const view_t *hit = view_from_wlr_surface(*surface);
+	if (hit != NULL && hit->node != NULL && hit->node->desktop != NULL) {
+		const output_t *hit_out = hit->node->output;
+		if (hit_out != NULL && hit->node->desktop == hit_out->desk_under) {
+			*surface = NULL;
+			return NULL;
+		}
+	}
+
 	struct wlr_scene_tree *tree = node->parent;
 	for (; tree != NULL && tree->node.data == NULL; tree = tree->node.parent)
 		;

@@ -161,6 +161,7 @@ struct desktop_t {
 	struct wl_list link;
 	int window_gap;
 	struct output_t *output;
+	bool special;
 	uint32_t fullscreen_recreate_pending_window_id;
 	pid_t fullscreen_recreate_pending_pid;
 

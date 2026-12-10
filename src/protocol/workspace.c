@@ -9,6 +9,8 @@
 #include "tree.h"
 #include "types.h"
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
@@ -228,7 +230,7 @@ void workspace_create_desktop(const char *name) {
 }
 
 static void update_window_visibility(node_t *node, output_t *m, desktop_t *current_desktop,
-		int *count) {
+		desktop_t *under, int *count) {
 	if (!node)
 		return;
 
@@ -248,6 +250,7 @@ static void update_window_visibility(node_t *node, output_t *m, desktop_t *curre
 
 	bool should_show = false;
 	bool found = false;
+	desktop_t *node_desk = NULL;
 	desktop_t *d;
 	wl_list_for_each(d, &m->desk_list, link) {
 		if (d->root != NULL) {
@@ -255,7 +258,8 @@ static void update_window_visibility(node_t *node, output_t *m, desktop_t *curre
 			while (parent != NULL) {
 				if (parent == d->root) {
 					// this node belongs to desktop d
-					should_show = (d == current_desktop);
+					node_desk = d;
+					should_show = (d == current_desktop) || (d == under);
 					found = true;
 					goto found_desktop;
 				}
@@ -266,12 +270,15 @@ static void update_window_visibility(node_t *node, output_t *m, desktop_t *curre
 
 	if (!found) {
 		if (node->scratchpad) {
-			should_show = (node->desktop == current_desktop);
+			node_desk = node->desktop;
+			should_show = (node->desktop == current_desktop) || (node->desktop == under);
 			found = true;
 		} else if (node->client && (node->client->state == STATE_FLOATING ||
 				node->client->state == STATE_FULLSCREEN) && node->desktop != NULL) {
 			// a pinned window stays on screen on every desktop of its output
-			should_show = (node->desktop == current_desktop) || node_is_pinned(node);
+			node_desk = node->desktop;
+			should_show = (node->desktop == current_desktop) || (node->desktop == under) ||
+				node_is_pinned(node);
 			found = true;
 		} else {
 			should_show = false;
@@ -280,7 +287,7 @@ static void update_window_visibility(node_t *node, output_t *m, desktop_t *curre
 
 found_desktop:
 	// a layout can choose to reveal only part of the toplevels on its desktops
-	if (should_show && !layout_wants_visible(current_desktop, node))
+	if (should_show && !layout_wants_visible(node_desk != NULL ? node_desk : current_desktop, node))
 		should_show = false;
 
 	if (should_show && node_is_minimized(node))
@@ -302,11 +309,16 @@ found_desktop:
 void workspace_update_visibility(output_t *m, desktop_t *current_desktop) {
 	int window_count = 0;
 
+	// the desktop below a shown special desktop stays visible
+	desktop_t *under = m != NULL ? m->desk_under : NULL;
+	if (under == current_desktop)
+		under = NULL;
+
 	view_t *view;
 	wl_list_for_each(view, &server.views, link) {
 		if (!view->mapped || !view->scene_tree || !view->node)
 			continue;
-		update_window_visibility(view->node, m, current_desktop, &window_count);
+		update_window_visibility(view->node, m, current_desktop, under, &window_count);
 	}
 }
 
@@ -537,11 +549,19 @@ void workspace_switch_to_desktop(const char *name) {
 			output = d->output;
 	}
 
+	// leaving a special desktop drops the desktop below it, moving between two
+	// special desktops keeps it
+	if (output->desk != NULL && output->desk != d && output->desk->special && !d->special)
+		output->desk_under = NULL;
+
 	desktop_t *old_desktop = output->desk;
 	if (old_desktop && old_desktop != d)
 		output->last_desk = old_desktop;
 
-	if (settings.enable_animations && old_desktop && old_desktop != d && output) {
+	// an overlay slides over the desktop below it, so the desktop stays in place
+	const bool slide = settings.enable_animations && old_desktop && old_desktop != d && output &&
+		!old_desktop->special && !d->special;
+	if (slide) {
 		workspace_switch_animate(output, old_desktop, d);
 		return;
 	}
@@ -610,6 +630,8 @@ void workspace_switch_to_desktop_by_index(int index) {
 	desktop_t *d;
 	int idx = 0;
 	wl_list_for_each(d, &server.focused_output->desk_list, link) {
+		if (d->special)
+			continue;
 		if (idx == index) {
 			target = d;
 			break;
@@ -714,4 +736,99 @@ desktop_t *find_desktop_by_name_in_monitor(output_t *mon, const char *name) {
 			return d;
 	}
 	return NULL;
+}
+
+bool desktop_special_name(const char *name, char *out, const size_t size) {
+	if (out == NULL || size == 0)
+		return false;
+
+	out[0] = '\0';
+	if (name == NULL || name[0] == '\0')
+		return false;
+
+	if (streq(name, "special"))
+		snprintf(out, size, "special:special");
+	else if (strncmp(name, "special:", 8) == 0)
+		snprintf(out, size, "%s", name);
+	else
+		snprintf(out, size, "special:%s", name);
+
+	return true;
+}
+
+static desktop_t *desktop_first_normal(output_t *m) {
+	if (m == NULL)
+		return NULL;
+
+	desktop_t *d;
+	wl_list_for_each(d, &m->desk_list, link)
+		if (!d->special)
+			return d;
+
+	return NULL;
+}
+
+desktop_t *desktop_next_normal(desktop_t *d, const bool forward) {
+	if (d == NULL || d->output == NULL)
+		return NULL;
+
+	struct wl_list *stop = &d->output->desk_list;
+	for (struct wl_list *l = forward ? d->link.next : d->link.prev; l != stop; l = forward ? l->next :
+			l->prev) {
+		desktop_t *cand = wl_container_of(l, cand, link);
+		if (!cand->special)
+			return cand;
+	}
+
+	return NULL;
+}
+
+desktop_t *desktop_special_get(output_t *m, const char *name) {
+	char full[SMALEN];
+	if (m == NULL || !desktop_special_name(name, full, sizeof(full)))
+		return NULL;
+
+	desktop_t *d = find_desktop_by_name_in_monitor(m, full);
+	if (d != NULL)
+		return d;
+
+	d = calloc(1, sizeof(*d));
+	if (d == NULL) {
+		wlr_log(WLR_ERROR, "Allocation failed for special desktop %s", full);
+		return NULL;
+	}
+
+	desktop_init(d, m, full);
+	d->special = true;
+	layout_set(d, LAYOUT_FLOATING);
+	workspace_create_desktop(d->name);
+
+	wlr_log(WLR_INFO, "Created special desktop %s on %s", d->name, m->name);
+	return d;
+}
+
+bool desktop_special_toggle(output_t *m, const char *name) {
+	if (m == NULL)
+		return false;
+
+	desktop_t *sp = desktop_special_get(m, name);
+	if (sp == NULL)
+		return false;
+
+	if (m->desk == sp) {
+		desktop_t *back = m->desk_under != NULL ? m->desk_under : desktop_first_normal(m);
+		if (back == NULL || back == sp)
+			return false;
+		m->desk_under = NULL;
+		workspace_switch_to_desktop(back->name);
+		return true;
+	}
+
+	if (m->desk != NULL && !m->desk->special)
+		m->desk_under = m->desk;
+	else if (m->desk_under == NULL)
+		m->desk_under = desktop_first_normal(m);
+
+	workspace_switch_to_desktop(sp->name);
+	return true;
 }
