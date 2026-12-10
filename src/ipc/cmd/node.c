@@ -247,6 +247,19 @@ static void node_to_desktop(ipc_args_t *a) {
 	ipc_ok(a, "node sent to desktop\n");
 }
 
+// a pinned window lives on the active desktop of its monitor
+static void pin_node_to_current_desktop(node_t *n, output_t *m) {
+	if (n == NULL || n->client == NULL || m == NULL || m->desk == NULL)
+		return;
+	if (n->desktop == m->desk && n->output == m)
+		return;
+
+	n->desktop = m->desk;
+	n->output = m;
+	node_set_dirty(n);
+	transaction_commit_dirty();
+}
+
 static bool *node_flag_field(node_t *n, const char *key) {
 	if (streq(key, "sticky"))
 		return &n->sticky;
@@ -301,7 +314,15 @@ static void node_flag(ipc_args_t *a) {
 		transaction_commit_dirty();
 		ipc_ok(a, "Flag changed\n");
 	} else if (field != NULL) {
-		*field = val ? want : !*field;
+		const bool value = val ? want : !*field;
+		if (streq(key, "sticky") && value && !IS_FLOATING(n->client)) {
+			ipc_fail(a, "Window must be floating to pin\n");
+			return;
+		}
+
+		*field = value;
+		if (streq(key, "sticky") && value)
+			pin_node_to_current_desktop(n, m);
 		transaction_commit_dirty();
 		ipc_ok(a, "Flag changed\n");
 	} else if (streq(key, "blur")) {

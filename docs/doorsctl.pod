@@ -1622,10 +1622,15 @@ limit applies. The C<respect_tiled_min_size> setting does not block a rule
 minimum.
 
 The consequences that take C<on|off> are C<follow>, C<focus>, C<manage>,
-C<locked>, C<hidden>, C<maximized>, C<minimized>, C<sticky>, C<blur>,
-C<mica>, C<acrylic>, C<shadow>, C<block_out_from_screenshare>,
+C<locked>, C<hidden>, C<maximized>, C<minimized>, C<sticky>, C<pin>,
+C<blur>, C<mica>, C<acrylic>, C<shadow>, C<block_out_from_screenshare>,
 C<allow_tearing>, C<shortcuts_inhibitor>, C<animations_disable>,
 C<no_dim>, C<no_initial_focus>, C<stay_focused>, and C<idle_inhibit>.
+
+C<pin> is the same flag as C<sticky>. A sticky floating window stays on
+screen on every desktop of its output. A pinned window moves to the current
+desktop of its output. The flag is clear when the window is not floating, so
+a tiled window cannot stay pinned.
 
 C<no_anim>, C<no_blur> and C<no_shadow> are the inverse of
 C<animations_disable>, C<blur> and C<shadow>. C<no_initial_focus> opens the

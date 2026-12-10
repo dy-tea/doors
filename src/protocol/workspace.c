@@ -270,7 +270,8 @@ static void update_window_visibility(node_t *node, output_t *m, desktop_t *curre
 			found = true;
 		} else if (node->client && (node->client->state == STATE_FLOATING ||
 				node->client->state == STATE_FULLSCREEN) && node->desktop != NULL) {
-			should_show = (node->desktop == current_desktop);
+			// a pinned window stays on screen on every desktop of its output
+			should_show = (node->desktop == current_desktop) || node_is_pinned(node);
 			found = true;
 		} else {
 			should_show = false;
@@ -359,7 +360,7 @@ static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desk
 		node_t *n;
 		struct wlr_scene_tree *tree;
 		while (desktop_window_iter_advance(&it, &n, &tree)) {
-			if (!tree || !tree->node.enabled || node_is_minimized(n))
+			if (!tree || !tree->node.enabled || node_is_minimized(n) || node_is_pinned(n))
 				continue;
 			struct wlr_box target = window_target_rect(n);
 			struct wlr_box from = {
@@ -392,7 +393,7 @@ static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desk
 		node_t *n;
 		struct wlr_scene_tree *tree;
 		while (desktop_window_iter_advance(&it, &n, &tree)) {
-			if (!tree || node_is_minimized(n))
+			if (!tree || node_is_minimized(n) || node_is_pinned(n))
 				continue;
 			n->client->flags.shown = true;
 			wlr_scene_node_set_enabled(&tree->node, true);

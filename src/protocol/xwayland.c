@@ -605,6 +605,10 @@ static void handle_map(struct wl_listener *listener, void *data) {
 			(void *)xwayland_toplevel->view.scene_tree, xwayland_toplevel->view.scene_tree->node.enabled);
 	}
 
+	// a pin only applies to a floating window
+	if (node->sticky && !IS_FLOATING(client))
+		node->sticky = false;
+
 	bool target_desktop_is_focused = (target_desktop == target_monitor->desk);
 
 	// floating toplevels are kept out of the tree

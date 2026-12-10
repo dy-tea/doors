@@ -355,6 +355,10 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 		layout_init_client(target_output, target_desktop, n->client);
 	}
 
+	// a pin only applies to a floating window
+	if (n->sticky && !IS_FLOATING(n->client))
+		n->sticky = false;
+
 	// notify wlr_foreign_toplevel clients about the output association
 	if (toplevel->view.foreign_toplevel && target_output && target_output->wlr_output)
 		wlr_foreign_toplevel_handle_v1_output_enter(toplevel->view.foreign_toplevel,

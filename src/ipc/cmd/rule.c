@@ -16,6 +16,7 @@ static const str_pair_t rule_flag_names[] = {
 	{"maximized", RULE_TYPE_MAXIMIZED},
 	{"minimized", RULE_TYPE_MINIMIZED},
 	{"sticky", RULE_TYPE_STICKY},
+	{"pin", RULE_TYPE_STICKY},
 	{"blur", RULE_TYPE_BLUR},
 	{"mica", RULE_TYPE_MICA},
 	{"acrylic", RULE_TYPE_ACRYLIC},
