@@ -1374,7 +1374,8 @@ Set preselection ratio.
 
 C<doorsctl node -s|--swap I<id>>
 
-Swap with node.
+Swap with node. When both nodes are tabs of one group, the tabs change place.
+The tab bar redraws to show the new order.
 
 =item I<interactive_move>
 

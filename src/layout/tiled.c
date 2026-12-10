@@ -21,11 +21,15 @@ static node_t *closest_leaf(node_t *sub, node_t *from, direction_t dir) {
 	const bool horiz = dir == DIR_WEST || dir == DIR_EAST;
 	struct wlr_box f = from->rectangle;
 	node_t *best = NULL;
+	bool best_shown = false;
 	long best_overlap = -1, best_dist = 0;
 
 	FOR_EACH_LEAF(leaf, sub) {
 		if (node_is_invisible(leaf))
 			continue;
+
+		// tab members share one rectangle, so only the tab on screen counts
+		const bool shown = leaf->client != NULL && leaf->client->flags.shown;
 
 		const struct wlr_box r = leaf->rectangle;
 		long lo, hi, dist;
@@ -39,8 +43,11 @@ static node_t *closest_leaf(node_t *sub, node_t *from, direction_t dir) {
 			dist = dir == DIR_SOUTH ? r.y : -(r.y + r.height);
 		}
 		const long overlap = hi - lo;
-		if (best == NULL || overlap > best_overlap || (overlap == best_overlap && dist < best_dist)) {
+		const bool tie = best != NULL && overlap == best_overlap && dist == best_dist;
+		if (best == NULL || overlap > best_overlap || (overlap == best_overlap && dist < best_dist) ||
+				(tie && shown && !best_shown)) {
 			best = leaf;
+			best_shown = shown;
 			best_overlap = overlap;
 			best_dist = dist;
 		}

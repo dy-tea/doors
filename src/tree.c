@@ -746,6 +746,14 @@ void swap_nodes(output_t *m1, desktop_t *d1, node_t *n1, output_t *m2, desktop_t
 	if (c2 != NULL && c2->view != NULL)
 		c2->view->node = n1;
 
+	// the tab labels belong to the leaves, so refresh both groups
+	node_t *tab1 = tabbed_ancestor(n1);
+	node_t *tab2 = tabbed_ancestor(n2);
+	if (tab1 != NULL)
+		tabs_rebuild(tab1);
+	if (tab2 != NULL && tab2 != tab1)
+		tabs_rebuild(tab2);
+
 	if (n1_focused)
 		focus_node(m2, d2, n2);
 	if (n2_focused)

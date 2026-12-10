@@ -25,6 +25,7 @@ struct tab_bar_t {
 	tab_entry_t *entries;
 	size_t entry_count;
 	struct wlr_box rect;
+	uint32_t active_id;
 };
 
 size_t tabbed_leaf_count(node_t *n);

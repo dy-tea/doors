@@ -61,6 +61,14 @@ node_t *tab_focus_leaf(node_t *tabbed_node, node_t *focus) {
 				return focus;
 	}
 
+	// keep the tab the group showed last
+	if (tabbed_node->tab_bar != NULL && tabbed_node->tab_bar->active_id != 0) {
+		FOR_EACH_LEAF(leaf, tabbed_node) {
+			if (leaf->id == tabbed_node->tab_bar->active_id)
+				return leaf;
+		}
+	}
+
 	// pick first leaf in group
 	node_t *first = NULL;
 	collect_leaves(tabbed_node, &first, 1);
@@ -351,6 +359,9 @@ node_t *tabs_hit_test_desktop(const desktop_t *d, const double lx, const double 
 
 // shows only `active` among the leaves of a tab group
 void tabs_set_active_leaf(node_t *tabbed, const node_t *active) {
+	if (tabbed->tab_bar != NULL)
+		tabbed->tab_bar->active_id = active != NULL ? active->id : 0;
+
 	FOR_EACH_LEAF_SANS_ROOT(leaf, tabbed) {
 		if (leaf->client == NULL || IS_FLOATING(leaf->client))
 			continue;
