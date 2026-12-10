@@ -16,11 +16,15 @@
 
 #define DIM_FULL_PI 3.14159265358979323846
 
-static void dim_get_color(float out[4]) {
-	float alpha = settings.dim_color[3] * settings.dim_strength;
+static void dim_get_color_strength(float out[4], const float strength) {
+	float alpha = settings.dim_color[3] * strength;
 	for (int i = 0; i < 3; i++)
 		out[i] = settings.dim_color[i] * alpha;
 	out[3] = alpha;
+}
+
+static void dim_get_color(float out[4]) {
+	dim_get_color_strength(out, settings.dim_strength);
 }
 
 static void dim_track_path(cairo_t *cairo, double x, double y, double width, double height,
@@ -247,9 +251,68 @@ void dim_destroy_view(view_t *view) {
 	view->dim_node = NULL;
 }
 
+static void dim_update_special(output_t *output) {
+	if (settings.dim_special <= 0.0f || output->desk == NULL || !output->desk->special ||
+			output->desk_under == NULL) {
+		dim_scrim_reset(output->dim_node);
+		return;
+	}
+
+	const struct wlr_box *rect = &output->rectangle;
+	if (rect->width <= 0 || rect->height <= 0) {
+		dim_scrim_reset(output->dim_node);
+		return;
+	}
+
+	struct wlr_scene_node *topmost = NULL;
+	struct wlr_scene_node *child;
+	wl_list_for_each(child, &server.tile_tree->children, link) {
+		if (child->type != WLR_SCENE_NODE_TREE)
+			continue;
+
+		view_t *view;
+		wl_list_for_each(view, &server.views, link) {
+			if (view->scene_tree != (struct wlr_scene_tree *)child)
+				continue;
+			if (view->node != NULL && view->node->desktop == output->desk_under && view->mapped &&
+				child->enabled && dim_can_dim(view))
+				topmost = child;
+			break;
+		}
+
+		if (topmost != NULL)
+			break;
+	}
+
+	if (topmost == NULL) {
+		dim_scrim_reset(output->dim_node);
+		return;
+	}
+
+	struct dim_scrim_t *scrim = dim_ensure(&output->dim_node, topmost->parent);
+	if (scrim == NULL)
+		return;
+
+	float color[4];
+	dim_get_color_strength(color, settings.dim_special);
+
+	dim_apply_scrim(scrim, color, 1, 1, 0.0f);
+
+	wlr_scene_node_set_position(&scrim->node->node, rect->x, rect->y);
+	wlr_scene_buffer_set_dest_size(scrim->node, rect->width, rect->height);
+	wlr_scene_node_place_above(&scrim->node->node, topmost);
+	wlr_scene_node_set_enabled(&scrim->node->node, true);
+}
+
 void dim_update_output(output_t *output) {
 	if (output == NULL)
 		return;
+
+	// while an overlay shows, dim_special replaces dim_inactive and dim_below
+	if (output->desk != NULL && output->desk->special) {
+		dim_update_special(output);
+		return;
+	}
 
 	struct dim_scrim_t *scrim = output->dim_node;
 

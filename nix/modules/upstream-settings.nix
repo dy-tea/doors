@@ -500,6 +500,7 @@ in
       (mkBool "dim_inactive" [ "dim" "inactive" ] "Darken everything except the focused window." false)
       (mkBool "dim_below" [ "dim" "below" ] "Darken the area behind every window." false)
       (mkFloat "dim_strength" [ "dim" "strength" ] unit "Opacity of the dim scrim." 0.1)
+      (mkFloat "dim_special" [ "dim" "special" ] unit "Opacity of the scrim over the desktop below a shown special desktop." 0.2)
       (mkRgba "dim_color" [ "dim" "color" ] "Colour of the dim scrim." [ 0.0 0.0 0.0 1.0 ])
 
       # borders

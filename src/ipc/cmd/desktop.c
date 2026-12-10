@@ -271,6 +271,7 @@ static void desk_remove(ipc_args_t *a) {
 		mon->desk_under = NULL;
 
 	ipc_put_status(SUB_MASK_DESKTOP_REMOVE, "desktop_remove[%s]\n", desk->name);
+	workspace_remove_desktop(desk);
 	desktop_minimized_clear(desk);
 	layout_states_clear(desk);
 	free(desk);

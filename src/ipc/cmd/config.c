@@ -180,6 +180,7 @@ const setting_t settings_table[] = {
 	B("dim_inactive", NULL, settings.dim_inactive, 0, on_dim),
 	B("dim_below", NULL, settings.dim_below, 0, on_dim),
 	F("dim_strength", NULL, settings.dim_strength, 0.0, 1.0, "%.3f\n", 0, on_dim),
+	F("dim_special", NULL, settings.dim_special, 0.0, 1.0, "%.3f\n", 0, on_dim),
 	C("dim_color", NULL, settings.dim_color, 0, on_dim),
 
 	/* opacity */

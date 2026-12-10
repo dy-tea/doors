@@ -172,6 +172,7 @@ typedef struct {
 	bool dim_inactive; // darken everything but the focused window
 	bool dim_below; // darken the area behind each window
 	float dim_strength;
+	float dim_special; // darken the desktop below a shown special desktop
 	float dim_color[4];
 
 	// opacity per window state

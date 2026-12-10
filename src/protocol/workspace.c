@@ -1,4 +1,5 @@
 #include "animation.h"
+#include "dim.h"
 #include "ipc/ipc.h"
 #include "layout/layout.h"
 #include "macros.h"
@@ -202,6 +203,35 @@ void desktop_init(desktop_t *d, output_t *output, const char *name) {
 	wl_list_insert(output->desk_list.prev, &d->link);
 }
 
+void workspace_remove_desktop(desktop_t *desk) {
+	if (!server.workspace_manager || desk == NULL)
+		return;
+
+	struct wlr_ext_workspace_handle_v1 *workspace = find_workspace_by_name(desk->name);
+	if (workspace == NULL)
+		return;
+
+	const bool was_active = (workspace->state & EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE) != 0;
+	wlr_ext_workspace_handle_v1_destroy(workspace);
+
+	wlr_log(WLR_DEBUG, "Removed workspace: %s", desk->name);
+
+	// the desktop that takes over keeps a workspace active in the bar
+	if (!was_active || desk->output == NULL)
+		return;
+
+	desktop_t *current = desk->output->desk;
+	if (current == NULL || current == desk)
+		return;
+
+	workspace = find_workspace_by_name(current->name);
+	if (workspace == NULL)
+		return;
+
+	wlr_ext_workspace_handle_v1_set_active(workspace, true);
+	wlr_ext_workspace_handle_v1_set_hidden(workspace, false);
+}
+
 void workspace_create_desktop(const char *name) {
 	if (!server.workspace_manager)
 		return;
@@ -320,6 +350,9 @@ void workspace_update_visibility(output_t *m, desktop_t *current_desktop) {
 			continue;
 		update_window_visibility(view->node, m, current_desktop, under, &window_count);
 	}
+
+	// the scrim of a shown special desktop follows the visible desktops
+	dim_update_output(m);
 }
 
 static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desktop_t *new_desk) {

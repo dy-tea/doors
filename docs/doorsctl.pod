@@ -311,6 +311,14 @@ C<doorsctl config dim_strength [I<value>]>
 
 Sets the dim strength (0.0-1.0). Defaults to C<0.1>.
 
+=item I<dim_special>
+
+C<doorsctl config dim_special [I<value>]>
+
+Darkens the desktop below a shown special desktop (0.0-1.0). While a special
+desktop is shown, it replaces C<dim_inactive> and C<dim_below> on that output.
+Defaults to C<0.2>.
+
 =item I<dim_color>
 
 C<doorsctl config dim_color [I<color>]>
