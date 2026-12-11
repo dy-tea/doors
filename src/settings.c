@@ -209,6 +209,43 @@ const char *setting_type_name(const setting_type_t type) {
 	return names[type];
 }
 
+size_t setting_storage_size(const setting_t *s) {
+	switch (s->type) {
+	case SETTING_BOOL:
+		return sizeof(bool);
+	case SETTING_INT:
+	case SETTING_ENUM:
+		return sizeof(int);
+	case SETTING_FLOAT:
+		return sizeof(float);
+	case SETTING_DOUBLE:
+		return sizeof(double);
+	case SETTING_STR:
+		return s->size;
+	case SETTING_RGBA:
+		return 4 * sizeof(float);
+	}
+	return 0;
+}
+
+size_t setting_storage_align(const setting_t *s) {
+	switch (s->type) {
+	case SETTING_BOOL:
+		return _Alignof(bool);
+	case SETTING_INT:
+	case SETTING_ENUM:
+		return _Alignof(int);
+	case SETTING_FLOAT:
+	case SETTING_RGBA:
+		return _Alignof(float);
+	case SETTING_DOUBLE:
+		return _Alignof(double);
+	case SETTING_STR:
+		return 1;
+	}
+	return 1;
+}
+
 void setting_err(char *err, const size_t errsz, const char *fmt, ...) {
 	if (err == NULL || errsz == 0)
 		return;

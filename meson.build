@@ -234,6 +234,7 @@ doors_sources = [
 		'src' / 'scratchpad.c',
 		'src' / 'server.c',
 		'src' / 'settings.c',
+		'src' / 'settings_defaults.c',
 		'src' / 'settings_enum.c',
 		'src' / 'spring.c',
 		'src' / 'str.c',

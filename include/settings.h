@@ -66,6 +66,9 @@ void setting_range(const setting_t *s, char *buf, size_t bufsz);
 // number of bytes to store a setting
 size_t setting_storage_size(const setting_t *s);
 
+// alignment required to store a setting
+size_t setting_storage_align(const setting_t *s);
+
 // parse, range-check, store value, run side effects
 bool setting_apply(const setting_t *s, const char *value, char *err, size_t errsz, bool dry_run);
 

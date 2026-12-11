@@ -1,11 +1,7 @@
 #include "ipc/args.h"
 #include "layout/layout.h"
+#include "settings_defaults.h"
 #include "str.h"
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <wayland-server-core.h>
 
 const setting_t *layout_setting_find(const layout_t layout, const char *name) {
 	if (name == NULL)
@@ -58,150 +54,27 @@ bool layout_setting_set(const layout_t layout, const char *name, const char *val
 	return setting_apply(s, value, err, errsz, dry_run);
 }
 
-typedef struct layout_defaults_t {
-	layout_t layout;
-	unsigned char *data;
-	size_t *offset;
-	size_t *size;
-	size_t count;
-	struct wl_list link;
-} layout_defaults_t;
-
-static struct wl_list layout_defaults;
-static bool layout_defaults_ready;
-
-size_t setting_storage_size(const setting_t *s) {
-	switch (s->type) {
-	case SETTING_BOOL:
-		return sizeof(bool);
-	case SETTING_INT:
-	case SETTING_ENUM:
-		return sizeof(int);
-	case SETTING_FLOAT:
-		return sizeof(float);
-	case SETTING_DOUBLE:
-		return sizeof(double);
-	case SETTING_STR:
-		return s->size;
-	case SETTING_RGBA:
-		return 4 * sizeof(float);
-	}
-	return 0;
-}
-
-static size_t setting_storage_align(const setting_t *s) {
-	switch (s->type) {
-	case SETTING_BOOL:
-		return _Alignof(bool);
-	case SETTING_INT:
-	case SETTING_ENUM:
-		return _Alignof(int);
-	case SETTING_FLOAT:
-	case SETTING_RGBA:
-		return _Alignof(float);
-	case SETTING_DOUBLE:
-		return _Alignof(double);
-	case SETTING_STR:
-		return 1;
-	}
-	return 1;
-}
-
-static void defaults_entry_free(layout_defaults_t *entry) {
-	free(entry->data);
-	free(entry->offset);
-	free(entry->size);
-	free(entry);
-}
+static setting_defaults_t layout_defaults;
 
 void layout_defaults_init(void) {
-	if (layout_defaults_ready) {
-		layout_defaults_t *entry, *tmp;
-		wl_list_for_each_safe(entry, tmp, &layout_defaults, link) {
-			wl_list_remove(&entry->link);
-			defaults_entry_free(entry);
-		}
-	}
-
-	wl_list_init(&layout_defaults);
-	layout_defaults_ready = true;
-}
-
-static layout_defaults_t *defaults_for(const layout_t layout) {
-	if (!layout_defaults_ready)
-		return NULL;
-
-	layout_defaults_t *entry;
-	wl_list_for_each(entry, &layout_defaults, link) {
-		if (entry->layout == layout)
-			return entry;
-	}
-	return NULL;
+	setting_defaults_init(&layout_defaults);
 }
 
 void layout_defaults_capture(const layout_t layout) {
 	const layout_impl_t *impl = layout_get_impl(layout);
-	if (impl == NULL || impl->settings == NULL || impl->settings_count == 0)
-		return;
-	if (defaults_for(layout) != NULL)
+	if (impl == NULL)
 		return;
 
-	layout_defaults_t *entry = calloc(1, sizeof(*entry));
-	if (entry == NULL)
-		return;
-
-	entry->count = impl->settings_count;
-	entry->offset = calloc(entry->count, sizeof(*entry->offset));
-	entry->size = calloc(entry->count, sizeof(*entry->size));
-	if (entry->offset == NULL || entry->size == NULL) {
-		defaults_entry_free(entry);
-		return;
-	}
-
-	size_t total = 0;
-	for (size_t i = 0; i < entry->count; i++) {
-		const size_t align = setting_storage_align(&impl->settings[i]);
-		total = (total + align - 1) & ~(align - 1);
-
-		entry->offset[i] = total;
-		entry->size[i] = setting_storage_size(&impl->settings[i]);
-		total += entry->size[i];
-	}
-
-	entry->data = malloc(total > 0 ? total : 1);
-	if (entry->data == NULL) {
-		defaults_entry_free(entry);
-		return;
-	}
-
-	for (size_t i = 0; i < entry->count; i++)
-		memcpy(entry->data + entry->offset[i], impl->settings[i].ptr, entry->size[i]);
-
-	entry->layout = layout;
-	wl_list_insert(layout_defaults.prev, &entry->link);
+	setting_defaults_capture(&layout_defaults, layout, impl->settings, impl->settings_count);
 }
 
 // the recorded default storage of a setting, NULL when it was not captured
 static const void *setting_default(const layout_t layout, const setting_t *s) {
 	const layout_impl_t *impl = layout_get_impl(layout);
-	if (impl == NULL || impl->settings == NULL)
+	if (impl == NULL)
 		return NULL;
 
-	size_t index = SIZE_MAX;
-	for (size_t i = 0; i < impl->settings_count; i++) {
-		if (&impl->settings[i] == s) {
-			index = i;
-			break;
-		}
-	}
-	if (index == SIZE_MAX)
-		return NULL;
-
-	const layout_defaults_t *entry = defaults_for(layout);
-	if (entry == NULL || index >= entry->count)
-		return NULL;
-
-	return entry->data + entry->offset[index];
+	return setting_defaults_get(&layout_defaults, layout, impl->settings, impl->settings_count, s);
 }
 
 bool layout_setting_default(const layout_t layout, const char *name, char *buf,
