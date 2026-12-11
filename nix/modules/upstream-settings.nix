@@ -631,6 +631,14 @@ in
       (mkFloat "shadow_offset_y" [ "shadow" "offset-y" ] (between (-100.0) 100.0) "Vertical shadow offset, in pixels." 0.0)
       (mkRgba "shadow_color" [ "shadow" "color" ] "Shadow colour." [ 0.0 0.0 0.0 1.0 ])
 
+      # glow
+      (mkBool "glow_enabled" [ "glow" "enabled" ] "Enable the inner window glow." false)
+      (mkBool "glow_follow_border_color" [ "glow" "follow-border-color" ] "Let the glow use the border colour and gradient of the window state (focused, active or normal)." true)
+      (mkStr "glow_color" [ "glow" "color" ] hexColor "Glow colour, used when the glow does not follow the border colour." "ed1ca0ff")
+      (mkFloat "glow_opacity" [ "glow" "opacity" ] unit "Opacity of the glow, applied to its colour and gradient." 0.6)
+      (mkFloat "glow_range" [ "glow" "range" ] (between 0.0 100.0) "How far the glow reaches into the window, in pixels." 10.0)
+      (mkFloat "glow_render_power" [ "glow" "render-power" ] (between 1.0 8.0) "Glow falloff power. Larger values make a tighter glow." 3.0)
+
       # screen shader
       (mkBool "screen_shader_enabled" [ "shader" "enabled" ] "Enable the screen shader." false)
       (mkEnum "screen_shader" [ "shader" "shader" ] [ "none" "grayscale" "invert" "sepia" "nightlight" ] "Built-in screen shader to apply." "none")

@@ -88,6 +88,7 @@ client_t *make_client(void) {
 	c->shadow_offset_y = settings.shadow_offset_y;
 	memcpy(c->shadow_color, settings.shadow_color, sizeof(settings.shadow_color));
 
+	c->flags.glow = true;
 	layout_client_created(c);
 	return c;
 }

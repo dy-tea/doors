@@ -349,6 +349,15 @@ void surface_client_set_shadow(client_t *client, bool enabled) {
 		client_shadow_slot(client), enabled);
 }
 
+void surface_client_set_glow(client_t *client, bool enabled) {
+	if (!client)
+		return;
+
+	client->flags.glow = enabled;
+	if (client->view && client->view->glow)
+		client->view->glow->glow_dirty = true;
+}
+
 static void surface_set_opacity_for_each_buffer(struct wlr_scene_buffer *buffer, int x, int y,
 		void *data) {
 	(void)x;

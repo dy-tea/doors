@@ -85,6 +85,23 @@ struct be_shadow_params {
 	int buf_w, buf_h;
 };
 
+struct be_glow_params {
+	float range;
+	float power;
+	float color[4];
+	float border_radius;
+	float width, height;
+	float scale;
+	float gradient_colors[40];
+	int gradient_count;
+	float gradient_angle;
+	float gradient2_colors[40];
+	int gradient2_count;
+	float gradient2_angle;
+	float gradient_lerp;
+	int buf_w, buf_h;
+};
+
 struct be_border_params {
 	float res_w, res_h;
 	float border_radius;
@@ -170,6 +187,8 @@ typedef struct effects_backend_t {
 		struct be_acrylic_params *p, be_effect_resource_t dst);
 
 	bool (*render_shadow)(struct be_shadow_params *p, be_effect_resource_t dst);
+
+	bool (*render_glow)(struct be_glow_params *p, be_effect_resource_t dst);
 
 	bool (*render_border)(struct be_border_params *p, be_effect_resource_t dst);
 

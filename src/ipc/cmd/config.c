@@ -119,6 +119,20 @@ static void on_opacity(void) {
 	}
 }
 
+static void on_glow(void) {
+	refresh_glow_color_cache();
+
+	view_t *tl;
+	wl_list_for_each(tl, &server.views, link) {
+		if (tl->glow) {
+			tl->glow->glow_dirty = true;
+		}
+	}
+	output_t *m;
+	wl_list_for_each(m, &mon_list, link)
+		output_schedule_frame(m);
+}
+
 static void on_dim(void) {
 	dim_update();
 	output_t *m;
@@ -204,15 +218,15 @@ const setting_t settings_table[] = {
 
 	/* borders */
 	S("normal_border_color", NULL, settings.normal_border_color, sizeof(settings.normal_border_color),
-		SETTING_COMMIT, on_border_color),
+		SETTING_HEX | SETTING_COMMIT, on_border_color),
 	S("active_border_color", NULL, settings.active_border_color, sizeof(settings.active_border_color),
-		SETTING_COMMIT, on_border_color),
+		SETTING_HEX | SETTING_COMMIT, on_border_color),
 	S("focused_border_color", NULL, settings.focused_border_color,
-		sizeof(settings.focused_border_color), SETTING_COMMIT, on_border_color),
+		sizeof(settings.focused_border_color), SETTING_HEX | SETTING_COMMIT, on_border_color),
 	S("presel_feedback_color", NULL, settings.presel_feedback_color,
-		sizeof(settings.presel_feedback_color), SETTING_COMMIT, on_border_color),
+		sizeof(settings.presel_feedback_color), SETTING_HEX | SETTING_COMMIT, on_border_color),
 	S("tiling_drag_indicator_color", NULL, settings.tiling_drag_indicator_color,
-		sizeof(settings.tiling_drag_indicator_color), 0, NULL),
+		sizeof(settings.tiling_drag_indicator_color), SETTING_HEX, NULL),
 
 	/* text */
 	S("text_font", NULL, settings.text_font, sizeof(settings.text_font), 0, on_text),
@@ -258,6 +272,15 @@ const setting_t settings_table[] = {
 	F("shadow_offset_x", NULL, settings.shadow_offset_x, -100.0, 100.0, "%.1f\n", 0, NULL),
 	F("shadow_offset_y", NULL, settings.shadow_offset_y, -100.0, 100.0, "%.1f\n", 0, NULL),
 	C("shadow_color", NULL, settings.shadow_color, 0, NULL),
+
+	/* glow */
+	B("glow_enabled", NULL, settings.glow_enabled, 0, on_glow),
+	B("glow_follow_border_color", NULL, settings.glow_follow_border_color, 0, on_glow),
+	S("glow_color", NULL, settings.glow_color, sizeof(settings.glow_color),
+		SETTING_HEX | SETTING_COMMIT, on_glow),
+	F("glow_opacity", NULL, settings.glow_opacity, 0.0, 1.0, "%.2f\n", 0, on_glow),
+	F("glow_range", NULL, settings.glow_range, 0.0, 100.0, "%.1f\n", 0, on_glow),
+	F("glow_render_power", NULL, settings.glow_render_power, 1.0, 8.0, "%.1f\n", 0, on_glow),
 
 	/* screen shader */
 	B("screen_shader_enabled", NULL, settings.screen_shader_enabled, 0, on_screen_shader_enabled),

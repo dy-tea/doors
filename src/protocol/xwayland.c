@@ -529,7 +529,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 
 	rule_consequence_t *rule = find_matching_rule(app_id, title, NULL);
 
-	if (rule && rule->has & RULE_TYPE_MANAGE && !(rule->flags & RULE_TYPE_MANAGE)) {
+	if (rule && rule->has & RULE_TYPE_MANAGE && !rule_flag(rule, RULE_TYPE_MANAGE)) {
 		wlr_log(WLR_INFO, "XWayland window %s ignored by rule (manage=off)", app_id ? app_id : "?");
 		xwayland_toplevel->view.node = NULL;
 		xwayland_toplevel->view.client = NULL;
@@ -538,7 +538,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	}
 
 	bool should_focus = true;
-	if (rule && rule->has & RULE_TYPE_FOCUS && !(rule->flags & RULE_TYPE_FOCUS))
+	if (rule && rule->has & RULE_TYPE_FOCUS && !rule_flag(rule, RULE_TYPE_FOCUS))
 		should_focus = false;
 	if (rule && rule->has & RULE_TYPE_NO_INITIAL_FOCUS && rule_flag(rule, RULE_TYPE_NO_INITIAL_FOCUS))
 		should_focus = false;

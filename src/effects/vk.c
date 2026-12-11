@@ -45,6 +45,7 @@ const struct wlr_drm_format_set *wlr_renderer_get_render_formats(struct wlr_rend
 #include "vk_effect_tex_vert_src.h"
 #include "vk_nightlight_frag_src.h"
 #include "vk_sepia_frag_src.h"
+#include "vk_glow_frag_src.h"
 #include "vk_shadow_frag_src.h"
 
 struct vk_image {
@@ -132,6 +133,15 @@ union vk_push_data {
 		float hsize[2];
 	} shadow;
 	struct {
+		float res[2];
+		float size[2];
+		float col[4];
+		float range;
+		float power;
+		float br;
+		float _pad;
+	} glow;
+	struct {
 		float wpos[2];
 		float wsz[2];
 		float wpx[2];
@@ -196,6 +206,7 @@ struct vk_data {
 	VkShaderModule frag_acrylic;
 	VkShaderModule frag_refraction;
 	VkShaderModule frag_shadow;
+	VkShaderModule frag_glow;
 	VkShaderModule frag_border;
 	VkShaderModule frag_corner_mask;
 
@@ -209,6 +220,7 @@ struct vk_data {
 	VkPipeline pipe_acrylic;
 	VkPipeline pipe_refraction;
 	VkPipeline pipe_shadow;
+	VkPipeline pipe_glow;
 	VkPipeline pipe_border;
 	VkPipeline pipe_corner_mask;
 	VkPipeline pipe_corner_mask_clear;
@@ -220,6 +232,11 @@ struct vk_data {
 	void *border_ubo_map;
 	VkDescriptorPool border_ds_pool;
 	VkDescriptorSet border_ds;
+	VkBuffer glow_ubo;
+	VkDeviceMemory glow_ubo_mem;
+	void *glow_ubo_map;
+	VkDescriptorPool glow_ds_pool;
+	VkDescriptorSet glow_ds;
 
 	VkImage dummy_img;
 	VkDeviceMemory dummy_img_mem;
@@ -900,6 +917,71 @@ static void vk_destroy_blur_levels(be_output_state_t *state) {
 	memset(state->blur_levels, 0, sizeof(state->blur_levels));
 }
 
+static bool vk_create_gradient_ubo(VkBuffer *buf, VkDeviceMemory *mem, void **map,
+		VkDescriptorPool *pool, VkDescriptorSet *ds) {
+	VkBufferCreateInfo bci = {
+		.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+		.size = sizeof(struct vk_border_ubo),
+		.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+	};
+	if (vkCreateBuffer(vk->device, &bci, NULL, buf) != VK_SUCCESS)
+		return false;
+
+	VkMemoryRequirements bmr;
+	vkGetBufferMemoryRequirements(vk->device, *buf, &bmr);
+	VkMemoryAllocateInfo bai = {
+		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+		.allocationSize = bmr.size,
+		.memoryTypeIndex = vk_find_mem_type(vk->phys_dev,
+			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, bmr.memoryTypeBits),
+	};
+	if (vkAllocateMemory(vk->device, &bai, NULL, mem) != VK_SUCCESS) {
+		vkDestroyBuffer(vk->device, *buf, NULL);
+		*buf = VK_NULL_HANDLE;
+		return false;
+	}
+	vkBindBufferMemory(vk->device, *buf, *mem, 0);
+	vkMapMemory(vk->device, *mem, 0, VK_WHOLE_SIZE, 0, map);
+
+	VkDescriptorPoolSize sizes[] = {
+		{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1},
+		{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}
+	};
+	VkDescriptorPoolCreateInfo dpci = {
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+		.maxSets = 1,
+		.poolSizeCount = 2,
+		.pPoolSizes = sizes,
+	};
+	if (vkCreateDescriptorPool(vk->device, &dpci, NULL, pool) != VK_SUCCESS)
+		return false;
+
+	VkDescriptorSetAllocateInfo dsai = {
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+		.descriptorPool = *pool,
+		.descriptorSetCount = 1,
+		.pSetLayouts = &vk->ds_border_layout,
+	};
+	if (vkAllocateDescriptorSets(vk->device, &dsai, ds) != VK_SUCCESS)
+		return false;
+
+	VkDescriptorBufferInfo dbi = {
+		.buffer = *buf,
+		.offset = 0,
+		.range = sizeof(struct vk_border_ubo),
+	};
+	VkWriteDescriptorSet write = {
+		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+		.dstSet = *ds,
+		.dstBinding = 1,
+		.descriptorCount = 1,
+		.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+		.pBufferInfo = &dbi,
+	};
+	vkUpdateDescriptorSets(vk->device, 1, &write, 0, NULL);
+	return true;
+}
+
 static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 	vk = calloc(1, sizeof(struct vk_data));
 	if (!vk)
@@ -1120,6 +1202,7 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 		{vk_blur_acrylic_frag_src, &vk->frag_acrylic},
 		{vk_blur_refraction_frag_src, &vk->frag_refraction},
 		{vk_shadow_frag_src, &vk->frag_shadow},
+		{vk_glow_frag_src, &vk->frag_glow},
 		{vk_border_frag_src, &vk->frag_border},
 		{vk_border_corner_mask_frag_src, &vk->frag_corner_mask},
 	};
@@ -1150,6 +1233,7 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 		{vk->frag_acrylic, &vk->pipe_acrylic, false, false},
 		{vk->frag_refraction, &vk->pipe_refraction, false, false},
 		{vk->frag_shadow, &vk->pipe_shadow, false, false},
+		{vk->frag_glow, &vk->pipe_glow, true, false},
 		{vk->frag_border, &vk->pipe_border, true, false},
 		{vk->frag_corner_mask, &vk->pipe_corner_mask, false, true},
 		{vk->frag_corner_mask, &vk->pipe_corner_mask_clear, false, false},
@@ -1164,64 +1248,12 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 		return false;
 	}
 
-	// border UBO
-	VkBufferCreateInfo bci = {
-		.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-		.size = sizeof(struct vk_border_ubo),
-		.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-	};
-	if (vkCreateBuffer(vk->device, &bci, NULL, &vk->border_ubo) != VK_SUCCESS)
+	if (!vk_create_gradient_ubo(&vk->border_ubo, &vk->border_ubo_mem, &vk->border_ubo_map,
+		&vk->border_ds_pool, &vk->border_ds))
 		return false;
-	VkMemoryRequirements bmr;
-	vkGetBufferMemoryRequirements(vk->device, vk->border_ubo, &bmr);
-	VkMemoryAllocateInfo bai = {
-		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-		.allocationSize = bmr.size,
-		.memoryTypeIndex = vk_find_mem_type(vk->phys_dev,
-			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, bmr.memoryTypeBits),
-	};
-	if (vkAllocateMemory(vk->device, &bai, NULL, &vk->border_ubo_mem) != VK_SUCCESS) {
-		vkDestroyBuffer(vk->device, vk->border_ubo, NULL);
+	if (!vk_create_gradient_ubo(&vk->glow_ubo, &vk->glow_ubo_mem, &vk->glow_ubo_map, &vk->glow_ds_pool,
+		&vk->glow_ds))
 		return false;
-	}
-	vkBindBufferMemory(vk->device, vk->border_ubo, vk->border_ubo_mem, 0);
-
-	vkMapMemory(vk->device, vk->border_ubo_mem, 0, VK_WHOLE_SIZE, 0, &vk->border_ubo_map);
-
-	VkDescriptorPoolSize bp_sz[] = {
-		{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1},
-		{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}
-	};
-	VkDescriptorPoolCreateInfo bpci = {
-		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-		.maxSets = 1,
-		.poolSizeCount = 2,
-		.pPoolSizes = bp_sz,
-	};
-	if (vkCreateDescriptorPool(vk->device, &bpci, NULL, &vk->border_ds_pool) != VK_SUCCESS)
-		return false;
-	VkDescriptorSetAllocateInfo bdsai = {
-		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-		.descriptorPool = vk->border_ds_pool,
-		.descriptorSetCount = 1,
-		.pSetLayouts = &vk->ds_border_layout,
-	};
-	if (vkAllocateDescriptorSets(vk->device, &bdsai, &vk->border_ds) != VK_SUCCESS)
-		return false;
-	VkDescriptorBufferInfo bdbi = {
-		.buffer = vk->border_ubo,
-		.offset = 0,
-		.range = sizeof(struct vk_border_ubo)
-	};
-	VkWriteDescriptorSet bw = {
-		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-		.dstSet = vk->border_ds,
-		.dstBinding = 1,
-		.descriptorCount = 1,
-		.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-		.pBufferInfo = &bdbi,
-	};
-	vkUpdateDescriptorSets(vk->device, 1, &bw, 0, NULL);
 
 	VkDescriptorPoolSize ps = {
 		VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -1365,21 +1397,24 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 	if (vkCreateImageView(vk->device, &dvi, NULL, &vk->dummy_view) != VK_SUCCESS)
 		return false;
 
-	// write dummy sampler to border descriptor set binding 0
+	// write dummy sampler to the border and glow descriptor sets, binding 0
 	VkDescriptorImageInfo dummy_dii = {
 		.sampler = vk->sampler,
 		.imageView = vk->dummy_view,
 		.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 	};
-	VkWriteDescriptorSet write_dummy = {
-		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-		.dstSet = vk->border_ds,
-		.dstBinding = 0,
-		.descriptorCount = 1,
-		.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-		.pImageInfo = &dummy_dii,
-	};
-	vkUpdateDescriptorSets(vk->device, 1, &write_dummy, 0, NULL);
+	VkWriteDescriptorSet write_dummy[2];
+	for (int i = 0; i < 2; i++) {
+		write_dummy[i] = (VkWriteDescriptorSet){
+			.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+			.dstSet = i == 0 ? vk->border_ds : vk->glow_ds,
+			.dstBinding = 0,
+			.descriptorCount = 1,
+			.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			.pImageInfo = &dummy_dii,
+		};
+	}
+	vkUpdateDescriptorSets(vk->device, 2, write_dummy, 0, NULL);
 
 	// dummy descriptor set for vk->pipe_layout (used by shadow)
 	VkDescriptorPoolSize ddps = {
@@ -1463,6 +1498,7 @@ static void vk_fini(void) {
 		&vk->pipe_acrylic,
 		&vk->pipe_refraction,
 		&vk->pipe_shadow,
+		&vk->pipe_glow,
 		&vk->pipe_border,
 		&vk->pipe_corner_mask,
 		&vk->pipe_corner_mask_clear,
@@ -1481,6 +1517,7 @@ static void vk_fini(void) {
 		&vk->frag_acrylic,
 		&vk->frag_refraction,
 		&vk->frag_shadow,
+		&vk->frag_glow,
 		&vk->frag_border,
 		&vk->frag_corner_mask,
 	};
@@ -1511,6 +1548,12 @@ static void vk_fini(void) {
 		vkFreeMemory(vk->device, vk->border_ubo_mem, NULL);
 	if (vk->border_ubo)
 		vkDestroyBuffer(vk->device, vk->border_ubo, NULL);
+	if (vk->glow_ds_pool)
+		vkDestroyDescriptorPool(vk->device, vk->glow_ds_pool, NULL);
+	if (vk->glow_ubo_mem)
+		vkFreeMemory(vk->device, vk->glow_ubo_mem, NULL);
+	if (vk->glow_ubo)
+		vkDestroyBuffer(vk->device, vk->glow_ubo, NULL);
 	for (int i = 0; i < 3; i++)
 		if (vk->desc_pool_bufs[i])
 			vkDestroyDescriptorPool(vk->device, vk->desc_pool_bufs[i], NULL);
@@ -2508,6 +2551,47 @@ static bool vk_render_shadow(struct be_shadow_params *p, be_effect_resource_t ds
 	return true;
 }
 
+static bool vk_render_glow(struct be_glow_params *p, be_effect_resource_t dst) {
+	if (!be_resource_valid(&dst))
+		return false;
+	struct vk_fbo *dst_fbo_obj = vk_fbo_of(dst.handle);
+	if (!dst_fbo_obj)
+		return false;
+	struct vk_border_ubo ubo;
+	memset(&ubo, 0, sizeof(ubo));
+	memcpy(ubo.gradient_colors, p->gradient_colors, sizeof(p->gradient_colors));
+	memcpy(ubo.gradient2_colors, p->gradient2_colors, sizeof(p->gradient2_colors));
+	ubo.gradient_count = p->gradient_count;
+	ubo.gradient2_count = p->gradient2_count;
+	ubo.gradient_angle = p->gradient_angle;
+	ubo.gradient2_angle = p->gradient2_angle;
+	ubo.gradient_lerp = p->gradient_lerp;
+	memcpy(vk->glow_ubo_map, &ubo, sizeof(ubo));
+
+	struct {
+		float res[2];
+		float size[2];
+		float col[4];
+		float range;
+		float power;
+		float br;
+		float _pad;
+	} pc;
+	memset(&pc, 0, sizeof(pc));
+	pc.res[0] = (float)p->buf_w;
+	pc.res[1] = (float)p->buf_h;
+	pc.size[0] = p->width;
+	pc.size[1] = p->height;
+	memcpy(pc.col, p->color, 16);
+	pc.range = p->range;
+	pc.power = p->power;
+	pc.br = p->border_radius;
+
+	vk_draw_full_no_tex(vk->pipe_glow, dst_fbo_obj, p->buf_w, p->buf_h, true, &pc, sizeof(pc),
+		vk->border_pipe_layout, vk->glow_ds);
+	return true;
+}
+
 static bool vk_render_border(struct be_border_params *p, be_effect_resource_t dst) {
 	if (!be_resource_valid(&dst))
 		return false;
@@ -2905,6 +2989,7 @@ const effects_backend_t vk_backend = {
 	.apply_mica_tint = vk_apply_mica_tint,
 	.apply_acrylic = vk_apply_acrylic,
 	.render_shadow = vk_render_shadow,
+	.render_glow = vk_render_glow,
 	.render_border = vk_render_border,
 	.apply_corner_mask = vk_apply_corner_mask,
 	.apply_screen_shader = vk_apply_screen_shader,

@@ -71,6 +71,7 @@ typedef struct {
 	uint32_t mica : 1;
 	uint32_t acrylic : 1;
 	uint32_t shadow : 1;
+	uint32_t glow : 1;
 	uint32_t block_out_from_screenshare : 1;
 	uint32_t allow_tearing : 1;
 	uint32_t allow_tearing_from_rule : 1;

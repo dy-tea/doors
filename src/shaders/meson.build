@@ -26,6 +26,9 @@ gles_shaders = [
 	# Shadows
 	'shadow.frag',
 
+	# Glow
+	'glow.frag',
+
 	# Fullscreen effects
 	'grayscale.frag',
 	'invert.frag',
@@ -70,6 +73,9 @@ vk_shaders = [
 
 	# Shadows
 	'shadow.frag',
+
+	# Glow
+	'glow.frag',
 
 	# Fullscreen effects
 	'grayscale.frag',

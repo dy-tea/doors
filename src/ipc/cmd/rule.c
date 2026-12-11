@@ -21,6 +21,7 @@ static const str_pair_t rule_flag_names[] = {
 	{"mica", RULE_TYPE_MICA},
 	{"acrylic", RULE_TYPE_ACRYLIC},
 	{"shadow", RULE_TYPE_SHADOW},
+	{"glow", RULE_TYPE_GLOW},
 	{"block_out_from_screenshare", RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE},
 	{"allow_tearing", RULE_TYPE_ALLOW_TEARING},
 	{"shortcuts_inhibitor", RULE_TYPE_SHORTCUTS_INHIBITOR},
@@ -37,6 +38,7 @@ static const str_pair_t rule_flag_names[] = {
 static const str_pair_t rule_inverted_flag_names[] = {
 	{"no_blur", RULE_TYPE_BLUR},
 	{"no_shadow", RULE_TYPE_SHADOW},
+	{"no_glow", RULE_TYPE_GLOW},
 	{"no_anim", RULE_TYPE_ANIM_DISABLE},
 	IPC_ENUM_END,
 };

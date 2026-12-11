@@ -8,43 +8,39 @@
 
 #define MAX_RULES 128
 
-typedef enum {
-	RULE_TYPE_NONE = 0,
-	RULE_TYPE_DESKTOP = 1 << 0,
-	RULE_TYPE_MONITOR = 1 << 1,
-	RULE_TYPE_STATE = 1 << 2,
-	RULE_TYPE_FOLLOW = 1 << 3,
-	RULE_TYPE_FOCUS = 1 << 4,
-	RULE_TYPE_MANAGE = 1 << 5,
-	RULE_TYPE_LOCKED = 1 << 6,
-	RULE_TYPE_HIDDEN = 1 << 7,
-	RULE_TYPE_STICKY = 1 << 8,
-	RULE_TYPE_SCROLLER_PROPORTION = 1 << 9,
-	RULE_TYPE_SCROLLER_PROPORTION_SINGLE = 1 << 10,
-	RULE_TYPE_BLUR = 1 << 11,
-	RULE_TYPE_MICA = 1 << 12,
-	RULE_TYPE_ACRYLIC = 1 << 13,
-	RULE_TYPE_BORDER_RADIUS = 1 << 14,
-	RULE_TYPE_SHADOW = 1 << 15,
-	RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE = 1 << 16,
-	RULE_TYPE_ALLOW_TEARING = 1 << 17,
-	RULE_TYPE_SHORTCUTS_INHIBITOR = 1 << 18,
-	RULE_TYPE_RENDER_UNFOCUSED_FPS = 1 << 19,
-	RULE_TYPE_OPACITY = 1 << 20,
-	RULE_TYPE_ANIM_DISABLE = 1 << 21,
-	RULE_TYPE_MAXIMIZED = 1 << 22,
-	RULE_TYPE_MINIMIZED = 1 << 23,
-	RULE_TYPE_NO_DIM = 1 << 24,
-	RULE_TYPE_NO_INITIAL_FOCUS = 1 << 25,
-	RULE_TYPE_STAY_FOCUSED = 1 << 26,
-	RULE_TYPE_IDLE_INHIBIT = 1 << 27,
-	RULE_TYPE_NO_CLOSE_FOR = 1 << 28,
-	RULE_TYPE_MIN_SIZE = 1 << 29,
-	RULE_TYPE_MAX_SIZE = 1 << 30,
-} rule_type_t;
-
-// the rule_type_t enum has no bit left, so swallow takes the top bit
-#define RULE_TYPE_SWALLOW (1u << 31)
+#define RULE_TYPE_DESKTOP (1ull << 0)
+#define RULE_TYPE_MONITOR (1ull << 1)
+#define RULE_TYPE_STATE (1ull << 2)
+#define RULE_TYPE_FOLLOW (1ull << 3)
+#define RULE_TYPE_FOCUS (1ull << 4)
+#define RULE_TYPE_MANAGE (1ull << 5)
+#define RULE_TYPE_LOCKED (1ull << 6)
+#define RULE_TYPE_HIDDEN (1ull << 7)
+#define RULE_TYPE_STICKY (1ull << 8)
+#define RULE_TYPE_SCROLLER_PROPORTION (1ull << 9)
+#define RULE_TYPE_SCROLLER_PROPORTION_SINGLE (1ull << 10)
+#define RULE_TYPE_BLUR (1ull << 11)
+#define RULE_TYPE_MICA (1ull << 12)
+#define RULE_TYPE_ACRYLIC (1ull << 13)
+#define RULE_TYPE_BORDER_RADIUS (1ull << 14)
+#define RULE_TYPE_SHADOW (1ull << 15)
+#define RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE (1ull << 16)
+#define RULE_TYPE_ALLOW_TEARING (1ull << 17)
+#define RULE_TYPE_SHORTCUTS_INHIBITOR (1ull << 18)
+#define RULE_TYPE_RENDER_UNFOCUSED_FPS (1ull << 19)
+#define RULE_TYPE_OPACITY (1ull << 20)
+#define RULE_TYPE_ANIM_DISABLE (1ull << 21)
+#define RULE_TYPE_MAXIMIZED (1ull << 22)
+#define RULE_TYPE_MINIMIZED (1ull << 23)
+#define RULE_TYPE_NO_DIM (1ull << 24)
+#define RULE_TYPE_NO_INITIAL_FOCUS (1ull << 25)
+#define RULE_TYPE_STAY_FOCUSED (1ull << 26)
+#define RULE_TYPE_IDLE_INHIBIT (1ull << 27)
+#define RULE_TYPE_NO_CLOSE_FOR (1ull << 28)
+#define RULE_TYPE_MIN_SIZE (1ull << 29)
+#define RULE_TYPE_MAX_SIZE (1ull << 30)
+#define RULE_TYPE_SWALLOW (1ull << 31)
+#define RULE_TYPE_GLOW (1ull << 32)
 
 typedef enum {
 	RULE_MATCH_EXACT,
@@ -69,8 +65,8 @@ typedef struct {
 } rule_match_t;
 
 typedef struct {
-	uint32_t has; // what fields are set in this rule
-	uint32_t flags; // value of boolean fields
+	uint64_t has; // what fields are set in this rule
+	uint64_t flags; // value of boolean fields
 
 	// non-boolean fields
 	char desktop[SMALEN];
@@ -86,7 +82,7 @@ typedef struct {
 	int max_width, max_height; // RULE_TYPE_MAX_SIZE
 } rule_consequence_t;
 
-static inline bool rule_flag(const rule_consequence_t *rule, uint32_t flag) {
+static inline bool rule_flag(const rule_consequence_t *rule, uint64_t flag) {
 	return (rule->flags & flag) != 0;
 }
 

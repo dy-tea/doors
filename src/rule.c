@@ -177,6 +177,8 @@ bool list_rules(char *buf, size_t buf_size) {
 			ipc_buff(&b, "border_radius=%.1f ", r->consequence.border_radius);
 		if (r->consequence.has & RULE_TYPE_SHADOW)
 			ipc_buff(&b, "shadow=%s ", r->consequence.flags & RULE_TYPE_SHADOW ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_GLOW)
+			ipc_buff(&b, "glow=%s ", r->consequence.flags & RULE_TYPE_GLOW ? "on" : "off");
 		if (r->consequence.has & RULE_TYPE_ANIM_DISABLE)
 			ipc_buff(&b, "animations_disable=%s ",
 				r->consequence.flags & RULE_TYPE_ANIM_DISABLE ? "on" : "off");
@@ -431,6 +433,40 @@ void rule_pattern_clear(rule_pattern_t *p) {
 	p->caseless = false;
 }
 
+// a later rule overrides the fields an earlier rule already set
+static void rule_merge(rule_consequence_t *dst, const rule_consequence_t *src) {
+	const uint64_t bits = src->has;
+	dst->has |= bits;
+	dst->flags = (dst->flags & ~bits) | (src->flags & bits);
+
+	if (bits & RULE_TYPE_DESKTOP)
+		strncpy(dst->desktop, src->desktop, SMALEN);
+	if (bits & RULE_TYPE_MONITOR)
+		strncpy(dst->monitor, src->monitor, SMALEN);
+	if (bits & RULE_TYPE_STATE)
+		dst->state = src->state;
+	if (bits & RULE_TYPE_SCROLLER_PROPORTION)
+		dst->scroller_proportion = src->scroller_proportion;
+	if (bits & RULE_TYPE_SCROLLER_PROPORTION_SINGLE)
+		dst->scroller_proportion_single = src->scroller_proportion_single;
+	if (bits & RULE_TYPE_BORDER_RADIUS)
+		dst->border_radius = src->border_radius;
+	if (bits & RULE_TYPE_OPACITY)
+		dst->opacity = src->opacity;
+	if (bits & RULE_TYPE_RENDER_UNFOCUSED_FPS)
+		dst->render_unfocused_fps = src->render_unfocused_fps;
+	if (bits & RULE_TYPE_NO_CLOSE_FOR)
+		dst->close_block_ms = src->close_block_ms;
+	if (bits & RULE_TYPE_MIN_SIZE) {
+		dst->min_width = src->min_width;
+		dst->min_height = src->min_height;
+	}
+	if (bits & RULE_TYPE_MAX_SIZE) {
+		dst->max_width = src->max_width;
+		dst->max_height = src->max_height;
+	}
+}
+
 rule_consequence_t *find_matching_rule(const char *app_id, const char *title, const char *tag) {
 	static rule_consequence_t merged;
 	memset(&merged, 0, sizeof(merged));
@@ -442,36 +478,7 @@ rule_consequence_t *find_matching_rule(const char *app_id, const char *title, co
 		const bool tag_matches = rule_pattern_match(&r->match.tag, tag);
 
 		if (app_id_matches && title_matches && tag_matches) {
-			const uint32_t bits = r->consequence.has;
-			merged.has |= bits;
-			merged.flags = (merged.flags & ~bits) | (r->consequence.flags & bits);
-
-			if (bits & RULE_TYPE_DESKTOP)
-				strncpy(merged.desktop, r->consequence.desktop, SMALEN);
-			if (bits & RULE_TYPE_MONITOR)
-				strncpy(merged.monitor, r->consequence.monitor, SMALEN);
-			if (bits & RULE_TYPE_STATE)
-				merged.state = r->consequence.state;
-			if (bits & RULE_TYPE_SCROLLER_PROPORTION)
-				merged.scroller_proportion = r->consequence.scroller_proportion;
-			if (bits & RULE_TYPE_SCROLLER_PROPORTION_SINGLE)
-				merged.scroller_proportion_single = r->consequence.scroller_proportion_single;
-			if (bits & RULE_TYPE_BORDER_RADIUS)
-				merged.border_radius = r->consequence.border_radius;
-			if (bits & RULE_TYPE_OPACITY)
-				merged.opacity = r->consequence.opacity;
-			if (bits & RULE_TYPE_RENDER_UNFOCUSED_FPS)
-				merged.render_unfocused_fps = r->consequence.render_unfocused_fps;
-			if (bits & RULE_TYPE_NO_CLOSE_FOR)
-				merged.close_block_ms = r->consequence.close_block_ms;
-			if (bits & RULE_TYPE_MIN_SIZE) {
-				merged.min_width = r->consequence.min_width;
-				merged.min_height = r->consequence.min_height;
-			}
-			if (bits & RULE_TYPE_MAX_SIZE) {
-				merged.max_width = r->consequence.max_width;
-				merged.max_height = r->consequence.max_height;
-			}
+			rule_merge(&merged, &r->consequence);
 
 			if (r->match.one_shot)
 				remove_rule(r);
@@ -563,6 +570,9 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 		client->rule_max_height = (uint16_t)rule->max_height;
 	}
 
+	if (rule->has & RULE_TYPE_GLOW)
+		client->flags.glow = rule_flag(rule, RULE_TYPE_GLOW);
+
 	if (rule->has & RULE_TYPE_SHADOW) {
 		client->flags.shadow = rule_flag(rule, RULE_TYPE_SHADOW);
 		client->shadow_size = settings.shadow_size;
@@ -591,6 +601,8 @@ void rule_apply_view_consequence(const view_t *view, const rule_consequence_t *r
 		surface_client_set_border_radius(view->client, rule->border_radius);
 	if (rule->has & RULE_TYPE_SHADOW)
 		surface_client_set_shadow(view->client, rule_flag(rule, RULE_TYPE_SHADOW));
+	if (rule->has & RULE_TYPE_GLOW)
+		surface_client_set_glow(view->client, rule_flag(rule, RULE_TYPE_GLOW));
 	if (rule->has & RULE_TYPE_OPACITY)
 		surface_set_opacity(&view->scene_tree->node, client_effective_opacity(view->client));
 }

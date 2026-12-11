@@ -40,6 +40,7 @@ const struct wlr_drm_format_set *wlr_renderer_get_render_formats(struct wlr_rend
 #include "gl_invert_frag_src.h"
 #include "gl_nightlight_frag_src.h"
 #include "gl_sepia_frag_src.h"
+#include "gl_glow_frag_src.h"
 #include "gl_shadow_frag_src.h"
 
 struct gles2_data {
@@ -59,6 +60,7 @@ struct gles2_data {
 	GLuint prog_border;
 	GLuint prog_corner_mask;
 	GLuint prog_shadow;
+	GLuint prog_glow;
 
 	struct {
 		GLint tex, halfpixel, offset, noise_strength, vibrancy, vibrancy_darkness, brightness, contrast;
@@ -113,6 +115,12 @@ struct gles2_data {
 	struct {
 		GLint resolution, shadow_size, shadow_color, border_radius, inner_size, hole_pos, hole_size;
 	} u_shadow;
+	struct {
+		GLint resolution, size, glow_color, glow_range, glow_power, border_radius;
+		GLint gradient_colors, gradient_count, gradient_angle;
+		GLint gradient2_colors, gradient2_count, gradient2_angle;
+		GLint gradient_lerp;
+	} u_glow;
 	uint8_t *readback_pixels;
 	size_t readback_pixels_size;
 
@@ -462,6 +470,7 @@ static bool gles2_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 	g->prog_border = link_program(gl_border_frag_src);
 	g->prog_corner_mask = link_program(gl_border_corner_mask_frag_src);
 	g->prog_shadow = link_program(gl_shadow_frag_src);
+	g->prog_glow = link_program(gl_glow_frag_src);
 
 	if (!g->prog_kawase || !g->prog_blur_down || !g->prog_blur_up || !g->prog_gauss_h ||
 			!g->prog_gauss_v || !g->prog_box_h || !g->prog_box_v || !g->prog_blit || !g->prog_mica_tint ||
@@ -574,6 +583,21 @@ static bool gles2_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 		g->u_corner_mask.bg_pos_uv = glGetUniformLocation(g->prog_corner_mask, "bg_pos_uv");
 		g->u_corner_mask.bg_size_uv = glGetUniformLocation(g->prog_corner_mask, "bg_size_uv");
 	}
+	if (g->prog_glow) {
+		g->u_glow.resolution = glGetUniformLocation(g->prog_glow, "resolution");
+		g->u_glow.size = glGetUniformLocation(g->prog_glow, "size");
+		g->u_glow.glow_color = glGetUniformLocation(g->prog_glow, "glow_color");
+		g->u_glow.glow_range = glGetUniformLocation(g->prog_glow, "glow_range");
+		g->u_glow.glow_power = glGetUniformLocation(g->prog_glow, "glow_power");
+		g->u_glow.border_radius = glGetUniformLocation(g->prog_glow, "border_radius");
+		g->u_glow.gradient_colors = glGetUniformLocation(g->prog_glow, "gradient_colors");
+		g->u_glow.gradient_count = glGetUniformLocation(g->prog_glow, "gradient_count");
+		g->u_glow.gradient_angle = glGetUniformLocation(g->prog_glow, "gradient_angle");
+		g->u_glow.gradient2_colors = glGetUniformLocation(g->prog_glow, "gradient2_colors");
+		g->u_glow.gradient2_count = glGetUniformLocation(g->prog_glow, "gradient2_count");
+		g->u_glow.gradient2_angle = glGetUniformLocation(g->prog_glow, "gradient2_angle");
+		g->u_glow.gradient_lerp = glGetUniformLocation(g->prog_glow, "gradient_lerp");
+	}
 	if (g->prog_shadow) {
 		g->u_shadow.resolution = glGetUniformLocation(g->prog_shadow, "resolution");
 		g->u_shadow.shadow_size = glGetUniformLocation(g->prog_shadow, "shadow_size");
@@ -629,6 +653,8 @@ static void gles2_fini(void) {
 		glDeleteProgram(g->prog_corner_mask);
 	if (g->prog_shadow)
 		glDeleteProgram(g->prog_shadow);
+	if (g->prog_glow)
+		glDeleteProgram(g->prog_glow);
 	if (g->screen_shader_prog)
 		glDeleteProgram(g->screen_shader_prog);
 	glDeleteBuffers(1, &g->vbo);
@@ -1043,6 +1069,43 @@ static bool gles2_render_shadow(struct be_shadow_params *p, be_effect_resource_t
 	return true;
 }
 
+static bool gles2_render_glow(struct be_glow_params *p, be_effect_resource_t dst) {
+	if (!g->prog_glow || !be_resource_valid(&dst))
+		return false;
+
+	glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)dst.handle);
+	glViewport(0, 0, p->buf_w, p->buf_h);
+	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glUseProgram(g->prog_glow);
+
+	glUniform2f(g->u_glow.resolution, (float)p->buf_w, (float)p->buf_h);
+	glUniform2f(g->u_glow.size, p->width, p->height);
+	glUniform4fv(g->u_glow.glow_color, 1, p->color);
+	glUniform1f(g->u_glow.glow_range, p->range);
+	glUniform1f(g->u_glow.glow_power, p->power);
+	glUniform1f(g->u_glow.border_radius, p->border_radius);
+
+	if (g->u_glow.gradient_colors >= 0)
+		glUniform4fv(g->u_glow.gradient_colors, 10, p->gradient_colors);
+	if (g->u_glow.gradient_count >= 0)
+		glUniform1i(g->u_glow.gradient_count, p->gradient_count);
+	if (g->u_glow.gradient_angle >= 0)
+		glUniform1f(g->u_glow.gradient_angle, p->gradient_angle);
+	if (g->u_glow.gradient2_colors >= 0)
+		glUniform4fv(g->u_glow.gradient2_colors, 10, p->gradient2_colors);
+	if (g->u_glow.gradient2_count >= 0)
+		glUniform1i(g->u_glow.gradient2_count, p->gradient2_count);
+	if (g->u_glow.gradient2_angle >= 0)
+		glUniform1f(g->u_glow.gradient2_angle, p->gradient2_angle);
+	if (g->u_glow.gradient_lerp >= 0)
+		glUniform1f(g->u_glow.gradient_lerp, p->gradient_lerp);
+
+	draw_quad();
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	return true;
+}
+
 static bool gles2_render_border(struct be_border_params *p, be_effect_resource_t dst) {
 	if (!g->prog_border || !be_resource_valid(&dst))
 		return false;
@@ -1299,6 +1362,7 @@ const effects_backend_t gles2_backend = {
 	.apply_mica_tint = gles2_apply_mica_tint,
 	.apply_acrylic = gles2_apply_acrylic,
 	.render_shadow = gles2_render_shadow,
+	.render_glow = gles2_render_glow,
 	.render_border = gles2_render_border,
 	.apply_corner_mask = gles2_apply_corner_mask,
 	.apply_screen_shader = gles2_apply_screen_shader,

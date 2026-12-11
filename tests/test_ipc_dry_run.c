@@ -191,8 +191,8 @@ static void test_rule_phase1_merge(void) {
 		return;
 
 	CHECK(rule->has & RULE_TYPE_BLUR);
-	CHECK(!(rule->flags & RULE_TYPE_BLUR));
-	CHECK(rule->flags & RULE_TYPE_IDLE_INHIBIT);
+	CHECK(!rule_flag(rule, RULE_TYPE_BLUR));
+	CHECK(rule_flag(rule, RULE_TYPE_IDLE_INHIBIT));
 	CHECK(rule->has & RULE_TYPE_NO_CLOSE_FOR);
 	CHECK(rule->close_block_ms == 1000);
 	CHECK(rule->has & RULE_TYPE_MIN_SIZE);
@@ -200,9 +200,9 @@ static void test_rule_phase1_merge(void) {
 	CHECK(rule->has & RULE_TYPE_MAX_SIZE);
 	CHECK(rule->max_width == 1200 && rule->max_height == 900);
 	CHECK(rule->has & RULE_TYPE_STICKY);
-	CHECK(rule->flags & RULE_TYPE_STICKY);
+	CHECK(rule_flag(rule, RULE_TYPE_STICKY));
 	CHECK(rule->has & RULE_TYPE_SWALLOW);
-	CHECK(!(rule->flags & RULE_TYPE_SWALLOW));
+	CHECK(!rule_flag(rule, RULE_TYPE_SWALLOW));
 
 	CHECK(find_matching_rule("other-app", NULL, NULL) == NULL);
 }

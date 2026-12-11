@@ -77,6 +77,14 @@ settings_t settings = {
 	.shadow_offset_y = 4.0f,
 	.shadow_color = {0.0f, 0.0f, 0.0f, 0.5f},
 
+	// glow
+	.glow_enabled = false,
+	.glow_follow_border_color = true,
+	.glow_color = "ed1ca0ff",
+	.glow_opacity = 0.6f,
+	.glow_range = 10.0f,
+	.glow_render_power = 3.0f,
+
 	// dimming
 	.dim_inactive = false,
 	.dim_below = false,
@@ -185,6 +193,10 @@ settings_t settings = {
 	.auto_float_dialogs = false,
 	.ignore_ewmh_fullscreen = 0,
 };
+
+void refresh_glow_color_cache(void) {
+	parse_color_hex(settings.glow_color, settings.glow_color_rgba);
+}
 
 void refresh_border_color_cache(void) {
 	parse_color_hex(settings.normal_border_color, settings.normal_border_color_rgba);
@@ -313,7 +325,7 @@ void setting_range(const setting_t *s, char *buf, const size_t bufsz) {
 	}
 
 	if (s->type == SETTING_STR) {
-		snprintf(buf, bufsz, "string");
+		snprintf(buf, bufsz, "%s", (s->flags & SETTING_HEX) ? "#rrggbb[aa]" : "string");
 		return;
 	}
 
@@ -467,6 +479,14 @@ static bool setting_str(const setting_t *s, const char *arg, char *err, const si
 	if (strlen(arg) >= s->size) {
 		setting_err(err, errsz, "%s: value is too long\n", s->name);
 		return false;
+	}
+
+	if (s->flags & SETTING_HEX) {
+		float rgba[4];
+		if (!parse_color_hex(arg, rgba)) {
+			setting_err(err, errsz, "%s: expected a hex color like \"#rrggbb\" or \"#rrggbbaa\"\n", s->name);
+			return false;
+		}
 	}
 
 	if (!dry_run)

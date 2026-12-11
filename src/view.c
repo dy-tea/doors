@@ -678,6 +678,8 @@ void view_center_and_clip_surface(view_t *view) {
 
 	if (view->shadow)
 		view->shadow->shadow_geometry_dirty = true;
+	if (view->glow)
+		view->glow->glow_geometry_dirty = true;
 
 	view_update_image_capture_block_out(view);
 
@@ -1155,5 +1157,17 @@ void view_free_effects(view_t *view) {
 		}
 		free(view->shadow);
 		view->shadow = NULL;
+	}
+
+	if (view->glow) {
+		if (view->glow->glow_node) {
+			wlr_scene_node_destroy(&view->glow->glow_node->node);
+			view->glow->glow_node = NULL;
+		}
+		if (view->glow->glow_buf) {
+			effects_destroy_buffer(&view->glow->glow_buf, view->glow->glow_native);
+		}
+		free(view->glow);
+		view->glow = NULL;
 	}
 }

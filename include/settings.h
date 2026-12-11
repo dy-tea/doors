@@ -32,6 +32,9 @@ typedef enum {
 // both bounds are exclusive
 #define SETTING_EXCLUSIVE (1 << 3)
 
+// hex colour, like "#rrggbbaa"
+#define SETTING_HEX (1 << 4)
+
 typedef struct setting_t {
 	const char *name;
 	const char *alias;
@@ -174,6 +177,15 @@ typedef struct {
 	float shadow_offset_y;
 	float shadow_color[4];
 
+	// glow
+	bool glow_enabled;
+	bool glow_follow_border_color;
+	char glow_color[16];
+	float glow_color_rgba[4];
+	float glow_opacity;
+	float glow_range;
+	float glow_render_power;
+
 	// dimming
 	bool dim_inactive; // darken everything but the focused window
 	bool dim_below; // darken the area behind each window
@@ -290,6 +302,7 @@ extern settings_t settings;
 
 void settings_init(void);
 void refresh_border_color_cache(void);
+void refresh_glow_color_cache(void);
 
 bool config_apply_value(const char *name, const char *value, char *err, size_t errsz);
 

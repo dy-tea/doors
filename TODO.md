@@ -6,7 +6,6 @@
 
 # Effects
 - Effects per window state (e.g. unfocused, focused, ...)
-- Inner glow effects on borders
 - Toplevels with `blur=on` do not render toplevels with blur or mica behind it
 
 # Layout

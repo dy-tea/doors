@@ -8,6 +8,7 @@
 #include "surface.h"
 #include "tree.h"
 #include "types.h"
+#include "view.h"
 #include <string.h>
 #include <wlr/types/wlr_scene.h>
 
@@ -219,6 +220,9 @@ void refresh_border_colors(void) {
 					continue;
 
 				update_border_colors(n->client);
+
+				if (n->client->view && n->client->view->glow)
+					n->client->view->glow->glow_dirty = true;
 			}
 		}
 	}

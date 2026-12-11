@@ -117,6 +117,15 @@ typedef struct surface_shadow_t {
 	bool shadow_geometry_dirty;
 } surface_shadow_t;
 
+typedef struct surface_glow_t {
+	struct wlr_scene_buffer *glow_node;
+	struct wlr_buffer *glow_buf;
+	uint64_t glow_native[2];
+	int glow_buf_w, glow_buf_h;
+	bool glow_dirty, glow_geometry_dirty;
+	int glow_state; // 0 normal, 1 active, 2 focused
+} surface_glow_t;
+
 typedef enum {
 	EFFECT_BLUR,
 	EFFECT_MICA,
@@ -139,6 +148,7 @@ void surface_client_set_effect(const struct client_t *client, surface_effect_t e
 	bool enabled);
 void surface_client_set_border_radius(struct client_t *client, float radius);
 void surface_client_set_shadow(struct client_t *client, bool enabled);
+void surface_client_set_glow(struct client_t *client, bool enabled);
 
 void surface_set_opacity(struct wlr_scene_node *node, float opacity);
 void rounded_mark_border_size(struct surface_rounded_t *rounded, int content_w, int content_h,

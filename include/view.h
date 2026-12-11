@@ -32,6 +32,7 @@ struct view_t {
 	surface_blur_t *blur;
 	surface_rounded_t *rounded;
 	surface_shadow_t *shadow;
+	surface_glow_t *glow;
 
 	// scrim behind this window's own content, see dim.h
 	struct dim_scrim_t *dim_node;

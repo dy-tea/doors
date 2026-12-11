@@ -478,33 +478,33 @@ Opacity of fullscreen windows, multiplied with the window's own opacity.
 
 C<doorsctl config normal_border_color [I<color>]>
 
-Sets the border color for unfocused windows. Defaults to C<0x444444ff>.
+Sets the border color for unfocused windows. Defaults to C<#444444ff>.
 
 =item I<active_border_color>
 
 C<doorsctl config active_border_color [I<color>]>
 
 Sets the border color for the active window within a container.
-Defaults to C<0x555555ff>.
+Defaults to C<#555555ff>.
 
 =item I<focused_border_color>
 
 C<doorsctl config focused_border_color [I<color>]>
 
-Sets the border color for the focused window. Defaults to C<0x1793dfff>.
+Sets the border color for the focused window. Defaults to C<#1793dfff>.
 
 =item I<presel_feedback_color>
 
 C<doorsctl config presel_feedback_color [I<color>]>
 
 Sets the color of the preselection feedback indicator. Defaults to
-C<0xff5555ff>.
+C<#ff5555ff>.
 
 =item I<tiling_drag_indicator_color>
 
 C<doorsctl config tiling_drag_indicator_color [I<color>]>
 
-Sets the color of the tiling drag overlay indicator. Defaults to C<0x4d9eff4d>.
+Sets the color of the tiling drag overlay indicator. Defaults to C<#4d9eff4d>.
 
 =item I<text_font>
 
@@ -697,6 +697,46 @@ Sets the shadow Y offset. Defaults to C<4.0>.
 C<doorsctl config shadow_color [I<color>]>
 
 Sets the shadow color. Defaults to C<0.0 0.0 0.0 0.5>.
+
+=item I<glow_enabled>
+
+C<doorsctl config glow_enabled [true|false]>
+
+Enables or disables the inner glow. Defaults to C<false>.
+
+=item I<glow_follow_border_color>
+
+C<doorsctl config glow_follow_border_color [true|false]>
+
+Makes the glow use the border color and the border gradient of the window
+state: focused, active or normal. Defaults to C<true>.
+
+=item I<glow_color>
+
+C<doorsctl config glow_color [I<color>]>
+
+Sets the glow color as a hex value, like C<ed1ca0ff> or C<#ed1ca0ff>. It is
+used only when I<glow_follow_border_color> is C<false>. Defaults to
+C<#ed1ca0ff>.
+
+=item I<glow_opacity>
+
+C<doorsctl config glow_opacity [I<value>]>
+
+Multiplies the glow color and each gradient stop. (0.0-1.0). Defaults to
+C<0.60>.
+
+=item I<glow_range>
+
+C<doorsctl config glow_range [I<value>]>
+
+Sets how far the glow reaches into the window, in pixels. Defaults to C<10.0>.
+
+=item I<glow_render_power>
+
+C<doorsctl config glow_render_power [I<value>]>
+
+Sets the glow falloff power. Larger values make a tighter glow. Defaults to C<3.0>.
 
 =item I<screen_shader_enabled>
 
@@ -1774,7 +1814,7 @@ minimum.
 
 The consequences that take C<on|off> are C<follow>, C<focus>, C<manage>,
 C<locked>, C<hidden>, C<maximized>, C<minimized>, C<sticky>, C<pin>,
-C<blur>, C<mica>, C<acrylic>, C<shadow>, C<block_out_from_screenshare>,
+C<blur>, C<mica>, C<acrylic>, C<shadow>, C<glow>, C<block_out_from_screenshare>,
 C<allow_tearing>, C<shortcuts_inhibitor>, C<animations_disable>,
 C<no_dim>, C<no_initial_focus>, C<stay_focused>, C<idle_inhibit>, and
 C<swallow>.
@@ -1789,11 +1829,13 @@ the C<enable_swallow> setting for that window. C<swallow=off> stops the window
 from taking the place of the window it was launched from, and stops another
 window from taking its place.
 
-C<no_anim>, C<no_blur> and C<no_shadow> are the inverse of
-C<animations_disable>, C<blur> and C<shadow>. C<no_initial_focus> opens the
-window without giving it focus. C<stay_focused> keeps the window focused when
-another window asks for activation. C<idle_inhibit> keeps idle and DPMS from
-running while the window is visible.
+C<no_anim>, C<no_blur>, C<no_shadow> and C<no_glow> are the inverse of
+C<animations_disable>, C<blur>, C<shadow> and C<glow>. C<no_initial_focus>
+opens the window without giving it focus. C<stay_focused> keeps the window
+focused when another window asks for activation. C<idle_inhibit> keeps idle and
+DPMS from running while the window is visible. C<glow> also needs the
+C<glow_enabled> setting, and the other glow settings set its color, range and
+falloff.
 
 =item scratchpad
 

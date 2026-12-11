@@ -116,6 +116,8 @@ bool parse_color_hex(const char *hex, float rgba[4]) {
 		return false;
 	if (*hex == '#')
 		hex++;
+	else if (hex[0] == '0' && (hex[1] == 'x' || hex[1] == 'X'))
+		hex += 2;
 
 	const size_t len = strlen(hex);
 	if (len != 6 && len != 8)

@@ -1,4 +1,5 @@
 #include "animation.h"
+#include "borders.h"
 #include "dim.h"
 #include "effects/backend.h"
 #include "effects/effects.h"
@@ -1672,6 +1673,137 @@ static bool blur_render_shadow(view_t *tl) {
 	return true;
 }
 
+static int view_border_state(const view_t *tl) {
+	if (!tl->node || !tl->node->desktop || !tl->node->desktop->focus)
+		return 0;
+	if (tl->node->desktop->focus == tl->node)
+		return 2; // focused
+	if (tl->node->desktop->focus->client)
+		return 1; // another window holds the focus
+	return 0;
+}
+
+static void glow_colors(const int state, float color[4], border_theme_t *bt) {
+	memset(bt, 0, sizeof(*bt));
+
+	if (settings.glow_follow_border_color) {
+		const border_theme_t *theme = &settings.normal_border_theme;
+		const float *base = settings.normal_border_color_rgba;
+		if (state == 2) {
+			theme = &settings.focused_border_theme;
+			base = settings.focused_border_color_rgba;
+		} else if (state == 1) {
+			theme = &settings.active_border_theme;
+			base = settings.active_border_color_rgba;
+		}
+
+		memcpy(color, base, sizeof(float) * 4);
+		*bt = *theme;
+	} else {
+		memcpy(color, settings.glow_color_rgba, sizeof(float) * 4);
+	}
+
+	// the opacity scales the colour and every gradient stop
+	color[3] *= settings.glow_opacity;
+	for (int i = 0; i < bt->gradient_count * 4; i += 4)
+		bt->gradient[i + 3] *= settings.glow_opacity;
+	for (int i = 0; i < bt->gradient2_count * 4; i += 4)
+		bt->gradient2[i + 3] *= settings.glow_opacity;
+}
+
+static bool blur_render_glow(view_t *tl) {
+	if (!tl->node || !tl->node->client)
+		return false;
+
+	client_t *c = tl->node->client;
+	if (!settings.glow_enabled || !c->flags.glow)
+		return false;
+	if (c->state == STATE_FULLSCREEN)
+		return false;
+	if (settings.glow_range <= 0.0f)
+		return false;
+
+	struct wlr_box container_r = get_animated_client_rect(tl);
+	view_layout_t layout = {0};
+	view_resolve_layout(tl, container_r, tl->decoration_insets, &layout);
+	const struct wlr_box frame = layout.frame;
+	if (frame.width <= 0 || frame.height <= 0)
+		return false;
+
+	if (!tl->glow) {
+		tl->glow = calloc(1, sizeof(*tl->glow));
+		if (!tl->glow)
+			return false;
+	}
+
+	if (!tl->glow->glow_node) {
+		tl->glow->glow_node = wlr_scene_buffer_create(tl->scene_tree, NULL);
+		if (!tl->glow->glow_node)
+			return false;
+		wlr_scene_node_raise_to_top(&tl->glow->glow_node->node);
+		tl->glow->glow_node->point_accepts_input = scene_buffer_no_input;
+	}
+
+	float scale = tl->node->output ? tl->node->output->wlr_output->scale : 1.0f;
+	int phys_buf_w = (int)ceil((double)frame.width * scale);
+	int phys_buf_h = (int)ceil((double)frame.height * scale);
+	if (!ensure_sized_buf(&tl->glow->glow_buf, tl->glow->glow_native, &tl->glow->glow_buf_w,
+		&tl->glow->glow_buf_h, phys_buf_w, phys_buf_h))
+		return false;
+
+	const int state = view_border_state(tl);
+	float color[4];
+	border_theme_t bt;
+	glow_colors(state, color, &bt);
+
+	struct be_glow_params gp = {
+		.range = settings.glow_range * scale,
+		.power = settings.glow_render_power,
+		.color = {color[0], color[1], color[2], color[3]},
+		.border_radius = c->border_radius * scale,
+		.width = (float)phys_buf_w,
+		.height = (float)phys_buf_h,
+		.scale = scale,
+		.buf_w = phys_buf_w,
+		.buf_h = phys_buf_h,
+		.gradient_count = bt.gradient_count,
+		.gradient_angle = bt.gradient_angle,
+		.gradient2_count = bt.gradient2_count,
+		.gradient2_angle = bt.gradient2_angle,
+		.gradient_lerp = bt.gradient_lerp,
+	};
+	memcpy(gp.gradient_colors, bt.gradient, sizeof(gp.gradient_colors));
+	memcpy(gp.gradient2_colors, bt.gradient2, sizeof(gp.gradient2_colors));
+
+	be_buffer_t glow_buf = {
+		.native_handle = {tl->glow->glow_native[0], tl->glow->glow_native[1]},
+		.width = phys_buf_w,
+		.height = phys_buf_h,
+		.state = BE_RESOURCE_COLOR_ATTACHMENT,
+		.owned = false,
+	};
+	if (!effects_backend->render_glow || !effects_backend->render_glow(&gp,
+		be_buffer_target_from_buffer(&glow_buf, 0)))
+		return false;
+
+	if (tl->glow->glow_node->buffer != tl->glow->glow_buf)
+		wlr_scene_buffer_set_buffer(tl->glow->glow_node, tl->glow->glow_buf);
+	struct wlr_fbox src_box = {
+		0,
+		0,
+		(float)phys_buf_w,
+		(float)phys_buf_h
+	};
+	wlr_scene_buffer_set_source_box(tl->glow->glow_node, &src_box);
+	wlr_scene_buffer_set_dest_size(tl->glow->glow_node, frame.width, frame.height);
+
+	wlr_scene_node_set_position(&tl->glow->glow_node->node, frame.x, frame.y);
+	wlr_scene_node_set_enabled(&tl->glow->glow_node->node, true);
+	tl->glow->glow_state = state;
+
+	return true;
+}
+
 static int round_px(double v) {
 	return (int)(v >= 0.0 ? v + 0.5 : v - 0.5);
 }
@@ -2318,6 +2450,11 @@ static bool effects_pending_update(output_t *output) {
 		if (tl->shadow && tl->node->client->flags.shadow && (tl->shadow->shadow_dirty ||
 			tl->shadow->shadow_geometry_dirty))
 			return true;
+		if (settings.glow_enabled && tl->node->client->flags.glow &&
+			tl->node->client->state != STATE_FULLSCREEN && settings.glow_range > 0.0f && (!tl->glow ||
+			tl->glow->glow_dirty || tl->glow->glow_geometry_dirty ||
+			tl->glow->glow_state != view_border_state(tl)))
+			return true;
 		if (tl->rounded && tl->rounded->corner_mask_dirty)
 			return true;
 	}
@@ -2512,6 +2649,39 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 			blur_render_shadow(tl);
 			tl->shadow->shadow_dirty = false;
 			tl->shadow->shadow_geometry_dirty = false;
+		}
+	}
+
+	{
+		view_t *tl;
+		wl_list_for_each(tl, &server.views, link) {
+			if (!tl->node || !tl->node->client || !tl->node->client->flags.shown)
+				continue;
+			if (!tl->node->output || tl->node->output != output)
+				continue;
+
+			client_t *c = tl->node->client;
+			bool enabled = settings.glow_enabled && c->flags.glow && c->state != STATE_FULLSCREEN &&
+				settings.glow_range > 0.0f;
+			if (!enabled) {
+				if (tl->glow && tl->glow->glow_node && tl->glow->glow_node->node.enabled)
+					wlr_scene_node_set_enabled(&tl->glow->glow_node->node, false);
+				if (tl->glow) {
+					tl->glow->glow_dirty = false;
+					tl->glow->glow_geometry_dirty = false;
+				}
+				continue;
+			}
+
+			if (tl->glow && !tl->glow->glow_dirty && !tl->glow->glow_geometry_dirty &&
+				tl->glow->glow_state == view_border_state(tl))
+				continue;
+
+			blur_render_glow(tl);
+			if (tl->glow) {
+				tl->glow->glow_dirty = false;
+				tl->glow->glow_geometry_dirty = false;
+			}
 		}
 	}
 

@@ -252,7 +252,7 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 
 	rule_consequence_t *rule = find_matching_rule(app_id, title, toplevel->tag);
 
-	if (rule && rule->has & RULE_TYPE_MANAGE && !(rule->flags & RULE_TYPE_MANAGE)) {
+	if (rule && rule->has & RULE_TYPE_MANAGE && !rule_flag(rule, RULE_TYPE_MANAGE)) {
 		wlr_log(WLR_INFO, "Window %s ignored by rule (manage=off)", app_id ? app_id : "?");
 		n->client->view = NULL;
 		toplevel->view.client = NULL;
@@ -263,7 +263,7 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 
 	bool should_focus = true;
 	if (rule) {
-		if (rule->has & RULE_TYPE_FOCUS && !(rule->flags & RULE_TYPE_FOCUS))
+		if (rule->has & RULE_TYPE_FOCUS && !rule_flag(rule, RULE_TYPE_FOCUS))
 			should_focus = false;
 		if (rule->has & RULE_TYPE_NO_INITIAL_FOCUS && rule_flag(rule, RULE_TYPE_NO_INITIAL_FOCUS))
 			should_focus = false;
@@ -407,7 +407,7 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 	if (should_focus && target_output)
 		activate_node(target_output, target_desktop, n);
 
-	bool rule_has_state = rule && (rule->has & RULE_TYPE_STATE);
+	bool rule_has_state = rule && rule->has & RULE_TYPE_STATE;
 	if (rule && rule->state == STATE_FULLSCREEN) {
 		client_set_fullscreen(target_output, target_desktop, n, true);
 	} else if (!rule_has_state && toplevel->xdg_toplevel->requested.fullscreen) {
