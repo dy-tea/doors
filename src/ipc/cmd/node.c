@@ -1,6 +1,6 @@
 #include "animation.h"
+#include "client.h"
 #include "dim.h"
-#include "effects/effects.h"
 #include "input/cursor.h"
 #include "input/keyboard.h"
 #include "ipc/args.h"
@@ -19,17 +19,13 @@
 #include "transaction.h"
 #include "tree.h"
 #include <limits.h>
-#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wayland-server-core.h>
 
 static void hide_node_client(node_t *n) {
-	n->client->flags.shown = false;
-	struct wlr_scene_tree *st = client_get_scene_tree(n->client);
-	if (st)
-		wlr_scene_node_set_enabled(&st->node, false);
+	client_set_visible(n->client, false);
 }
 
 static void unhide_leaves(desktop_t *desk) {
@@ -39,17 +35,14 @@ static void unhide_leaves(desktop_t *desk) {
 		if (node_is_minimized(ni))
 			continue;
 
-		ni->client->flags.shown = true;
 		bool configured = true;
 		if (ni->client->view)
 			configured = ni->client->view->configured;
 
-		if (!configured)
-			continue;
-
-		struct wlr_scene_tree *st = client_get_scene_tree(ni->client);
-		if (st)
-			wlr_scene_node_set_enabled(&st->node, true);
+		if (configured)
+			client_set_visible(ni->client, true);
+		else
+			ni->client->flags.shown = true;
 	}
 }
 
@@ -58,10 +51,7 @@ static void hide_leaves(desktop_t *desk) {
 		if (!ni->client)
 			continue;
 
-		ni->client->flags.shown = false;
-		struct wlr_scene_tree *st = client_get_scene_tree(ni->client);
-		if (st)
-			wlr_scene_node_set_enabled(&st->node, false);
+		client_set_visible(ni->client, false);
 	}
 }
 
@@ -226,23 +216,7 @@ static void node_to_desktop(ipc_args_t *a) {
 	hide_leaves(target);
 	arrange(m, target, false);
 
-	for (node_t *it = first_extrema(src->root); it != NULL; it = next_leaf(it, src->root)) {
-		if (!it->client)
-			continue;
-		if (node_is_minimized(it))
-			continue;
-
-		it->client->flags.shown = true;
-		bool configured = true;
-		if (it->client->view)
-			configured = it->client->view->configured;
-		if (!configured)
-			continue;
-
-		struct wlr_scene_tree *st = client_get_scene_tree(it->client);
-		if (st)
-			wlr_scene_node_set_enabled(&st->node, true);
-	}
+	unhide_leaves(src);
 	arrange(m, src, true);
 	swallow_release(src, n);
 	desktop_special_close_if_empty(src);
@@ -705,10 +679,7 @@ static void node_type_split(ipc_args_t *a, output_t *m, node_t *target, long spl
 			if (node_is_minimized(leaf))
 				continue;
 
-			leaf->client->flags.shown = true;
-			struct wlr_scene_tree *st = client_get_scene_tree(leaf->client);
-			if (st)
-				wlr_scene_node_set_enabled(&st->node, true);
+			client_set_visible(leaf->client, true);
 		}
 	}
 

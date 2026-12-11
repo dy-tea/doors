@@ -224,7 +224,6 @@ void swallow_release(desktop_t *desk, node_t *child) {
 
 	node_set_hidden(parent, false);
 	client_set_visible(parent->client, true);
-	parent->client->flags.shown = true;
 	parent->desktop = desk;
 	if (parent->output == NULL)
 		parent->output = desk->output;

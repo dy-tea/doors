@@ -580,11 +580,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 			client->floating_rectangle.x, client->floating_rectangle.y);
 
 		node_set_hidden(node, false);
-		// a rule can ask for the toplevel to start out minimized
-		if (!client->flags.minimized) {
-			client->flags.shown = true;
-			wlr_scene_node_set_enabled(&xwayland_toplevel->view.scene_tree->node, true);
-		}
+		client_set_visible(client, true);
 	} else if (!(rule && rule->has & RULE_TYPE_STATE) && layout_init_client(target_monitor,
 			target_desktop, client)) {
 		// tell the client about the size and position the layout picked
@@ -598,8 +594,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 		node->rectangle.height = xsurface->height;
 		// a rule can ask for the toplevel to start out minimized
 		if (!client->flags.minimized) {
-			client->flags.shown = true;
-			wlr_scene_node_set_enabled(&xwayland_toplevel->view.scene_tree->node, true);
+			client_set_visible(client, true);
 			wlr_scene_node_set_enabled(&xwayland_toplevel->view.content_tree->node, true);
 		}
 
@@ -626,10 +621,8 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	// let the layout adopt the new toplevel
 	layout_client_mapped(target_monitor, target_desktop, client, should_focus);
 
-	if (target_desktop != d && !target_desktop_is_focused) {
-		client->flags.shown = false;
-		wlr_scene_node_set_enabled(&xwayland_toplevel->view.scene_tree->node, false);
-	}
+	if (target_desktop != d && !target_desktop_is_focused)
+		client_set_visible(client, false);
 
 	if (should_focus)
 		activate_node(target_monitor, target_desktop, node);

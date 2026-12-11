@@ -1,3 +1,4 @@
+#include "client.h"
 #include "config.h"
 #include "input/input.h"
 #include "input/input_method.h"
@@ -855,11 +856,7 @@ static void send_focused_node_to_desktop(desktop_t *target, const bool apply_ini
 	n->destroying = false;
 	n->ntxnrefs = 0;
 
-	n->client->flags.shown = false;
-	struct wlr_scene_tree *scene_tree = client_get_scene_tree(n->client);
-	if (scene_tree)
-		wlr_scene_node_set_enabled(&scene_tree->node, false);
-
+	client_set_visible(n->client, false);
 	// remove from source desktop
 	remove_node(src_desk, n);
 

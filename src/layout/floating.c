@@ -1,3 +1,4 @@
+#include "client.h"
 #include "decoration.h"
 #include "effects/effects.h"
 #include "ipc/ipc.h"
@@ -267,8 +268,7 @@ static void float_node_impl(output_t *m, desktop_t *d, node_t *n, const struct w
 	wlr_scene_node_set_position(&scene_tree->node, target.x, target.y);
 	apply_float_rect(n, target);
 
-	c->flags.shown = true;
-	wlr_scene_node_set_enabled(&scene_tree->node, true);
+	client_set_visible(c, true);
 
 	if (announce) {
 		set_state(m, d, n, STATE_FLOATING);
@@ -504,10 +504,7 @@ void floating_on_focus(output_t *m, desktop_t *d, node_t *n) {
 		if (node_is_minimized(w))
 			continue;
 
-		w->client->flags.shown = true;
-		struct wlr_scene_tree *st = client_get_scene_tree(w->client);
-		if (st != NULL)
-			wlr_scene_node_set_enabled(&st->node, true);
+		client_set_visible(w->client, true);
 	}
 
 	free(toplevels);

@@ -1,5 +1,6 @@
 #include "animation.h"
 #include "bezier.h"
+#include "client.h"
 #include "macros.h"
 #include "output/output.h"
 #include "protocol/layer.h"
@@ -1274,8 +1275,7 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 
 				if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE && entry->slide_out && entry->node &&
 						entry->node->client) {
-					entry->node->client->flags.shown = false;
-					wlr_scene_node_set_enabled(&entry->scene_tree->node, false);
+					client_set_visible(entry->node->client, false);
 					wlr_log(WLR_DEBUG, "Workspace slide-out complete, disabled node=%u", entry->node->id);
 				}
 

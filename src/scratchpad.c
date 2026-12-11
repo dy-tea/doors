@@ -328,10 +328,9 @@ void scratchpad_show(node_t *n) {
 			client_apply_layer(n->client);
 			wlr_scene_node_set_position(&st->node, n->client->floating_rectangle.x,
 				n->client->floating_rectangle.y);
-			wlr_scene_node_set_enabled(&st->node, true);
 		}
 
-		n->client->flags.shown = true;
+		client_set_visible(n->client, true);
 		d->focus = n;
 		focus_node(m, d, n);
 
@@ -344,11 +343,9 @@ void scratchpad_show(node_t *n) {
 		n->client->last_state = n->client->state;
 		n->client->flags.maximized = saved_maximized;
 
-		if (st != NULL) {
+		if (st != NULL)
 			client_apply_layer(n->client);
-			wlr_scene_node_set_enabled(&st->node, true);
-		}
-		n->client->flags.shown = true;
+		client_set_visible(n->client, true);
 
 		node_t *ref = saved_anchor;
 		if (ref == NULL || ref->client == NULL || node_is_minimized(ref))

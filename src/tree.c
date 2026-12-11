@@ -1030,10 +1030,7 @@ bool client_set_minimized(output_t *m, desktop_t *d, node_t *n, bool value) {
 		c->flags.minimized = value;
 		node_set_hidden(n, value);
 
-		c->flags.shown = !value;
-		struct wlr_scene_tree *st = client_get_scene_tree(c);
-		if (st != NULL)
-			wlr_scene_node_set_enabled(&st->node, !value);
+		client_set_visible(c, !value);
 
 		if (value && d != NULL && d->focus == n) {
 			node_t *next = desktop_fallback_focus(d, n);

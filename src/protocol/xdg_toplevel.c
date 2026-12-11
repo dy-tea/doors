@@ -172,11 +172,7 @@ static void xdg_toplevel_set_floating(xdg_toplevel_t *toplevel, node_t *n, outpu
 	n->client->last_state = STATE_TILED;
 	n->client->state = STATE_FLOATING;
 	node_set_hidden(n, false);
-	// a rule can ask for the toplevel to start out minimized
-	if (!n->client->flags.minimized) {
-		n->client->flags.shown = true;
-		wlr_scene_node_set_enabled(&toplevel->view.scene_tree->node, true);
-	}
+	client_set_visible(n->client, true);
 }
 
 static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
@@ -405,10 +401,8 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 
 	// hide window if target desktop is not the focused desktop
 	bool target_desktop_is_focused = (target_desktop == (target_output ? target_output->desk : NULL));
-	if (desktop_changed && !target_desktop_is_focused) {
-		n->client->flags.shown = false;
-		wlr_scene_node_set_enabled(&toplevel->view.scene_tree->node, false);
-	}
+	if (desktop_changed && !target_desktop_is_focused)
+		client_set_visible(n->client, false);
 
 	if (should_focus && target_output)
 		activate_node(target_output, target_desktop, n);

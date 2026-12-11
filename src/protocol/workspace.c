@@ -1,4 +1,5 @@
 #include "animation.h"
+#include "client.h"
 #include "dim.h"
 #include "ipc/ipc.h"
 #include "layout/layout.h"
@@ -325,15 +326,16 @@ found_desktop:
 		should_show = false;
 
 	if (should_show) {
-		node->client->flags.shown = true;
 		bool already_configured = true;
 		if (node->client->view)
 			already_configured = node->client->view->configured;
+
 		if (already_configured)
-			wlr_scene_node_set_enabled(&scene_tree->node, true);
+			client_set_visible(node->client, true);
+		else
+			node->client->flags.shown = true;
 	} else {
-		node->client->flags.shown = false;
-		wlr_scene_node_set_enabled(&scene_tree->node, false);
+		client_set_visible(node->client, false);
 	}
 }
 
@@ -441,8 +443,7 @@ static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desk
 		while (desktop_window_iter_advance(&it, &n, &tree)) {
 			if (!tree || node_is_minimized(n) || node_is_pinned(n))
 				continue;
-			n->client->flags.shown = true;
-			wlr_scene_node_set_enabled(&tree->node, true);
+			client_set_visible(n->client, true);
 		}
 	}
 
@@ -461,8 +462,7 @@ static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desk
 		while (desktop_window_iter_advance(&it, &n, &tree)) {
 			if (!tree || node_is_minimized(n))
 				continue;
-			n->client->flags.shown = true;
-			wlr_scene_node_set_enabled(&tree->node, true);
+			client_set_visible(n->client, true);
 			struct wlr_box target = window_target_rect(n);
 			struct wlr_box from = {
 				target.x - k * dx,
@@ -566,8 +566,7 @@ static void workspace_animate_special(output_t *output, desktop_t *old_desk, des
 		while (desktop_window_iter_advance(&it, &n, &tree)) {
 			if (!tree || node_is_minimized(n) || node_is_pinned(n))
 				continue;
-			n->client->flags.shown = true;
-			wlr_scene_node_set_enabled(&tree->node, true);
+			client_set_visible(n->client, true);
 		}
 	}
 
