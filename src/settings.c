@@ -82,6 +82,7 @@ settings_t settings = {
 	.dim_below = false,
 	.dim_strength = 0.1f,
 	.dim_special = 0.2f,
+	.dim_scratchpad = 0.2f,
 	.dim_color = {0.0f, 0.0f, 0.0f, 1.0f},
 
 	// opacity per window state

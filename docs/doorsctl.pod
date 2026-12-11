@@ -381,6 +381,13 @@ Darkens the desktop below a shown special desktop (0.0-1.0). While a special
 desktop is shown, it replaces C<dim_inactive> and C<dim_below> on that output.
 Defaults to C<0.2>.
 
+=item I<dim_scratchpad>
+
+C<doorsctl config dim_scratchpad [I<value>]>
+
+Darkens the desktop below the shown C<special:scratch> desktop (0.0-1.0). It is
+used in place of C<dim_special> for that desktop. Defaults to C<0.2>.
+
 =item I<dim_color>
 
 C<doorsctl config dim_color [I<color>]>

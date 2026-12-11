@@ -251,8 +251,18 @@ void dim_destroy_view(view_t *view) {
 	view->dim_node = NULL;
 }
 
+// the scratchpad overlay has its own strength, every other special uses dim_special
+static float dim_special_strength(const output_t *output) {
+	if (output != NULL && output->desk != NULL && strcmp(output->desk->name, "special:scratch") == 0)
+		return settings.dim_scratchpad;
+
+	return settings.dim_special;
+}
+
 static void dim_update_special(output_t *output) {
-	if (settings.dim_special <= 0.0f || output->desk == NULL || !output->desk->special ||
+	const float strength = dim_special_strength(output);
+
+	if (strength <= 0.0f || output->desk == NULL || !output->desk->special ||
 			output->desk_under == NULL) {
 		dim_scrim_reset(output->dim_node);
 		return;
@@ -294,7 +304,7 @@ static void dim_update_special(output_t *output) {
 		return;
 
 	float color[4];
-	dim_get_color_strength(color, settings.dim_special);
+	dim_get_color_strength(color, strength);
 
 	dim_apply_scrim(scrim, color, 1, 1, 0.0f);
 
@@ -308,7 +318,7 @@ void dim_update_output(output_t *output) {
 	if (output == NULL)
 		return;
 
-	// while an overlay shows, dim_special replaces dim_inactive and dim_below
+	// while an overlay shows, the special scrim replaces dim_inactive and dim_below
 	if (output->desk != NULL && output->desk->special) {
 		dim_update_special(output);
 		return;
