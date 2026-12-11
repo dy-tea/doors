@@ -268,6 +268,42 @@ C<doorsctl config swallow_exception_regex I<pattern>>
 PCRE2 pattern that the title of a window must not match in full, so that the
 window is never swallowed. Defaults to empty.
 
+=item I<snap_enabled>
+
+C<doorsctl config snap_enabled [true|false]>
+
+When true, a floating window snaps to the edges of the monitor and to the
+edges of other windows while you move or resize it. Defaults to C<false>.
+
+=item I<snap_window_gap>
+
+C<doorsctl config snap_window_gap [I<pixels>]>
+
+Distance in pixels at which a floating window snaps to another window. C<0>
+turns window snapping off. Defaults to C<10>.
+
+=item I<snap_monitor_gap>
+
+C<doorsctl config snap_monitor_gap [I<pixels>]>
+
+Distance in pixels at which a floating window snaps to a monitor edge. C<0>
+turns monitor snapping off. Defaults to C<10>.
+
+=item I<snap_respect_gaps>
+
+C<doorsctl config snap_respect_gaps [true|false]>
+
+When true, a snapped window keeps the C<window_gap> distance to other windows
+and to the monitor edge. Defaults to C<false>.
+
+=item I<snap_border_overlap>
+
+C<doorsctl config snap_border_overlap [true|false]>
+
+When true, the gap is measured between window contents, so the borders of two
+snapped windows can overlap, and a window may hang over a monitor edge by one
+border. Defaults to C<false>.
+
 =item I<ignore_ewmh_fullscreen>
 
 C<doorsctl config ignore_ewmh_fullscreen [0-2]>

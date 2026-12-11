@@ -237,6 +237,7 @@ doors_sources = [
 		'src' / 'settings.c',
 		'src' / 'settings_defaults.c',
 		'src' / 'settings_enum.c',
+		'src' / 'snap.c',
 		'src' / 'spring.c',
 		'src' / 'str.c',
 		'src' / 'surface.c',

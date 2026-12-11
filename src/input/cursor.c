@@ -17,6 +17,7 @@
 #include "protocol/pointer_constraint.h"
 #include "protocol/xwayland.h"
 #include "server.h"
+#include "snap.h"
 #include "tabs.h"
 #include "tiling_drag.h"
 #include "tree.h"
@@ -48,6 +49,9 @@
 
 #define RESIZE_RATIO_MIN 0.1
 #define RESIZE_RATIO_MAX 0.9
+
+// most windows a floating drag considers for snapping
+#define SNAP_TARGET_MAX 64
 
 static uint32_t hotcorner_last_trigger = 0;
 static int hotcorner_current_x = 0;
@@ -347,6 +351,52 @@ static void process_cursor_tiled_resize(void) {
 	}
 }
 
+static size_t collect_snap_targets(const node_t *skip, struct wlr_box *out, size_t cap) {
+	const desktop_t *d = skip != NULL ? skip->desktop : NULL;
+	if (d == NULL)
+		return 0;
+
+	node_t **toplevels = NULL;
+	const int total = desktop_toplevels(d, &toplevels);
+
+	size_t count = 0;
+	for (int i = 0; i < total && count < cap; i++) {
+		const node_t *leaf = toplevels[i];
+		if (leaf == NULL || leaf == skip || leaf->client == NULL || node_is_invisible(leaf))
+			continue;
+
+		const struct wlr_box box = node_current_rect(leaf);
+		if (box.width <= 0 || box.height <= 0)
+			continue;
+		out[count++] = box;
+	}
+
+	free(toplevels);
+	return count;
+}
+
+static const struct wlr_box *snap_work_area(const node_t *node) {
+	output_t *m = output_at(server.cursor->x, server.cursor->y);
+	if (m == NULL)
+		m = node->output;
+	return m != NULL ? &m->usable_area : NULL;
+}
+
+static void snap_floating_move(node_t *node, struct wlr_box *frame) {
+	struct wlr_box targets[SNAP_TARGET_MAX];
+	const size_t count = collect_snap_targets(node, targets, SNAP_TARGET_MAX);
+
+	snap_move(frame, snap_work_area(node), (int)effective_border_width(node->desktop), targets, count);
+}
+
+static void snap_floating_resize(node_t *node, struct wlr_box *frame, uint32_t edges) {
+	struct wlr_box targets[SNAP_TARGET_MAX];
+	const size_t count = collect_snap_targets(node, targets, SNAP_TARGET_MAX);
+
+	snap_resize(frame, snap_work_area(node), (int)effective_border_width(node->desktop), targets, count,
+		edges);
+}
+
 static void process_cursor_move(void) {
 	view_t *view = server.grabbed_view;
 
@@ -355,6 +405,15 @@ static void process_cursor_move(void) {
 
 	double x = server.cursor->x - server.grab_x;
 	double y = server.cursor->y - server.grab_y;
+
+	if (settings.snap_enabled) {
+		struct wlr_box frame = view->node->client->floating_rectangle;
+		frame.x = (int)x;
+		frame.y = (int)y;
+		snap_floating_move(view->node, &frame);
+		x = frame.x;
+		y = frame.y;
+	}
 
 	view->node->client->floating_rectangle.x = (int)x;
 	view->node->client->floating_rectangle.y = (int)y;
@@ -434,6 +493,9 @@ static void process_cursor_resize(void) {
 		.width = new_width,
 		.height = new_height,
 	};
+	if (settings.snap_enabled)
+		snap_floating_resize(view->node, &frame, server.resize_edges);
+
 	const struct wlr_box limited = float_frame_apply_limits(view->node, frame);
 	if (limited.width != frame.width && (server.resize_edges & WLR_EDGE_LEFT))
 		frame.x = new_right - limited.width;

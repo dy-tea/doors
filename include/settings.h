@@ -246,6 +246,13 @@ typedef struct {
 	bool scratchpad_restore_to_origin;
 	bool hide_scratchpad_on_desktop_change;
 
+	// floating window snapping
+	bool snap_enabled;
+	int snap_window_gap;
+	int snap_monitor_gap;
+	bool snap_respect_gaps;
+	bool snap_border_overlap;
+
 	// swallow
 	bool enable_swallow;
 	char swallow_regex[MAXLEN]; // app_id of a window that can be swallowed
