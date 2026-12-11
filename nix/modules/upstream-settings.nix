@@ -488,6 +488,7 @@ in
       (mkBool "enable_maximize" [ "layout" "enable-maximize" ] "Advertise and honour maximize requests." true)
       (mkBool "minimize_to_scratchpad" [ "layout" "minimize-to-scratchpad" ] "Send minimized windows to the scratchpad instead of hiding them." false)
       (mkBool "scratchpad_restore_to_origin" [ "layout" "scratchpad-restore-to-origin" ] "Restore scratchpad windows to the desktop they were sent from." false)
+      (mkBool "hide_scratchpad_on_desktop_change" [ "layout" "hide-scratchpad-on-desktop-change" ] "Park a shown scratchpad window again when the desktop changes." false)
       (mkFloat "split_ratio" [ "layout" "split-ratio" ] exclusive "Default split ratio for new containers." 0.5)
       (mkEnum "focus_on_activate" [ "layout" "focus-on-activate" ] [ "focus" "none" "smart" "urgent" ] "How window activation requests are handled." "focus")
       (mkEnum "decoration_mode" [ "layout" "decoration-mode" ] [ "none" "tabs" "always" "csd" ] "How window decorations and tab bars are drawn." "always")

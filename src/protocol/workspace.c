@@ -5,6 +5,7 @@
 #include "macros.h"
 #include "output/output.h"
 #include "protocol/workspace.h"
+#include "scratchpad.h"
 #include "server.h"
 #include "str.h"
 #include "tree.h"
@@ -626,6 +627,10 @@ void workspace_switch_to_desktop(const char *name) {
 		if (d->output)
 			output = d->output;
 	}
+
+	// a shown scratchpad window goes back when the desktop changes
+	if (output->desk != NULL && output->desk != d && !output->desk->special && !d->special)
+		scratchpad_hide_on_desktop_change(output);
 
 	// leaving a special desktop drops the desktop below it, moving between two
 	// special desktops keeps it

@@ -17,6 +17,9 @@ void scratchpad_toggle(node_t *n);
 
 void scratchpad_toggle_auto(void);
 
+// park the shown scratchpad windows of the desktop being left
+void scratchpad_hide_on_desktop_change(output_t *m);
+
 node_t *scratchpad_find_by_app_id(const char *app_id);
 node_t *scratchpad_find_by_title(const char *title);
 

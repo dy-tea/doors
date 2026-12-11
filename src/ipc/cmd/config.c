@@ -161,6 +161,7 @@ const setting_t settings_table[] = {
 	B("enable_maximize", NULL, settings.enable_maximize, 0, on_enable_maximize),
 	B("minimize_to_scratchpad", NULL, settings.minimize_to_scratchpad, 0, NULL),
 	B("scratchpad_restore_to_origin", NULL, settings.scratchpad_restore_to_origin, 0, NULL),
+	B("hide_scratchpad_on_desktop_change", NULL, settings.hide_scratchpad_on_desktop_change, 0, NULL),
 	I("ignore_ewmh_fullscreen", NULL, settings.ignore_ewmh_fullscreen, 0, 2, "%d\n", 0, NULL),
 	D("split_ratio", NULL, settings.split_ratio, 0, 1, "%f\n", SETTING_COMMIT | SETTING_EXCLUSIVE,
 		NULL),

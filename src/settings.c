@@ -147,6 +147,7 @@ settings_t settings = {
 	.enable_maximize = true,
 	.minimize_to_scratchpad = false,
 	.scratchpad_restore_to_origin = true,
+	.hide_scratchpad_on_desktop_change = false,
 
 	// input
 	.keyboard_grouping = KEYBOARD_GROUP_DEFAULT,

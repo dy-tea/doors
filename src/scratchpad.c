@@ -27,6 +27,7 @@ typedef struct scratchpad_entry_t {
 	node_t *saved_anchor;
 	bool saved_first_child;
 	split_type_t saved_split_type;
+	bool saved, parked;
 } scratchpad_entry_t;
 
 static struct wl_list scratchpad_list;
@@ -168,7 +169,7 @@ static void scratchpad_park(node_t *n, scratchpad_entry_t *entry) {
 	output_t *out = n->output;
 
 	// keep the data of the first park, so a parked window keeps its origin
-	if (!n->scratchpad) {
+	if (!entry->saved) {
 		entry->saved_state = n->client->state;
 		entry->saved_maximized = n->client->flags.maximized;
 		entry->saved_floating_rect = n->client->floating_rectangle;
@@ -177,6 +178,7 @@ static void scratchpad_park(node_t *n, scratchpad_entry_t *entry) {
 		snprintf(entry->saved_desktop_name, sizeof(entry->saved_desktop_name), "%s",
 			d != NULL ? d->name : "");
 		save_tree_position(entry, n);
+		entry->saved = true;
 	}
 
 	// detach from the split tree
@@ -240,6 +242,7 @@ void scratchpad_add(node_t *n) {
 	}
 
 	scratchpad_park(n, entry);
+	entry->parked = true;
 
 	transaction_commit_dirty();
 	wlr_log(WLR_INFO, "Done, node=%u saved_state=%d", n->id, entry->saved_state);
@@ -304,8 +307,8 @@ void scratchpad_show(node_t *n) {
 			focus_after_removal(src_out, src);
 	}
 
-	wl_list_remove(&entry->link);
-	free(entry);
+	// the window stays a scratchpad window, so a desktop change can park it again
+	entry->parked = false;
 
 	// the scratch desktop has no reason to stay without its window
 	desktop_special_close_if_empty(src);
@@ -368,6 +371,28 @@ void scratchpad_show(node_t *n) {
 	wlr_log(WLR_INFO, "Done, node=%u shown on %s", n->id, d->name);
 }
 
+void scratchpad_hide_on_desktop_change(output_t *m) {
+	if (!settings.hide_scratchpad_on_desktop_change || m == NULL || m->desk == NULL)
+		return;
+
+	bool parked = false;
+	scratchpad_entry_t *entry;
+	wl_list_for_each(entry, &scratchpad_list, link) {
+		node_t *n = entry->node;
+		if (entry->parked || n == NULL || n->client == NULL)
+			continue;
+		if (n->desktop != m->desk)
+			continue;
+
+		scratchpad_park(n, entry);
+		entry->parked = true;
+		parked = true;
+	}
+
+	if (parked)
+		transaction_commit_dirty();
+}
+
 void scratchpad_hide(node_t *n) {
 	if (n == NULL || n->client == NULL || n->scratchpad)
 		return;
@@ -415,7 +440,8 @@ void scratchpad_toggle_auto(void) {
 
 	scratchpad_entry_t *entry;
 	wl_list_for_each(entry, &scratchpad_list, link) {
-		if (entry->node != NULL && entry->node->client != NULL && entry->node->output == out) {
+		if (entry->parked && entry->node != NULL && entry->node->client != NULL &&
+				entry->node->output == out) {
 			scratchpad_show(entry->node);
 			transaction_commit_dirty();
 			return;
@@ -446,6 +472,8 @@ node_t *scratchpad_find_by_app_id(const char *app_id) {
 
 	scratchpad_entry_t *entry;
 	wl_list_for_each(entry, &scratchpad_list, link) {
+		if (!entry->parked)
+			continue;
 		if (entry->node != NULL && entry->node->client != NULL && streq(entry->node->client->app_id,
 			app_id))
 			return entry->node;
@@ -459,6 +487,8 @@ node_t *scratchpad_find_by_title(const char *title) {
 
 	scratchpad_entry_t *entry;
 	wl_list_for_each(entry, &scratchpad_list, link) {
+		if (!entry->parked)
+			continue;
 		if (entry->node != NULL && entry->node->client != NULL && streq(entry->node->client->title,
 			title))
 			return entry->node;
@@ -479,7 +509,8 @@ int scratchpad_count(void) {
 	int count = 0;
 	scratchpad_entry_t *entry;
 	wl_list_for_each(entry, &scratchpad_list, link)
-		count++;
+		if (entry->parked)
+			count++;
 	return count;
 }
 
@@ -490,6 +521,8 @@ node_t *scratchpad_nth(const int index) {
 	int i = 0;
 	scratchpad_entry_t *entry;
 	wl_list_for_each(entry, &scratchpad_list, link) {
+		if (!entry->parked)
+			continue;
 		if (i == index)
 			return entry->node;
 		i++;

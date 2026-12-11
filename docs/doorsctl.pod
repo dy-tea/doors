@@ -238,6 +238,13 @@ C<doorsctl config scratchpad_restore_to_origin [true|false]>
 When true, scratchpad windows are restored to their original position.
 Defaults to C<true>.
 
+=item I<hide_scratchpad_on_desktop_change>
+
+C<doorsctl config hide_scratchpad_on_desktop_change [true|false]>
+
+When true, a scratchpad window that is shown on a normal desktop goes back to
+the scratchpad when you switch to another normal desktop. Defaults to C<false>.
+
 =item I<ignore_ewmh_fullscreen>
 
 C<doorsctl config ignore_ewmh_fullscreen [0-2]>

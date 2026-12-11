@@ -236,12 +236,10 @@ typedef struct {
 	float color_tab_sep[4];
 
 	// window state
-	bool enable_minimize; // when false, disables minimizing completely, still allows you to unminimize
-	bool enable_maximize; // when false, disables maximizing completely, still allows you to unmaximize
+	bool enable_minimize, enable_maximize;
 	bool minimize_to_scratchpad;
-	// when a minimized window is restored, put it back on the desktop it came from
-	// instead of the currently focused one
 	bool scratchpad_restore_to_origin;
+	bool hide_scratchpad_on_desktop_change;
 
 	// input
 	keyboard_grouping_t keyboard_grouping;
