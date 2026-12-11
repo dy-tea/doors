@@ -164,7 +164,7 @@ static void test_dry_run_rule_phase1(void) {
 
 	const char msg[] = "--dry-run\0rule\0-a\0firefox\0"
 		"no_blur=on\0no_shadow=on\0no_anim=on\0no_initial_focus=on\0"
-		"stay_focused=on\0idle_inhibit=on\0no_close_for=250\0"
+		"stay_focused=on\0idle_inhibit=on\0swallow=on\0no_close_for=250\0"
 		"min_size=400x300\0max_size=1200x900\0";
 	char reply[512];
 
@@ -178,7 +178,7 @@ static void test_dry_run_rule_phase1(void) {
 static void test_rule_phase1_merge(void) {
 	const char msg[] = "rule\0-a\0phase1app\0"
 		"no_blur=on\0idle_inhibit=on\0no_close_for=1000\0"
-		"min_size=400x300\0max_size=1200x900\0pin=on\0";
+		"min_size=400x300\0max_size=1200x900\0pin=on\0swallow=off\0";
 	char reply[512];
 
 	size_t n = exchange(msg, sizeof(msg) - 1, reply, sizeof(reply));
@@ -201,6 +201,8 @@ static void test_rule_phase1_merge(void) {
 	CHECK(rule->max_width == 1200 && rule->max_height == 900);
 	CHECK(rule->has & RULE_TYPE_STICKY);
 	CHECK(rule->flags & RULE_TYPE_STICKY);
+	CHECK(rule->has & RULE_TYPE_SWALLOW);
+	CHECK(!(rule->flags & RULE_TYPE_SWALLOW));
 
 	CHECK(find_matching_rule("other-app", NULL, NULL) == NULL);
 }

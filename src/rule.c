@@ -207,6 +207,8 @@ bool list_rules(char *buf, size_t buf_size) {
 			ipc_buff(&b, "render_unfocused_fps=%d ", r->consequence.render_unfocused_fps);
 		if (r->consequence.has & RULE_TYPE_OPACITY)
 			ipc_buff(&b, "opacity=%.1f ", r->consequence.opacity);
+		if (r->consequence.has & RULE_TYPE_SWALLOW)
+			ipc_buff(&b, "swallow=%s ", r->consequence.flags & RULE_TYPE_SWALLOW ? "on" : "off");
 
 		ipc_buff(&b, "\n");
 
@@ -440,7 +442,7 @@ rule_consequence_t *find_matching_rule(const char *app_id, const char *title, co
 		const bool tag_matches = rule_pattern_match(&r->match.tag, tag);
 
 		if (app_id_matches && title_matches && tag_matches) {
-			const rule_type_t bits = r->consequence.has;
+			const uint32_t bits = r->consequence.has;
 			merged.has |= bits;
 			merged.flags = (merged.flags & ~bits) | (r->consequence.flags & bits);
 
@@ -539,6 +541,11 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 
 	if (rule->has & RULE_TYPE_IDLE_INHIBIT)
 		client->flags.idle_inhibit = rule_flag(rule, RULE_TYPE_IDLE_INHIBIT);
+
+	if (rule->has & RULE_TYPE_SWALLOW) {
+		client->flags.swallow = rule_flag(rule, RULE_TYPE_SWALLOW);
+		client->flags.swallow_from_rule = true;
+	}
 
 	if (rule->has & RULE_TYPE_NO_CLOSE_FOR) {
 		client->close_block_ms = rule->close_block_ms;

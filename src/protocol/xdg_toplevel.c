@@ -17,6 +17,7 @@
 #include "rule.h"
 #include "server.h"
 #include "surface.h"
+#include "swallow.h"
 #include "tabs.h"
 #include "transaction.h"
 #include "tree.h"
@@ -217,6 +218,15 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 	}
 
 	n->client = make_client();
+	if (n->client != NULL && toplevel->xdg_toplevel->base->resource != NULL) {
+		pid_t pid = 0;
+		uid_t uid;
+		gid_t gid;
+		struct wl_client *wc = wl_resource_get_client(toplevel->xdg_toplevel->base->resource);
+		if (wc != NULL)
+			wl_client_get_credentials(wc, &pid, &uid, &gid);
+		n->client->pid = pid;
+	}
 	if (n->client == NULL) {
 		wlr_log(WLR_ERROR, "Failed to create client for toplevel %p", (void *)toplevel);
 		free_node(n);
@@ -372,12 +382,15 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 	if (n->client->state == STATE_FLOATING)
 		node_set_dirty(n);
 
-	// insert node into tree, floating toplevels are kept out of it
-	if (IS_FLOATING(n->client)) {
-		n->desktop = target_desktop;
-	} else {
-		node_t *focus = target_desktop->focus;
-		insert_node(target_desktop, n, focus);
+	// a window launched from another window takes its place
+	if (!swallow_take(n, target_desktop, rule)) {
+		// insert node into tree, floating toplevels are kept out of it
+		if (IS_FLOATING(n->client)) {
+			n->desktop = target_desktop;
+		} else {
+			node_t *focus = target_desktop->focus;
+			insert_node(target_desktop, n, focus);
+		}
 	}
 
 	// let the layout adopt the new toplevel
@@ -498,6 +511,7 @@ void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 		layout_client_unmapped(m, d, n->client);
 
 		remove_node(d, n);
+		swallow_release(d, n);
 
 		if (n)
 			n->destroying = true;

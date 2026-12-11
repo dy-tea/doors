@@ -2,6 +2,7 @@
 
 #include "borders.h"
 #include "effects/backend.h"
+#include "macros.h"
 #include "str.h"
 
 #include <stdbool.h>
@@ -241,6 +242,11 @@ typedef struct {
 	bool minimize_to_scratchpad;
 	bool scratchpad_restore_to_origin;
 	bool hide_scratchpad_on_desktop_change;
+
+	// swallow
+	bool enable_swallow;
+	char swallow_regex[MAXLEN]; // app_id of a window that can be swallowed
+	char swallow_exception_regex[MAXLEN]; // title of a window that is never swallowed
 
 	// input
 	keyboard_grouping_t keyboard_grouping;

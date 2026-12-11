@@ -7,6 +7,7 @@
 #include "scratchpad.h"
 #include "server.h"
 #include "str.h"
+#include "swallow.h"
 #include "transaction.h"
 #include "tree.h"
 #include "tree_focus.h"
@@ -180,6 +181,9 @@ static void scratchpad_park(node_t *n, scratchpad_entry_t *entry) {
 		save_tree_position(entry, n);
 		entry->saved = true;
 	}
+
+	if (d != NULL)
+		swallow_release(d, n);
 
 	// detach from the split tree
 	if (d != NULL && (n->parent != NULL || d->root == n)) {

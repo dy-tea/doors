@@ -10,6 +10,7 @@
 #include "render_unfocused.h"
 #include "scratchpad.h"
 #include "server.h"
+#include "swallow.h"
 #include "tabs.h"
 #include "transaction.h"
 #include "tree.h"
@@ -111,6 +112,8 @@ void free_node(node_t *n) {
 
 	if (n->scratchpad)
 		scratchpad_remove(n);
+
+	swallow_forget(n);
 
 	if (n->freed) {
 		wlr_log(WLR_ERROR, "Double-free detected on node %u!", n->id);
@@ -581,7 +584,7 @@ void remove_node(desktop_t *d, node_t *n) {
 
 	if (p == NULL) {
 		if (d->root != n) {
-			if (n->client && IS_TILED(n->client))
+			if (n->client && IS_TILED(n->client) && !n->hidden)
 				wlr_log(WLR_ERROR, "Tiled node %u has no parent and is not root, "
 					"tree is corrupt (root=%u)", n->id, d->root ? d->root->id : 0);
 			else

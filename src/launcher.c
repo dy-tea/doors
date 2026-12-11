@@ -42,6 +42,10 @@ static pid_t get_parent_pid(const pid_t child) {
 	return -1;
 }
 
+pid_t launcher_parent_pid(const pid_t pid) {
+	return get_parent_pid(pid);
+}
+
 static void token_handle_destroy(struct wl_listener *listener, void *data) {
 	(void)data;
 	launcher_ctx_t *ctx = wl_container_of(listener, ctx, token_destroy);

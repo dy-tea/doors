@@ -43,6 +43,9 @@ typedef enum {
 	RULE_TYPE_MAX_SIZE = 1 << 30,
 } rule_type_t;
 
+// the rule_type_t enum has no bit left, so swallow takes the top bit
+#define RULE_TYPE_SWALLOW (1u << 31)
+
 typedef enum {
 	RULE_MATCH_EXACT,
 	RULE_MATCH_GLOB,
@@ -83,7 +86,7 @@ typedef struct {
 	int max_width, max_height; // RULE_TYPE_MAX_SIZE
 } rule_consequence_t;
 
-static inline bool rule_flag(const rule_consequence_t *rule, rule_type_t flag) {
+static inline bool rule_flag(const rule_consequence_t *rule, uint32_t flag) {
 	return (rule->flags & flag) != 0;
 }
 

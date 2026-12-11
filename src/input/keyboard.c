@@ -14,6 +14,7 @@
 #include "protocol/xdg_toplevel.h"
 #include "protocol/xwayland.h"
 #include "server.h"
+#include "swallow.h"
 #include "tabs.h"
 #include "tree.h"
 #include "types.h"
@@ -911,6 +912,7 @@ static void send_focused_node_to_desktop(desktop_t *target, const bool apply_ini
 	}
 
 	arrange(output_focused(), src_desk, true);
+	swallow_release(src_desk, n);
 	arrange(target_mon, target, false);
 
 	n->output = target_mon;

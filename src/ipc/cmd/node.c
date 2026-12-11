@@ -14,6 +14,7 @@
 #include "server.h"
 #include "str.h"
 #include "surface.h"
+#include "swallow.h"
 #include "tabs.h"
 #include "transaction.h"
 #include "tree.h"
@@ -243,6 +244,7 @@ static void node_to_desktop(ipc_args_t *a) {
 			wlr_scene_node_set_enabled(&st->node, true);
 	}
 	arrange(m, src, true);
+	swallow_release(src, n);
 	desktop_special_close_if_empty(src);
 
 	ipc_ok(a, "node sent to desktop\n");

@@ -29,6 +29,7 @@ static const str_pair_t rule_flag_names[] = {
 	{"no_initial_focus", RULE_TYPE_NO_INITIAL_FOCUS},
 	{"stay_focused", RULE_TYPE_STAY_FOCUSED},
 	{"idle_inhibit", RULE_TYPE_IDLE_INHIBIT},
+	{"swallow", RULE_TYPE_SWALLOW},
 	IPC_ENUM_END,
 };
 

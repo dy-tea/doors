@@ -47,6 +47,7 @@
 #include "server.h"
 #include "settings.h"
 #include "spring.h"
+#include "swallow.h"
 #include "transaction.h"
 #include <stdlib.h>
 #include <unistd.h>
@@ -377,6 +378,7 @@ void server_init(void) {
 	bezier_init();
 	spring_init();
 	scratchpad_init();
+	swallow_init();
 	workspace_init();
 	render_unfocused_init();
 	idle_power_init();

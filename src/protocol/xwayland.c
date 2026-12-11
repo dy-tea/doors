@@ -15,6 +15,7 @@
 #include "rule.h"
 #include "server.h"
 #include "surface.h"
+#include "swallow.h"
 #include "tree.h"
 #include "types.h"
 #include <stdlib.h>
@@ -504,6 +505,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	}
 
 	node->client = client;
+	client->pid = xsurface->pid;
 
 	client->view = &xwayland_toplevel->view;
 	xwayland_toplevel->view.client = client;
@@ -611,11 +613,14 @@ static void handle_map(struct wl_listener *listener, void *data) {
 
 	bool target_desktop_is_focused = (target_desktop == target_monitor->desk);
 
-	// floating toplevels are kept out of the tree
-	if (IS_FLOATING(client)) {
-		node->desktop = target_desktop;
-	} else {
-		insert_node(target_desktop, node, target_desktop->focus);
+	// a window launched from another window takes its place
+	if (!swallow_take(node, target_desktop, rule)) {
+		// floating toplevels are kept out of the tree
+		if (IS_FLOATING(client)) {
+			node->desktop = target_desktop;
+		} else {
+			insert_node(target_desktop, node, target_desktop->focus);
+		}
 	}
 
 	// let the layout adopt the new toplevel
@@ -721,6 +726,7 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
 			layout_client_unmapped(mon, desk, xwayland_toplevel->view.client);
 
 			remove_node(desk, xwayland_toplevel->view.node);
+			swallow_release(desk, xwayland_toplevel->view.node);
 			if (mon && desk) {
 				arrange(mon, desk, true);
 

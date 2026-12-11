@@ -238,6 +238,7 @@ doors_sources = [
 		'src' / 'spring.c',
 		'src' / 'str.c',
 		'src' / 'surface.c',
+		'src' / 'swallow.c',
 		'src' / 'tabs.c',
 		'src' / 'text.c',
 		'src' / 'tiling_drag.c',

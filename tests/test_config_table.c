@@ -94,7 +94,8 @@ static void test_format(void) {
 		char buf[256] = {0};
 		setting_format(&settings_table[i], buf, sizeof(buf));
 
-		CHECK(buf[0] != '\0');
+		// an empty string setting has nothing to print
+		CHECK(buf[0] != '\0' || settings_table[i].type == SETTING_STR);
 		CHECK(strlen(buf) < sizeof(buf) - 1);
 	}
 }

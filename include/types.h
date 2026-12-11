@@ -79,11 +79,14 @@ typedef struct {
 	uint32_t no_initial_focus : 1;
 	uint32_t stay_focused : 1;
 	uint32_t idle_inhibit : 1;
+	uint32_t swallow : 1;
+	uint32_t swallow_from_rule : 1;
 } client_flags_t;
 
 struct client_t {
 	char app_id[MAXLEN];
 	char title[MAXLEN];
+	pid_t pid;
 	client_state_t state, last_state;
 	struct wlr_box floating_rectangle, tiled_rectangle, committed_tiled_rectangle, arranged_rectangle;
 	struct wlr_box pre_maximize_rectangle;
