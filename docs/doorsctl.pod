@@ -136,6 +136,20 @@ C<doorsctl config window_gap [I<pixels>]>
 
 Set the gap between windows. Defaults to C<10>.
 
+=item I<floating_default_width>
+
+C<doorsctl config floating_default_width [I<percent>]>
+
+Sets the fallback width of a floating window, as a percentage of the working
+area, when the client offers no usable size. Defaults to C<60>.
+
+=item I<floating_default_height>
+
+C<doorsctl config floating_default_height [I<percent>]>
+
+Sets the fallback height of a floating window, as a percentage of the working
+area, when the client offers no usable size. Defaults to C<60>.
+
 =item I<automatic_scheme>
 
 C<doorsctl config automatic_scheme [I<scheme>]>
@@ -273,6 +287,47 @@ a key released on one is not seen as stuck when pressed on another; keyboards
 that do not match any group keep their own. C<none> disables grouping and
 forwards every keyboard separately. C<smart> currently behaves like
 C<default>.
+
+=item I<hotcorner_threshold>
+
+C<doorsctl config hotcorner_threshold [I<pixels>]>
+
+Sets how close to an output corner the pointer must be for the corner to be
+active. Defaults to C<20>.
+
+=item I<hotcorner_cooldown_ms>
+
+C<doorsctl config hotcorner_cooldown_ms [I<milliseconds>]>
+
+Sets the minimum time between hot corner triggers. Defaults to C<300>.
+
+=item I<long_press_ms>
+
+C<doorsctl config long_press_ms [I<milliseconds>]>
+
+Sets how long a long-press keybind must be held before it runs. Defaults to
+C<500>.
+
+=item I<gesture_swipe_threshold>
+
+C<doorsctl config gesture_swipe_threshold [I<distance>]>
+
+Sets how far a swipe gesture must travel before it matches a direction.
+Defaults to C<30>.
+
+=item I<resize_amount>
+
+C<doorsctl config resize_amount [I<fraction>]>
+
+Sets the fraction of the container size changed by one keyboard resize step
+(0.01-0.5). Defaults to C<0.05>.
+
+=item I<tiling_drag_edge_threshold>
+
+C<doorsctl config tiling_drag_edge_threshold [I<fraction>]>
+
+Sets the fraction of a window's smallest dimension that counts as its edge
+when choosing a tiling drag drop target (0.0-0.5). Defaults to C<0.3>.
 
 =item I<enable_animations>
 

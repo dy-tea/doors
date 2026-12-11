@@ -463,6 +463,8 @@ in
       # geometry
       (mkInt "border_width" [ "layout" "border-width" ] "Border width around windows, in pixels." 2)
       (mkInt "window_gap" [ "layout" "window-gap" ] "Gap between tiled windows, in pixels." 10)
+      (mkIntBetween 1 100 "floating_default_width" [ "layout" "floating-default-width" ] "Fallback width of a floating window without a usable client size, in percent of the working area." 60)
+      (mkIntBetween 1 100 "floating_default_height" [ "layout" "floating-default-height" ] "Fallback height of a floating window without a usable client size, in percent of the working area." 60)
 
       # layout behaviour
       (mkLayoutBool "monocle" "borderless" [ "layout" "borderless-monocle" ] "Remove borders in monocle layout." false)
@@ -644,6 +646,14 @@ in
           (num v)
         ];
       })
+
+      # input
+      (mkIntBetween 0 1000 "hotcorner_threshold" [ "input" "hotcorner-threshold" ] "Distance from an output corner that counts as being in a hot corner, in pixels." 20)
+      (mkIntBetween 0 60000 "hotcorner_cooldown_ms" [ "input" "hotcorner-cooldown-ms" ] "Minimum time between hot corner triggers, in milliseconds." 300)
+      (mkIntBetween 1 10000 "long_press_ms" [ "input" "long-press-ms" ] "Time a long-press keybind must be held before it runs, in milliseconds." 500)
+      (mkFloat "gesture_swipe_threshold" [ "input" "gesture-swipe-threshold" ] (between 0.0 1000.0) "Distance a swipe gesture must travel before it matches a direction." 30.0)
+      (mkFloat "resize_amount" [ "input" "resize-amount" ] (between 0.01 0.5) "Fraction of the container size changed by one keyboard resize step." 0.05)
+      (mkFloat "tiling_drag_edge_threshold" [ "input" "tiling-drag-edge-threshold" ] (between 0.0 0.5) "Fraction of a window's smallest dimension that counts as its edge when choosing a tiling drag drop target." 0.3)
 
       # idle power management
       (mkIntBetween 0 86400 "idle_timeout" [ "idle" "timeout" ] "Idle timeout in seconds before DPMS acts; 0 disables it." 300)

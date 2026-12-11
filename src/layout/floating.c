@@ -6,7 +6,7 @@
 #include "output/output.h"
 #include "protocol/xdg_toplevel.h"
 #include "protocol/xwayland.h"
-#include "server.h"
+#include "settings.h"
 #include "transaction.h"
 #include "tree.h"
 #include "types.h"
@@ -14,9 +14,6 @@
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
-
-#define FLOATING_DEFAULT_WIDTH 60
-#define FLOATING_DEFAULT_HEIGHT 60
 
 void desktop_clear_output(const desktop_t *d, output_t *m) {
 	if (d == NULL)
@@ -59,10 +56,10 @@ static struct wlr_box client_requested_size(const client_t *c, const struct wlr_
 	if (size.width > MIN_RENDER_WIDTH && size.height > MIN_RENDER_HEIGHT)
 		return size;
 
-	// the client has nothing usable to offer, take a bit more than half of the desktop
+	// the client has nothing usable to offer, fall back to the configured size
 	struct wlr_box fallback = {
-		.width = area.width * FLOATING_DEFAULT_WIDTH / 100,
-		.height = area.height * FLOATING_DEFAULT_HEIGHT / 100,
+		.width = area.width * settings.floating_default_width / 100,
+		.height = area.height * settings.floating_default_height / 100,
 	};
 
 	if (fallback.width < MIN_RENDER_WIDTH)

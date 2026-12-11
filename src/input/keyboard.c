@@ -298,9 +298,6 @@ typedef struct bind_repeat_state {
 static bind_repeat_state_t bind_repeat = {0};
 static struct wl_event_source *bind_repeat_source = NULL;
 
-// long_press binds run after the key was held for LONG_PRESS_MS
-#define LONG_PRESS_MS 500
-
 static void cancel_long_press(void) {
 	if (long_press.source) {
 		wl_event_source_remove(long_press.source);
@@ -344,7 +341,7 @@ static void arm_long_press(const keybind_t *kb, const uint32_t keycode, const xk
 		}
 	}
 
-	wl_event_source_timer_update(long_press.source, LONG_PRESS_MS);
+	wl_event_source_timer_update(long_press.source, settings.long_press_ms);
 }
 
 static bind_press_record_t *find_bind_press_record(const uint32_t keycode) {
@@ -1120,9 +1117,6 @@ void rotate_counterclockwise(void) {
 	wlr_log(WLR_INFO, "Rotated tree counterclockwise");
 }
 
-
-#define RESIZE_AMOUNT 0.05
-
 static direction_t wlr_to_direction(const enum wlr_direction dir) {
 	switch (dir) {
 	case WLR_DIRECTION_LEFT:
@@ -1156,7 +1150,7 @@ static const char *direction_name(const enum wlr_direction dir) {
 static void resize_along_split(const enum wlr_direction dir) {
 	const bool horizontal = (dir == WLR_DIRECTION_LEFT || dir == WLR_DIRECTION_RIGHT);
 	const double delta = (dir == WLR_DIRECTION_LEFT ||
-		dir == WLR_DIRECTION_UP) ? -RESIZE_AMOUNT : RESIZE_AMOUNT;
+		dir == WLR_DIRECTION_UP) ? -settings.resize_amount : settings.resize_amount;
 	const split_type_t axis = horizontal ? TYPE_VERTICAL : TYPE_HORIZONTAL;
 	const char *name = direction_name(dir);
 

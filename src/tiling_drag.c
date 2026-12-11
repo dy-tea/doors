@@ -1,6 +1,7 @@
 #include "layout/layout.h"
 #include "output/output.h"
 #include "server.h"
+#include "settings.h"
 #include "tiling_drag.h"
 #include "tree.h"
 #include "types.h"
@@ -10,8 +11,6 @@
 #include <wlr/util/box.h>
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
-
-#define EDGE_THRESHOLD 0.3
 
 static struct wlr_box get_leaf_rect(const node_t *node) {
 	if (node) {
@@ -28,7 +27,7 @@ static enum wlr_edges determine_drop_edge(const node_t *target, const double lx,
 	const double dw = rect.width > 0 ? (double)rect.width : 1.0;
 	const double dh = rect.height > 0 ? (double)rect.height : 1.0;
 	const double min_dim = fmin(dw, dh);
-	const double threshold = min_dim * EDGE_THRESHOLD;
+	const double threshold = min_dim * settings.tiling_drag_edge_threshold;
 
 	const double dist_left = lx - rect.x;
 	const double dist_right = (rect.x + rect.width) - lx;

@@ -28,6 +28,8 @@ settings_t settings = {
 	// gaps, borders and decoration
 	.border_width = 2,
 	.window_gap = 10,
+	.floating_default_width = 60,
+	.floating_default_height = 60,
 	.smart_gaps = false,
 	.smart_borders = false,
 	.borderless_singleton = false,
@@ -148,6 +150,12 @@ settings_t settings = {
 
 	// input
 	.keyboard_grouping = KEYBOARD_GROUP_DEFAULT,
+	.hotcorner_threshold = 20,
+	.hotcorner_cooldown_ms = 300,
+	.long_press_ms = 500,
+	.gesture_swipe_threshold = 30.0,
+	.resize_amount = 0.05,
+	.tiling_drag_edge_threshold = 0.3,
 
 	// idle and power
 	.idle_timeout = 0,

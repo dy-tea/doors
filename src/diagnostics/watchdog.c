@@ -26,19 +26,12 @@ static bool watchdog_started;
 static _Atomic bool watchdog_stop;
 static uint32_t stall_ms = STALL_DEFAULT_MS;
 
-const char *diag_stage_name(diag_stage_t stage) {
-	switch (stage) {
-	case DIAG_STAGE_NONE:
-		return "none";
-	case DIAG_STAGE_COMMIT:
-		return "commit";
-	case DIAG_STAGE_RENDER:
-		return "render";
-	case DIAG_STAGE_IPC:
-		return "ipc";
-	}
-	return "unknown";
-}
+static const char *diag_stage_names[] = {
+	[DIAG_STAGE_NONE] = "none",
+	[DIAG_STAGE_COMMIT] = "commit",
+	[DIAG_STAGE_RENDER] = "render",
+	[DIAG_STAGE_IPC] = "ipc"
+};
 
 size_t diag_stall_count(void) {
 	return atomic_load_explicit(&stall_total, memory_order_relaxed);
@@ -80,7 +73,7 @@ void diag_stage_leave(void) {
 
 	if (start != 0 && atomic_load_explicit(&reported_start, memory_order_relaxed) == start) {
 		uint64_t now = diag_monotonic_ms();
-		stall_line("[WARN] stage \"%s\" finished after %llums", diag_stage_name((diag_stage_t)stage),
+		stall_line("[WARN] stage \"%s\" finished after %llums", diag_stage_names[(diag_stage_t)stage],
 			(unsigned long long)(now - start));
 	}
 
@@ -120,7 +113,7 @@ static void *watchdog_main(void *data) {
 		atomic_store_explicit(&reported_start, start, memory_order_relaxed);
 		atomic_fetch_add_explicit(&stall_total, 1, memory_order_relaxed);
 
-		stall_line("[WARN] event loop stuck in \"%s\" for %llums", diag_stage_name((diag_stage_t)stage),
+		stall_line("[WARN] event loop stuck in \"%s\" for %llums", diag_stage_names[(diag_stage_t)stage],
 			(unsigned long long)(now - start));
 	}
 

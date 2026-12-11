@@ -160,8 +160,8 @@ static const char *signal_name(const int sig) {
 	case SIGILL:
 		return "SIGILL (illegal instruction)";
 	default:
+		return "unknown signal";
 	}
-	return "unknown signal";
 }
 
 static void crash_header(const int fd, const int sig) {

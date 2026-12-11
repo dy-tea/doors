@@ -49,9 +49,6 @@
 #define RESIZE_RATIO_MIN 0.1
 #define RESIZE_RATIO_MAX 0.9
 
-// Hot corner settings
-static int hotcorner_threshold = 20;
-static int hotcorner_cooldown_ms = 300;
 static uint32_t hotcorner_last_trigger = 0;
 static int hotcorner_current_x = 0;
 static int hotcorner_current_y = 0;
@@ -546,14 +543,14 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 		double cx = server.cursor->x;
 		double cy = server.cursor->y;
 
-		if (cx <= output_box.x + hotcorner_threshold)
+		if (cx <= output_box.x + settings.hotcorner_threshold)
 			corner_x = -1;
-		else if (cx >= output_box.x + output_box.width - hotcorner_threshold)
+		else if (cx >= output_box.x + output_box.width - settings.hotcorner_threshold)
 			corner_x = 1;
 
-		if (cy <= output_box.y + hotcorner_threshold)
+		if (cy <= output_box.y + settings.hotcorner_threshold)
 			corner_y = -1;
-		else if (cy >= output_box.y + output_box.height - hotcorner_threshold)
+		else if (cy >= output_box.y + output_box.height - settings.hotcorner_threshold)
 			corner_y = 1;
 
 		if (corner_x != hotcorner_current_x || corner_y != hotcorner_current_y) {
@@ -562,7 +559,7 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 
 			if (corner_x != 0 && corner_y != 0) {
 				const uint32_t now = get_time_ms();
-				if (now - hotcorner_last_trigger > (uint32_t)hotcorner_cooldown_ms) {
+				if (now - hotcorner_last_trigger > (uint32_t)settings.hotcorner_cooldown_ms) {
 					const hotcornerbind_t *hc = hotcorner_bind_match(corner_x, corner_y);
 					if (hc) {
 						hotcorner_last_trigger = now;
@@ -1250,7 +1247,7 @@ void handle_pointer_swipe_end(struct wl_listener *listener, void *data) {
 		arrange(m, d, true);
 
 	uint32_t directions = GESTURE_DIRECTION_NONE;
-	const double threshold = 30.0;
+	const double threshold = settings.gesture_swipe_threshold;
 
 	if (server.gesture_tracker.dx < -threshold)
 		directions |= GESTURE_DIRECTION_LEFT;

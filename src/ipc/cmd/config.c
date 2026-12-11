@@ -143,6 +143,8 @@ const setting_t settings_table[] = {
 	I("border_width", NULL, settings.border_width, INT_MIN, INT_MAX, "%d\n", SETTING_COMMIT, NULL),
 	I("window_gap", NULL, settings.window_gap, INT_MIN, INT_MAX, "%d\n", SETTING_COMMIT,
 		on_window_gap),
+	I("floating_default_width", NULL, settings.floating_default_width, 1, 100, "%d\n", 0, NULL),
+	I("floating_default_height", NULL, settings.floating_default_height, 1, 100, "%d\n", 0, NULL),
 
 	/* layout behaviour */
 	E("automatic_scheme", NULL, settings.automatic_scheme, automatic_scheme_values, SETTING_COMMIT,
@@ -256,6 +258,14 @@ const setting_t settings_table[] = {
 	/* input */
 	E("keyboard_grouping", NULL, settings.keyboard_grouping, keyboard_grouping_values, 0,
 		on_keyboard_grouping),
+	I("hotcorner_threshold", NULL, settings.hotcorner_threshold, 0, 1000, "%d\n", 0, NULL),
+	I("hotcorner_cooldown_ms", NULL, settings.hotcorner_cooldown_ms, 0, 60000, "%d\n", 0, NULL),
+	I("long_press_ms", NULL, settings.long_press_ms, 1, 10000, "%d\n", 0, NULL),
+	D("gesture_swipe_threshold", NULL, settings.gesture_swipe_threshold, 0.0, 1000.0, "%.1f\n", 0,
+		NULL),
+	D("resize_amount", NULL, settings.resize_amount, 0.01, 0.5, "%.3f\n", 0, NULL),
+	D("tiling_drag_edge_threshold", NULL, settings.tiling_drag_edge_threshold, 0.0, 0.5, "%.3f\n", 0,
+		NULL),
 
 	/* misc */
 	B("record_history", NULL, settings.record_history, 0, NULL),

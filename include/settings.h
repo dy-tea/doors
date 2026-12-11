@@ -138,6 +138,8 @@ typedef struct {
 	// gaps, borders and decoration
 	int border_width;
 	int window_gap;
+	int floating_default_width;
+	int floating_default_height;
 	bool smart_gaps;
 	bool smart_borders;
 	bool borderless_singleton;
@@ -243,6 +245,12 @@ typedef struct {
 
 	// input
 	keyboard_grouping_t keyboard_grouping;
+	int hotcorner_threshold;
+	int hotcorner_cooldown_ms;
+	int long_press_ms;
+	double gesture_swipe_threshold;
+	double resize_amount;
+	double tiling_drag_edge_threshold;
 
 	// idle and power
 	int idle_timeout;

@@ -49,14 +49,8 @@ static bool titlebar_focused(const view_t *view) {
 
 static decoration_insets_t titlebar_insets(const view_t *view) {
 	decoration_insets_t insets = {0};
-	if (view == NULL || view->client == NULL)
-		return insets;
-	if (view->client->state == STATE_FULLSCREEN)
-		return insets;
-	// the tab bar already labels a tab group
-	if (tabbed_ancestor(view->node) != NULL)
-		return insets;
-	if (titlebar_settings.height <= 0)
+	if (view == NULL || view->client == NULL || view->client->state == STATE_FULLSCREEN ||
+		tabbed_ancestor(view->node) != NULL || titlebar_settings.height <= 0)
 		return insets;
 
 	insets.top = titlebar_settings.height;
