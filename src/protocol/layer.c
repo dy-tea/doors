@@ -81,7 +81,7 @@ static void layer_apply_order(output_t *output, const enum zwlr_layer_shell_v1_l
 				break;
 
 			layer_surface_t *next = wl_container_of(curr->link.next, next, link);
-			if (layer_order_value(curr) <= layer_order_value(next))
+			if (layer_order_value(curr) >= layer_order_value(next))
 				continue;
 
 			wl_list_remove(&curr->link);
@@ -92,7 +92,7 @@ static void layer_apply_order(output_t *output, const enum zwlr_layer_shell_v1_l
 	}
 
 	layer_surface_t *l;
-	wl_list_for_each(l, list, link) {
+	wl_list_for_each_reverse(l, list, link) {
 		if (l->scene_tree)
 			wlr_scene_node_raise_to_top(&l->scene_tree->node);
 	}
