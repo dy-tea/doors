@@ -44,7 +44,7 @@ jobs:
 
       - name: Build
         run: |
-          meson setup build
+          meson setup build -Dtests=true
           ninja -C build
 
       - name: Test
@@ -52,7 +52,7 @@ jobs:
 
       - name: Test under sanitizers
         run: |
-          meson setup build-asan -Db_sanitize=address,undefined -Db_lundef=false
+          meson setup build-asan -Db_sanitize=address,undefined -Db_lundef=false -Dtests=true
           ninja -C build-asan
           meson test -C build-asan --print-errorlogs
 
@@ -82,7 +82,7 @@ jobs:
 
       - name: Build
         run: |
-          meson setup build
+          meson setup build -Dtests=true
           ninja -C build
 
       - name: Test

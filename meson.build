@@ -280,4 +280,6 @@ executable(
 
 install_data('doors.desktop', install_dir: '/usr/share/wayland-sessions')
 
-subdir('tests')
+if get_option('tests')
+	subdir('tests')
+endif
