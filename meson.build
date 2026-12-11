@@ -177,6 +177,7 @@ doors_sources = [
 		'src' / 'ipc' / 'cmd' / 'rule.c',
 		'src' / 'ipc' / 'cmd' / 'scratchpad.c',
 		'src' / 'ipc' / 'cmd' / 'seat.c',
+		'src' / 'ipc' / 'cmd' / 'setting_cmd.c',
 		'src' / 'ipc' / 'cmd' / 'tree.c',
 		'src' / 'ipc' / 'cmd' / 'sessions.c',
 		'src' / 'ipc' / 'cmd' / 'wm.c',
