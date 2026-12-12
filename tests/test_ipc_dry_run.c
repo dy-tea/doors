@@ -333,6 +333,53 @@ static void test_dry_run_input(void) {
 	CHECK(reply[0] == '\x01');
 	CHECK(strstr(reply + 1, "Unknown property") != NULL);
 	CHECK(num_input_configs == before);
+
+	// a calibration matrix arrives as six separate numbers
+	const char matrix[] = "--dry-run\0input\0type:touchscreen\0calibration_matrix\0"
+		"1\0"
+		"0\0"
+		"0\0"
+		"0\0"
+		"1\0"
+		"0\0";
+	n = exchange(matrix, sizeof(matrix) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+	CHECK(num_input_configs == before);
+
+	const char short_matrix[] = "--dry-run\0input\0type:touchscreen\0calibration_matrix\0"
+		"1\0"
+		"0\0"
+		"0\0";
+	n = exchange(short_matrix, sizeof(short_matrix) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\x01');
+	CHECK(strstr(reply + 1, "expected 6 numbers") != NULL);
+	CHECK(num_input_configs == before);
+
+	const char text_matrix[] = "--dry-run\0input\0type:touchscreen\0calibration_matrix\0"
+		"1\0"
+		"0\0"
+		"0\0"
+		"x\0"
+		"1\0"
+		"0\0";
+	n = exchange(text_matrix, sizeof(text_matrix) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\x01');
+	CHECK(strstr(reply + 1, "expected 6 numbers") != NULL);
+	CHECK(num_input_configs == before);
+
+	// the parser takes spaces or commas, and nothing else after the numbers
+	float parsed[6];
+	CHECK(input_parse_calibration_matrix("1 0 0 0 1 0", parsed));
+	CHECK(input_parse_calibration_matrix("1,0,0,0,1,0", parsed));
+	CHECK(parsed[0] == 1.0f && parsed[4] == 1.0f && parsed[5] == 0.0f);
+	CHECK(!input_parse_calibration_matrix("", parsed));
+	CHECK(!input_parse_calibration_matrix("1 0 0 0 1", parsed));
+	CHECK(!input_parse_calibration_matrix("1 0 0 0 1 0 0", parsed));
+	CHECK(!input_parse_calibration_matrix("1 0 0 0 1 x", parsed));
+	CHECK(!input_parse_calibration_matrix("1 0 0 0 1 nan", parsed));
 }
 
 static const char *reply_body(const char *reply) {

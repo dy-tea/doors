@@ -46,6 +46,23 @@ void ipc_cmd_input(ipc_args_t *a) {
 
 	const char *value = ipc_peek(a) ? ipc_peek(a) : "";
 
+	char value_buf[256];
+	if (streq(property, "calibration_matrix")) {
+		str_copy(value_buf, sizeof(value_buf), value);
+		ipc_take(a);
+		ipc_foreach(a, rest) {
+			if (!str_append_sep(value_buf, sizeof(value_buf), " ", rest))
+				break;
+		}
+		value = value_buf;
+
+		float matrix[6];
+		if (!input_parse_calibration_matrix(value, matrix)) {
+			ipc_fail(a, "input calibration_matrix: expected 6 numbers\n");
+			return;
+		}
+	}
+
 	if (streq(property, "xcursor_size")) {
 		long size;
 		if (!parse_long(value, &size) || size < 1 || size > 512) {
@@ -117,6 +134,7 @@ void ipc_cmd_input(ipc_args_t *a) {
 	}
 
 	input_apply_config_all_pointers();
+	input_apply_config_all_touches();
 	input_apply_config_all_keyboards();
 	ipc_ok(a, "ok\n");
 }

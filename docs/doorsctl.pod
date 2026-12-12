@@ -1136,6 +1136,20 @@ C<doorsctl input [I<device>] rotation_angle [I<degrees>]>
 Rotate the device motion by this angle in degrees. Values are normalized to
 the C<0>-C<360> range. Only applied where the device supports it.
 
+=item I<calibration_matrix>
+
+C<doorsctl input [I<device>] calibration_matrix I<m0> I<m1> I<m2> I<m3> I<m4> I<m5>>
+
+Map the touches of a touchscreen to the screen with the given libinput
+calibration matrix. The default is C<1 0 0 0 1 0>.
+
+=item I<map_to_output>
+
+C<doorsctl input [I<device>] map_to_output [I<output>]>
+
+Send the touches of a touchscreen to one output only. I<output> is a name from
+C<doorsctl output list>.
+
 =item I<tap>, I<drag>, I<drag_lock>, I<tap_button_map>
 
 C<doorsctl input [I<device>] tap [true|false]>

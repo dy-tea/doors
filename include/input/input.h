@@ -78,6 +78,7 @@ typedef struct {
 
 	float calibration_matrix[6];
 	bool calibration_matrix_set;
+	char *map_to_output;
 } input_config_t;
 
 input_config_t *input_config_create(const char *identifier);
@@ -87,6 +88,7 @@ input_config_t *input_config_get_for_device(const char *identifier, enum input_c
 bool input_config_add(input_config_t *config);
 void input_config_merge(input_config_t *base, const input_config_t *overlay);
 bool input_config_set_value(input_config_t *config, const char *name, const char *value);
+bool input_parse_calibration_matrix(const char *value, float out[6]);
 void input_config_apply(const input_config_t *config, struct wlr_input_device *device);
 
 void input_init(void);
@@ -94,6 +96,7 @@ void input_fini(void);
 void input_apply_config(struct wlr_input_device *device);
 void input_apply_config_all_keyboards(void);
 void input_apply_config_all_pointers(void);
+void input_apply_config_all_touches(void);
 
 bool device_is_touchpad(struct wlr_input_device *device);
 

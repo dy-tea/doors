@@ -3,6 +3,7 @@
 #include "input/pointer.h"
 #include "input/touch.h"
 #include "macros.h"
+#include "output/output.h"
 #include "parse.h"
 #include "server.h"
 #include "str.h"
@@ -13,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/backend/libinput.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_keyboard.h>
 
 input_config_t *input_configs[MAX_INPUT_CONFIGS];
@@ -102,6 +104,7 @@ void input_config_destroy(input_config_t *config) {
 	free(config->xkb_rules);
 	free(config->xkb_variant);
 	free(config->xkb_file);
+	free(config->map_to_output);
 	free(config);
 }
 
@@ -167,6 +170,7 @@ void input_config_merge(input_config_t *base, const input_config_t *overlay) {
 	MERGE_STR(xkb_rules);
 	MERGE_STR(xkb_variant);
 	MERGE_STR(xkb_file);
+	MERGE_STR(map_to_output);
 #undef MERGE_STR
 
 #define MERGE_POS_INT(f) if (overlay->f > 0) base->f = overlay->f;
@@ -229,6 +233,30 @@ static bool set_str_field(char **field, const char *value) {
 	free(*field);
 	*field = strdup(value);
 	return true;
+}
+
+bool input_parse_calibration_matrix(const char *value, float out[6]) {
+	if (value == NULL || out == NULL)
+		return false;
+
+	const char *p = value;
+	for (int i = 0; i < 6; i++) {
+		while (*p == ' ' || *p == '\t' || *p == ',')
+			p++;
+
+		char *end = NULL;
+		const double v = strtod(p, &end);
+		if (end == p || !isfinite(v))
+			return false;
+
+		out[i] = (float)v;
+		p = end;
+	}
+
+	while (*p == ' ' || *p == '\t' || *p == ',')
+		p++;
+
+	return *p == '\0';
 }
 
 bool input_config_set_value(input_config_t *config, const char *name, const char *value) {
@@ -327,6 +355,21 @@ bool input_config_set_value(input_config_t *config, const char *name, const char
 		return true;
 	}
 
+	// touchscreen fields
+	if (streq(name, "calibration_matrix")) {
+		float matrix[6];
+		if (input_parse_calibration_matrix(value, matrix)) {
+			memcpy(config->calibration_matrix, matrix, sizeof(matrix));
+			config->calibration_matrix_set = true;
+		}
+		return true;
+	}
+	if (streq(name, "map_to_output")) {
+		free(config->map_to_output);
+		config->map_to_output = (value != NULL && value[0] != '\0') ? strdup(value) : NULL;
+		return true;
+	}
+
 	// enum fields
 	if (streq(name, "accel_profile")) {
 		if (streq(value, "adaptive"))
@@ -368,6 +411,21 @@ bool input_config_set_value(input_config_t *config, const char *name, const char
 	}
 
 	return false;
+}
+
+static void set_device_output(struct wlr_input_device *device, const char *name) {
+	if (name[0] == '\0') {
+		wlr_cursor_map_input_to_output(server.cursor, device, NULL);
+		return;
+	}
+
+	output_t *output = find_output_by_name(name);
+	if (output == NULL || output->wlr_output == NULL) {
+		wlr_log(WLR_ERROR, "input map_to_output: no output named '%s'", name);
+		return;
+	}
+
+	wlr_cursor_map_input_to_output(server.cursor, device, output->wlr_output);
 }
 
 void input_config_apply(const input_config_t *config, struct wlr_input_device *device) {
@@ -431,6 +489,10 @@ void input_config_apply(const input_config_t *config, struct wlr_input_device *d
 			pointer->scroll_factor = config->scroll_factor != FLT_MIN ? config->scroll_factor : 1.0;
 		}
 
+		// a touchscreen can be pinned to one output
+		if (device->type == WLR_INPUT_DEVICE_TOUCH && config->map_to_output != NULL)
+			set_device_output(device, config->map_to_output);
+
 		if (!wlr_input_device_is_libinput(device))
 			return;
 		struct libinput_device *libinput_dev = wlr_libinput_get_device_handle(device);
@@ -443,6 +505,11 @@ void input_config_apply(const input_config_t *config, struct wlr_input_device *d
 			if (angle < 0)
 				angle += 360.0;
 			libinput_device_config_rotation_set_angle(libinput_dev, (unsigned int)angle);
+		}
+
+		if (config->calibration_matrix_set &&
+				libinput_device_config_calibration_has_matrix(libinput_dev)) {
+			libinput_device_config_calibration_set_matrix(libinput_dev, config->calibration_matrix);
 		}
 
 		if (device_is_touchpad(device)) {
@@ -593,6 +660,12 @@ void input_apply_config_all_pointers(void) {
 	pointer_t *pointer;
 	wl_list_for_each(pointer, &server.pointers, link)
 		input_apply_config(&pointer->wlr_pointer->base);
+}
+
+void input_apply_config_all_touches(void) {
+	touch_t *touch;
+	wl_list_for_each(touch, &server.touches, link)
+		input_apply_config(&touch->wlr_touch->base);
 }
 
 void input_init(void) {
