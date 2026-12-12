@@ -16,6 +16,11 @@
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_scene.h>
 
+// focus history definitions
+#define FOCUS_HISTORY_MAX 64
+static uint32_t focus_history[FOCUS_HISTORY_MAX];
+static size_t focus_history_count;
+
 bool node_focusable(const node_t *n) {
 	if (n == NULL || n->client == NULL || n->destroying || n->freed)
 		return false;
@@ -73,6 +78,82 @@ node_t *desktop_fallback_focus(desktop_t *d, const node_t *skip) {
 	return best != NULL && node_focusable(best) ? best : NULL;
 }
 
+static void focus_history_record(const node_t *n) {
+	if (n == NULL)
+		return;
+
+	size_t out = 0;
+	for (size_t i = 0; i < focus_history_count; i++) {
+		if (focus_history[i] != n->id)
+			focus_history[out++] = focus_history[i];
+	}
+	focus_history_count = out;
+
+	const size_t last = focus_history_count < FOCUS_HISTORY_MAX ? focus_history_count :
+		FOCUS_HISTORY_MAX - 1;
+	for (size_t i = last; i > 0; i--)
+		focus_history[i] = focus_history[i - 1];
+
+	focus_history[0] = n->id;
+	if (focus_history_count < FOCUS_HISTORY_MAX)
+		focus_history_count++;
+}
+
+static node_t *find_toplevel_on_output(const output_t *m, const uint32_t id) {
+	if (m == NULL)
+		return NULL;
+
+	desktop_t *d;
+	wl_list_for_each(d, &m->desk_list, link) {
+		node_t **toplevels = NULL;
+		const int count = desktop_toplevels(d, &toplevels);
+
+		node_t *found = NULL;
+		for (int i = 0; i < count && found == NULL; i++) {
+			if (toplevels[i]->id == id)
+				found = toplevels[i];
+		}
+
+		free(toplevels);
+		if (found != NULL)
+			return found;
+	}
+
+	return NULL;
+}
+
+static node_t *history_lookup(const uint32_t id, const focus_history_pred_t pred, void *data,
+		const node_t *skip) {
+	node_t *n = find_toplevel_on_output(server.focused_output, id);
+	if (n == NULL || n == skip || !node_focusable(n) || node_is_minimized(n))
+		return NULL;
+
+	if (pred != NULL && !pred(n, data))
+		return NULL;
+
+	return n;
+}
+
+node_t *focus_history_first(const focus_history_pred_t pred, void *data, const node_t *skip) {
+	for (size_t i = 0; i < focus_history_count; i++) {
+		node_t *n = history_lookup(focus_history[i], pred, data, skip);
+		if (n != NULL)
+			return n;
+	}
+
+	return NULL;
+}
+
+node_t *focus_history_last(const focus_history_pred_t pred, void *data, const node_t *skip) {
+	for (size_t i = focus_history_count; i > 0; i--) {
+		node_t *n = history_lookup(focus_history[i - 1], pred, data, skip);
+		if (n != NULL)
+			return n;
+	}
+
+	return NULL;
+}
+
 static bool focus_node_impl(output_t *m, desktop_t *d, node_t *n, const bool give_keyboard_focus) {
 	if (m == NULL || d == NULL || n == NULL)
 		return false;
@@ -103,6 +184,9 @@ static bool focus_node_impl(output_t *m, desktop_t *d, node_t *n, const bool giv
 	if (give_keyboard_focus && n != NULL && n->client != NULL) {
 		if (n->client->view)
 			view_set_activated(n->client->view, true);
+
+		if (settings.record_history)
+			focus_history_record(n);
 	}
 
 	// update border colors for all visible clients on this desktop

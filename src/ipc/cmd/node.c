@@ -1,10 +1,12 @@
 #include "animation.h"
+#include "borders.h"
 #include "client.h"
 #include "dim.h"
 #include "input/cursor.h"
 #include "input/keyboard.h"
 #include "ipc/args.h"
 #include "ipc/helpers.h"
+#include "ipc/ipc.h"
 #include "layout/floating.h"
 #include "layout/layout.h"
 #include "output/output.h"
@@ -18,6 +20,7 @@
 #include "tabs.h"
 #include "transaction.h"
 #include "tree.h"
+#include "tree_focus.h"
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -894,6 +897,119 @@ static void node_swap(ipc_args_t *a) {
 	ipc_ok(a, "Swapped\n");
 }
 
+static bool node_is_urgent(const node_t *n) {
+	return n != NULL && n->client != NULL && n->client->flags.urgent;
+}
+
+static bool history_urgent(const node_t *n, void *data) {
+	(void)data;
+	return node_is_urgent(n);
+}
+
+static bool history_on_desktop(const node_t *n, void *data) {
+	return desktop_for_node((node_t *)n) == (const desktop_t *)data;
+}
+
+// any urgent window on the output, also one that was never focused
+static node_t *find_urgent_node(const output_t *m, const node_t *skip) {
+	if (m == NULL)
+		return NULL;
+
+	desktop_t *d;
+	wl_list_for_each(d, &m->desk_list, link) {
+		node_t **toplevels = NULL;
+		const int count = desktop_toplevels(d, &toplevels);
+
+		node_t *found = NULL;
+		for (int i = 0; i < count && found == NULL; i++) {
+			node_t *n = toplevels[i];
+			if (n != skip && node_is_urgent(n) && node_focusable(n))
+				found = n;
+		}
+
+		free(toplevels);
+		if (found != NULL)
+			return found;
+	}
+
+	return NULL;
+}
+
+static void node_focus_urgent(ipc_args_t *a) {
+	output_t *m = server.focused_output;
+	if (m == NULL) {
+		ipc_fail(a, "No focused output\n");
+		return;
+	}
+
+	node_t *current = m->desk != NULL ? m->desk->focus : NULL;
+
+	node_t *target = focus_history_first(history_urgent, NULL, current);
+	if (target == NULL)
+		target = find_urgent_node(m, current);
+	if (target == NULL)
+		target = focus_history_first(NULL, NULL, current);
+	if (target == NULL) {
+		ipc_fail(a, "No window to focus\n");
+		return;
+	}
+
+	desktop_t *d = desktop_for_node(target);
+	if (d == NULL)
+		d = m->desk;
+	if (d == NULL) {
+		ipc_fail(a, "No desktop\n");
+		return;
+	}
+
+	if (target->client != NULL && target->client->flags.minimized)
+		client_set_minimized(m, d, target, false);
+
+	if (d != m->desk)
+		workspace_switch_to_desktop(d->name);
+
+	focus_node(m, d, target);
+
+	// focusing a window answers its request for attention
+	if (node_is_urgent(target)) {
+		target->client->flags.urgent = false;
+		update_border_colors(target->client);
+		ipc_put_status(SUB_MASK_NODE_FLAG, "node_flag[%s,%s,%u,%c]\n",
+			target->client->app_id[0] ? target->client->app_id : "?",
+			target->client->title[0] ? target->client->title : "?", target->id, 'u');
+		ipc_put_status(SUB_MASK_REPORT, NULL);
+	}
+
+	ipc_ok(a, "Focused\n");
+}
+
+static void node_swap_by_history(ipc_args_t *a, const bool oldest) {
+	output_t *m;
+	node_t *n1 = ipc_focused(a, &m);
+	if (!n1)
+		return;
+
+	desktop_t *d = m->desk;
+	node_t *n2 = oldest ? focus_history_last(history_on_desktop, d,
+		n1) : focus_history_first(history_on_desktop, d, n1);
+	if (n2 == NULL) {
+		ipc_fail(a, "No other window in focus history\n");
+		return;
+	}
+
+	swap_nodes(m, d, n1, m, d, n2);
+	transaction_commit_dirty();
+	ipc_ok(a, "Swapped\n");
+}
+
+static void node_swap_next(ipc_args_t *a) {
+	node_swap_by_history(a, false);
+}
+
+static void node_swap_prev(ipc_args_t *a) {
+	node_swap_by_history(a, true);
+}
+
 static void node_interactive_move(ipc_args_t *a) {
 	if (!cursor_interactive_move()) {
 		ipc_fail(a, "No movable window under the cursor\n");
@@ -939,12 +1055,16 @@ const ipc_sub_t node_subs[] = {
 	IPC_SUB("-y", "--type", "node -y|--type [tabbed|horizontal|vertical|next_tab|prev_tab]",
 		node_type),
 	IPC_SUB("-r", "--ratio", "node -r|--ratio [+|-]<ratio|px>", node_ratio),
-	IPC_SUB("-C", "--circulate", "node -C|--circulate forward|backward", ipc_circulate),
+	IPC_SUB("-C", "--circulate", "node -C|--circulate forward|backward [--tiled-only|--floating-only]",
+		ipc_circulate),
 	IPC_SUB("-i", "--insert-receptacle", "node -i|--insert-receptacle", node_insert_receptacle),
 	IPC_SUB("-p", "--presel-dir", "node -p|--presel-dir west|east|north|south|cancel",
 		node_presel_dir),
 	IPC_SUB("-o", "--presel-ratio", "node -o|--presel-ratio <ratio>", ipc_presel_ratio),
 	IPC_SUB("-s", "--swap", "node -s|--swap <id>", node_swap),
+	IPC_SUB("-N", "--swap-next", "node -N|--swap-next", node_swap_next),
+	IPC_SUB("-P", "--swap-prev", "node -P|--swap-prev", node_swap_prev),
+	IPC_SUB("-u", "--focus-urgent", "node -u|--focus-urgent", node_focus_urgent),
 	IPC_SUB_END,
 };
 

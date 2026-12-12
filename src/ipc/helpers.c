@@ -1,6 +1,7 @@
 #include "ipc/helpers.h"
 #include "protocol/workspace.h"
 #include "server.h"
+#include "str.h"
 #include "transaction.h"
 #include "tree.h"
 #include "tree_focus.h"
@@ -152,17 +153,46 @@ static const str_pair_t circulate_values[] = {
 };
 
 // shared by "node -C" and "tree circulate"
+static bool circulate_matches(const node_t *n, const bool tiled_only, const bool floating_only) {
+	if (!node_focusable(n) || node_is_minimized(n))
+		return false;
+
+	const bool floating = n->client->state == STATE_FLOATING;
+	if ((tiled_only && floating) || (floating_only && !floating))
+		return false;
+
+	return true;
+}
+
 void ipc_circulate(ipc_args_t *a) {
 	long value;
 	if (!ipc_enum(a, "direction", circulate_values, &value))
 		return;
+
+	bool tiled_only = false, floating_only = false;
+	const char *opt;
+	while ((opt = ipc_peek(a)) != NULL) {
+		if (streq(opt, "--tiled-only"))
+			tiled_only = true;
+		else if (streq(opt, "--floating-only"))
+			floating_only = true;
+		else
+			break;
+		ipc_take(a);
+	}
 
 	output_t *m;
 	node_t *n = ipc_focused(a, &m);
 	if (!n)
 		return;
 
-	node_t *next = value > 0 ? next_leaf(n, m->desk->root) : prev_leaf(n, m->desk->root);
+	node_t *next = NULL;
+	for (node_t *cur = n; cur != NULL && next == NULL; ) {
+		cur = value > 0 ? next_leaf(cur, m->desk->root) : prev_leaf(cur, m->desk->root);
+		if (cur != NULL && circulate_matches(cur, tiled_only, floating_only))
+			next = cur;
+	}
+
 	if (next) {
 		m->desk->focus = next;
 		focus_node(m, m->desk, next);

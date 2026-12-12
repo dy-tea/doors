@@ -1563,9 +1563,9 @@ Set split ratio.
 
 =item I<--circulate>
 
-C<doorsctl node -C|--circulate forward|backward>
+C<doorsctl node -C|--circulate forward|backward [--tiled-only|--floating-only]>
 
-Circulate focus.
+Circulate focus. You can filter out filed or floating toplevels.
 
 =item I<--insert-receptacle>
 
@@ -1591,6 +1591,30 @@ C<doorsctl node -s|--swap I<id>>
 
 Swap with node. When both nodes are tabs of one group, the tabs change place.
 The tab bar redraws to show the new order.
+
+=item I<--swap-next>
+
+C<doorsctl node -N|--swap-next>
+
+Swap the focused window with the window that was focused just before it. Both
+windows must be on the focused desktop.
+
+=item I<--swap-prev>
+
+C<doorsctl node -P|--swap-prev>
+
+Swap the focused window with the oldest window in the focus history. Both
+windows must be on the focused desktop.
+
+=item I<--focus-urgent>
+
+C<doorsctl node -u|--focus-urgent>
+
+Focus the newest window that asks for attention, on any desktop of the output.
+The attention flag is cleared when the window takes focus. Without such a
+window, focus the window that was focused before the current one.
+
+The focus history is kept when the C<record_history> setting is on.
 
 =item I<interactive_move>
 
