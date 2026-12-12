@@ -73,21 +73,27 @@ xkb_keysym_t parse_keysym(const char *name) {
 	return xkb_keysym_from_name(name, XKB_KEYSYM_CASE_INSENSITIVE);
 }
 
+// pointer buttons and wheel axes map to synthetic keycodes
+static const str_pair_t pointer_keys[] = {
+	{"mouse_left", mouse_button_to_keycode(0)},
+	{"mouse_right", mouse_button_to_keycode(1)},
+	{"mouse_middle", mouse_button_to_keycode(2)},
+	{"mouse_back", mouse_button_to_keycode(3)},
+	{"mouse_forward", mouse_button_to_keycode(4)},
+	{"mouse_up", MOUSE_AXIS_KEYCODE_UP},
+	{"mouse_down", MOUSE_AXIS_KEYCODE_DOWN},
+	{"mouse_scroll_left", MOUSE_AXIS_KEYCODE_LEFT},
+	{"mouse_scroll_right", MOUSE_AXIS_KEYCODE_RIGHT},
+	{NULL, 0},
+};
+
 uint32_t parse_keycode(const char *name) {
 	if (!name || name[0] == '\0')
 		return 0;
 
-	static const char *mouse_buttons[] = {
-		"mouse_left",
-		"mouse_right",
-		"mouse_middle",
-		"mouse_back",
-		"mouse_forward"
-	};
-
-	for (size_t i = 0; i < sizeof(mouse_buttons) / sizeof(mouse_buttons[0]); i++)
-		if (streq(name, mouse_buttons[i]))
-			return mouse_button_to_keycode(i);
+	const str_pair_t *e = str_table_find(pointer_keys, name);
+	if (e)
+		return (uint32_t)e->value;
 
 	if (name[0] >= '1' && name[0] <= '9' && name[1] == '\0')
 		return name[0] - '0' + 1;
@@ -96,6 +102,11 @@ uint32_t parse_keycode(const char *name) {
 		return 11;
 
 	return 0;
+}
+
+const char *parse_keycode_name(const uint32_t keycode) {
+	const str_pair_t *e = str_table_find_value(pointer_keys, (long)keycode);
+	return e ? e->name : NULL;
 }
 
 static const str_pair_t bind_flag_names[] = {
@@ -128,6 +139,10 @@ bool parse_bind_flags(const char *str, uint32_t *out_flags) {
 	char *tokens[32];
 	int nflags = parse_split(buf, ", \t", tokens, 32);
 	for (int i = 0; i < nflags; i++) {
+		// desc= takes the rest of the bracket, it is not a flag
+		if (strncmp(tokens[i], "desc=", 5) == 0)
+			break;
+
 		const str_pair_t *e = str_table_find(bind_flag_names, tokens[i]);
 		if (e)
 			flags |= (uint32_t)e->value;
@@ -145,6 +160,39 @@ bool parse_bind_flags(const char *str, uint32_t *out_flags) {
 	if (ok && out_flags)
 		*out_flags = flags;
 	return ok;
+}
+
+bool parse_bind_description(const char *spec, char *out, size_t outsz) {
+	if (out && outsz > 0)
+		out[0] = '\0';
+	if (spec == NULL)
+		return false;
+
+	const char *open = strrchr(spec, '[');
+	const char *close = open ? strchr(open, ']') : NULL;
+	if (close == NULL)
+		return false;
+
+	const char *start = NULL;
+	for (const char *p = open; p + 5 <= close; p++) {
+		if (strncmp(p, "desc=", 5) == 0) {
+			start = p + 5;
+			break;
+		}
+	}
+	if (start == NULL)
+		return false;
+
+	while (start < close && (*start == ' ' || *start == '\t'))
+		start++;
+	while (close > start && (close[-1] == ' ' || close[-1] == '\t'))
+		close--;
+	if (start == close)
+		return false;
+
+	if (out)
+		snprintf(out, outsz, "%.*s", (int)(close - start), start);
+	return true;
 }
 
 char *bind_flags_text(const uint32_t flags, char *buf, const size_t size) {
@@ -432,6 +480,12 @@ static bool bind_flags_valid(const keybind_t *kb) {
 		return false;
 	}
 
+	// a wheel step has no release event, so these flags could never fire
+	if (bind_keycode_is_axis(kb->keycode) && (kb->flags & (BINDF_RELEASE | BINDF_LONG_PRESS))) {
+		wlr_log(WLR_ERROR, "Wheel binds cannot be release or long_press");
+		return false;
+	}
+
 	if (bind_keycode_is_mouse(kb->keycode)) {
 		if (kb->flags & BINDF_REPEAT) {
 			wlr_log(WLR_ERROR, "Mouse binds cannot repeat");
@@ -456,19 +510,22 @@ void keybind_free(keybind_t *kb) {
 
 	free(kb->submap_name);
 	free(kb->cmd);
+	free(kb->description);
 	kb->submap_name = NULL;
 	kb->cmd = NULL;
+	kb->description = NULL;
 }
 
 void keybind_set(keybind_t *kb, const uint32_t modifiers, const xkb_keysym_t keysym,
 		const uint32_t keycode, const bool use_keycode, const uint32_t flags, const bind_kind_t kind,
-		const char *submap_name, const char *cmd) {
+		const char *submap_name, const char *cmd, const char *description) {
 	if (kb == NULL)
 		return;
 
-	// duplicate first, submap_name/cmd may point into kb's own strings
+	// duplicate first, the strings may point into kb's own storage
 	char *submap_copy = keybind_dup(submap_name);
 	char *cmd_copy = keybind_dup(cmd);
+	char *description_copy = keybind_dup(description);
 
 	keybind_free(kb);
 	kb->modifiers = modifiers;
@@ -479,29 +536,20 @@ void keybind_set(keybind_t *kb, const uint32_t modifiers, const xkb_keysym_t key
 	kb->flags = flags;
 	kb->submap_name = submap_copy;
 	kb->cmd = cmd_copy;
+	kb->description = description_copy;
 }
 
 void keybind_copy(keybind_t *dst, const keybind_t *src) {
 	if (dst == NULL || src == NULL || dst == src)
 		return;
 
-	char *submap_copy = keybind_dup(src->submap_name);
-	char *cmd_copy = keybind_dup(src->cmd);
-
-	keybind_free(dst);
-	dst->modifiers = src->modifiers;
-	dst->keysym = src->keysym;
-	dst->keycode = src->keycode;
-	dst->use_keycode = src->use_keycode;
-	dst->kind = src->kind;
-	dst->flags = src->flags;
-	dst->submap_name = submap_copy;
-	dst->cmd = cmd_copy;
+	keybind_set(dst, src->modifiers, src->keysym, src->keycode, src->use_keycode, src->flags, src->kind,
+		src->submap_name, src->cmd, src->description);
 }
 
 void add_keybind(const uint32_t modifiers, const xkb_keysym_t keysym, const uint32_t keycode,
 		const bool use_keycode, const uint32_t flags, const bind_kind_t kind, const char *submap_name,
-		const char *cmd) {
+		const char *cmd, const char *description) {
 	size_t *num_ptr;
 	keybind_t *kb_array;
 
@@ -534,13 +582,15 @@ void add_keybind(const uint32_t modifiers, const xkb_keysym_t keysym, const uint
 		return;
 
 	keybind_t *kb = &kb_array[(*num_ptr)++];
-	keybind_set(kb, modifiers, keysym, keycode, use_keycode, flags, kind, submap_name, cmd);
+	keybind_set(kb, modifiers, keysym, keycode, use_keycode, flags, kind, submap_name, cmd,
+		description);
 
 	char flag_text[128];
 	bind_flags_text(flags, flag_text, sizeof(flag_text));
-	wlr_log(WLR_DEBUG, "Added keybind: mod=%u keysym=%u keycode=%u kind=%d flags=%s cmd='%s' submap=%s",
-		modifiers, keysym, keycode, kind, flag_text, kb->cmd ? kb->cmd : "",
-		kb->submap_name ? kb->submap_name : "global");
+	wlr_log(WLR_DEBUG,
+		"Added keybind: mod=%u keysym=%u keycode=%u kind=%d flags=%s cmd='%s' desc='%s' "
+		"submap=%s", modifiers, keysym, keycode, kind, flag_text, kb->cmd ? kb->cmd : "",
+			kb->description ? kb->description : "", kb->submap_name ? kb->submap_name : "global");
 }
 
 static void add_gesturebind(const enum gesture_type type, const uint8_t fingers,
@@ -662,7 +712,7 @@ static void parse_hotkey_line(const char *hotkey_str, const char *command_str) {
 		char submap_name[MAXLEN];
 		const bind_kind_t kind = parse_bind_kind(command_str, submap_name);
 		keybind_set(&bell_bind, 0, XKB_KEY_NoSymbol, 0, false, 0, kind,
-			submap_name[0] != '\0' ? submap_name : NULL, command_str);
+			submap_name[0] != '\0' ? submap_name : NULL, command_str, NULL);
 		wlr_log(WLR_DEBUG, "Parsed bell bind: kind=%d cmd='%s'", bell_bind.kind, command_str);
 		return;
 	}
@@ -723,9 +773,11 @@ static void parse_hotkey_line(const char *hotkey_str, const char *command_str) {
 
 		char submap_name[MAXLEN];
 		const bind_kind_t kind = parse_bind_kind(single_cmd, submap_name);
+		char description[MAXLEN];
+		parse_bind_description(single_hotkey, description, sizeof(description));
 		wlr_log(WLR_DEBUG, "Parsed kind: %d for cmd: '%s' submap: '%s'", kind, single_cmd, submap_name);
 		add_keybind(modifiers, keysym, keycode, use_keycode, flags, kind,
-			submap_name[0] ? submap_name : NULL, single_cmd);
+			submap_name[0] ? submap_name : NULL, single_cmd, description[0] ? description : NULL);
 	}
 }
 

@@ -40,6 +40,13 @@ typedef enum {
 #define keycode_to_mouse_button_index(keycode) \
 	((int)(keycode) - MOUSE_BUTTON_SYNTH_KEYCODE_BASE - MOUSE_BUTTON_KEYCODE_OFFSET)
 
+#define MOUSE_AXIS_KEYCODE_UP (MOUSE_BUTTON_SYNTH_KEYCODE_BASE + 0x1000)
+#define MOUSE_AXIS_KEYCODE_DOWN (MOUSE_BUTTON_SYNTH_KEYCODE_BASE + 0x1001)
+#define MOUSE_AXIS_KEYCODE_LEFT (MOUSE_BUTTON_SYNTH_KEYCODE_BASE + 0x1002)
+#define MOUSE_AXIS_KEYCODE_RIGHT (MOUSE_BUTTON_SYNTH_KEYCODE_BASE + 0x1003)
+#define bind_keycode_is_axis(keycode) \
+	((keycode) >= MOUSE_AXIS_KEYCODE_UP && (keycode) <= MOUSE_AXIS_KEYCODE_RIGHT)
+
 typedef struct {
 	uint32_t modifiers;
 	xkb_keysym_t keysym;
@@ -49,10 +56,12 @@ typedef struct {
 	uint32_t flags; // bind_flag_t bitmask
 	char *submap_name; // owned, NULL when the bind does not switch submaps
 	char *cmd; // owned, NULL when the bind runs nothing
+	char *description; // owned, NULL when the bind has none
 } keybind_t;
 
 void keybind_set(keybind_t *kb, uint32_t modifiers, xkb_keysym_t keysym, uint32_t keycode,
-	bool use_keycode, uint32_t flags, bind_kind_t kind, const char *submap_name, const char *cmd);
+	bool use_keycode, uint32_t flags, bind_kind_t kind, const char *submap_name, const char *cmd,
+	const char *description);
 void keybind_copy(keybind_t *dst, const keybind_t *src);
 void keybind_free(keybind_t *kb);
 void keybinds_clear(void);
@@ -123,6 +132,9 @@ void execute_hotcornerbind(const hotcornerbind_t *hc);
 bool parse_bind_flags(const char *str, uint32_t *out_flags);
 char *bind_flags_text(uint32_t flags, char *buf, size_t size);
 
+// reads the text `desc=<text>` entry from a hotkey specification
+bool parse_bind_description(const char *spec, char *out, size_t outsz);
+
 // parses a "<modifiers>+ <key>[ [flags]]> " hotkey specification.
 const char *parse_hotkey_spec(const char *spec, uint32_t *modifiers, xkb_keysym_t *keysym,
 	uint32_t *keycode, bool *use_keycode, uint32_t *flags);
@@ -133,8 +145,15 @@ bind_kind_t parse_bind_kind(const char *cmd, char *submap_name);
 uint32_t parse_modifiers(const char *mod_str);
 xkb_keysym_t parse_keysym(const char *name);
 uint32_t parse_keycode(const char *name);
+
+// name of a pointer button or wheel axis keycode
+const char *parse_keycode_name(uint32_t keycode);
+
 void add_keybind(uint32_t modifiers, xkb_keysym_t keysym, uint32_t keycode, bool use_keycode,
-	uint32_t flags, bind_kind_t kind, const char *submap_name, const char *cmd);
+	uint32_t flags, bind_kind_t kind, const char *submap_name, const char *cmd,
+	const char *description);
+
 submap_t *find_submap_by_name(const char *name);
+
 keybind_t *find_release_bind(uint32_t modifiers, xkb_keysym_t keysym, uint32_t keycode,
 	const char *submap_at_press);

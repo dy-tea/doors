@@ -1053,7 +1053,10 @@ C<doorsctl hotkey list>
 
 C<doorsctl hotkey add I<modifiers+key>[flags] I<command>>
 
-List or add keybinds.
+List or add keybinds. The bracket list takes the flags described in
+L<doorshkrc(5)> and an optional C<desc=>I<text> that names the bind in
+C<hotkey list>. C<desc=> takes the rest of the bracket list, so it must come
+last.
 
 =item input
 

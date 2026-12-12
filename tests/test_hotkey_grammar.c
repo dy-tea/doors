@@ -67,6 +67,28 @@ static void test_hotkey_spec(void) {
 	CHECK(keysym == XKB_KEY_Return);
 	CHECK(flags == (BINDF_RELEASE | BINDF_LOCKED));
 
+	// wheel axes become synthetic keycodes
+	CHECK(parse_hotkey_spec("alt + mouse_up", &modifiers, &keysym, &keycode, &use_keycode,
+		&flags) == NULL);
+	CHECK(use_keycode);
+	CHECK(keycode == MOUSE_AXIS_KEYCODE_UP);
+
+	CHECK(parse_hotkey_spec("alt + mouse_scroll_right", &modifiers, &keysym, &keycode, &use_keycode,
+		&flags) == NULL);
+	CHECK(use_keycode);
+	CHECK(keycode == MOUSE_AXIS_KEYCODE_RIGHT);
+
+	// desc= is not a flag and takes the rest of the bracket list
+	char desc[64];
+	CHECK(parse_hotkey_spec("super + q [release, desc=Close window]", &modifiers, &keysym, &keycode,
+		&use_keycode, &flags) == NULL);
+	CHECK(flags == BINDF_RELEASE);
+	CHECK(parse_bind_description("super + q [release, desc=Close window]", desc, sizeof(desc)));
+	CHECK_STREQ(desc, "Close window");
+
+	CHECK(!parse_bind_description("super + q [release]", desc, sizeof(desc)));
+	CHECK_STREQ(desc, "");
+
 	// catchall binds carry no keysym
 	CHECK(parse_hotkey_spec("catchall", &modifiers, &keysym, &keycode, &use_keycode, &flags) == NULL);
 	CHECK(flags == BINDF_CATCH_ALL);
@@ -127,6 +149,61 @@ static void test_modifiers_and_keycodes(void) {
 	CHECK(parse_keycode("5") == 6);
 	CHECK(parse_keycode("0") == 11);
 	CHECK(parse_keycode("nosuchkey") == 0);
+
+	CHECK_STREQ(parse_keycode_name(MOUSE_AXIS_KEYCODE_LEFT), "mouse_scroll_left");
+	CHECK_STREQ(parse_keycode_name(mouse_button_to_keycode(1)), "mouse_right");
+	CHECK(parse_keycode_name(30) == NULL);
+}
+
+static void test_bind_description(void) {
+	char desc[64];
+
+	CHECK(parse_bind_description("alt + q [desc=  Close window  ]", desc, sizeof(desc)));
+	CHECK_STREQ(desc, "Close window");
+	CHECK(!parse_bind_description("alt + q [desc=   ]", desc, sizeof(desc)));
+	CHECK_STREQ(desc, "");
+	CHECK(!parse_bind_description("alt + q", desc, sizeof(desc)));
+	CHECK(!parse_bind_description(NULL, desc, sizeof(desc)));
+
+	// the flags before desc= still parse, and desc= is not a flag
+	uint32_t flags = 0;
+	CHECK(parse_bind_flags("release, desc=Close, then quit", &flags));
+	CHECK(flags == BINDF_RELEASE);
+}
+
+static void test_bind_string_ownership(void) {
+	keybind_t kb = {0};
+	keybind_set(&kb, WLR_MODIFIER_ALT, XKB_KEY_q, 0, false, BINDF_RELEASE, BIND_KIND_COMMAND, NULL,
+		"foot", "Close window");
+	CHECK_STREQ(kb.cmd, "foot");
+	CHECK_STREQ(kb.description, "Close window");
+
+	// setting a bind from its own strings keeps them alive
+	keybind_set(&kb, kb.modifiers, kb.keysym, kb.keycode, kb.use_keycode, kb.flags, kb.kind,
+		kb.submap_name, kb.cmd, kb.description);
+	CHECK_STREQ(kb.cmd, "foot");
+	CHECK_STREQ(kb.description, "Close window");
+
+	// a copy owns its own strings
+	keybind_t copy = {0};
+	keybind_copy(&copy, &kb);
+	CHECK_STREQ(copy.description, kb.description);
+	CHECK(copy.description != kb.description);
+	CHECK(copy.cmd != kb.cmd);
+
+	keybind_free(&copy);
+	CHECK(copy.cmd == NULL);
+	CHECK(copy.description == NULL);
+	CHECK_STREQ(kb.description, "Close window");
+
+	// an empty string means no description
+	keybind_set(&kb, 0, XKB_KEY_q, 0, false, 0, BIND_KIND_COMMAND, NULL, "foot", "");
+	CHECK(kb.description == NULL);
+	CHECK_STREQ(kb.cmd, "foot");
+
+	keybind_free(&kb);
+	CHECK(kb.cmd == NULL);
+	CHECK(kb.submap_name == NULL);
 }
 
 static const char *config_text = "# comment line\n"
@@ -218,6 +295,8 @@ static void run_tests(void) {
 	test_bind_flags();
 	test_bind_kind();
 	test_modifiers_and_keycodes();
+	test_bind_description();
+	test_bind_string_ownership();
 	test_load_config();
 }
 

@@ -107,8 +107,11 @@ each modifier and the key.
 =head1 KEYS
 
 Keys are named by their XKB keysym name (for example C<Return>, C<space>,
-C<Escape>, C<h>, C<1>). Special mouse buttons are written as C<mouse_left>,
-C<mouse_right>, C<mouse_middle> and so on.
+C<Escape>, C<h>, C<1>). Mouse buttons correspond to C<mouse_left>,
+C<mouse_right>, C<mouse_middle> and so on. Mouse wheel and scroll axes
+correspond to C<mouse_up>, C<mouse_down>, C<mouse_scroll_left> and
+C<mouse_scroll_right>. A wheel binding runs once for each scroll step. It
+cannot use C<release> or C<long_press>.
 
 =head1 BRACE EXPANSION
 
@@ -140,6 +143,14 @@ C<long_press> runs the binding only after the key is held for 500 ms, and
 skips it when the key is released earlier. C<dont_inhibit> runs the binding
 even while a client holds a keyboard shortcuts inhibitor, which is useful for
 a break-out key in a virtual machine or a game.
+
+=head1 DESCRIPTIONS
+
+A binding can carry a name for C<doorsctl hotkey list>. Write C<desc=> after
+the flags. It takes the rest of the bracket list, so it must come last:
+
+    alt + q [desc=Close the focused window]
+        doorsctl node --close
 
 =head1 SUBMAPS
 

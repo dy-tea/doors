@@ -892,14 +892,16 @@ bool cursor_tiling_drag(void) {
 	return true;
 }
 
+static uint32_t cursor_modifiers(void) {
+	struct wlr_keyboard *kbd = wlr_seat_get_keyboard(server.seat);
+	return kbd ? wlr_keyboard_get_modifiers(kbd) : 0;
+}
+
 void cursor_button(struct wl_listener *listener, void *data) {
 	(void)listener;
 	struct wlr_pointer_button_event *event = data;
 
-	uint32_t modifiers = 0;
-	struct wlr_keyboard *kbd = wlr_seat_get_keyboard(server.seat);
-	if (kbd)
-		modifiers = wlr_keyboard_get_modifiers(kbd);
+	const uint32_t modifiers = cursor_modifiers();
 
 	if (global_shortcuts_handle_button(server.seat, modifiers, event->button, event->state,
 			event->time_msec)) {
@@ -1030,9 +1032,31 @@ void cursor_button(struct wl_listener *listener, void *data) {
 	idle_power_notify_activity();
 }
 
+// the wheel bind keycode for a scroll event, 0 when the event carries no motion
+static uint32_t axis_bind_keycode(const struct wlr_pointer_axis_event *event) {
+	const double delta = event->delta_discrete != 0 ? (double)event->delta_discrete : event->delta;
+	if (delta == 0)
+		return 0;
+
+	if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL)
+		return delta > 0 ? MOUSE_AXIS_KEYCODE_DOWN : MOUSE_AXIS_KEYCODE_UP;
+
+	return delta > 0 ? MOUSE_AXIS_KEYCODE_RIGHT : MOUSE_AXIS_KEYCODE_LEFT;
+}
+
 void cursor_axis(struct wl_listener *listener, void *data) {
 	(void)listener;
 	struct wlr_pointer_axis_event *event = data;
+
+	if (event->source == WL_POINTER_AXIS_SOURCE_WHEEL) {
+		const uint32_t keycode = axis_bind_keycode(event);
+		if (keycode != 0 && handle_keybind_raw(cursor_modifiers(), keycode, true,
+				XKB_KEY_NoSymbol).consumed) {
+			wlr_idle_notifier_v1_notify_activity(server.idle_notifier, server.seat);
+			idle_power_notify_activity();
+			return;
+		}
+	}
 
 	// cycle through tabs when cursor is over a tab bar
 	output_t *m;

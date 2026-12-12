@@ -7,6 +7,21 @@
 #include <wlr/types/wlr_keyboard.h>
 #include <xkbcommon/xkbcommon.h>
 
+static void keybind_key_name(const keybind_t *kb, char *buf, size_t size) {
+	const char *pointer_name = parse_keycode_name(kb->keycode);
+	if (pointer_name != NULL) {
+		str_copy(buf, size, pointer_name);
+		return;
+	}
+
+	if (kb->use_keycode) {
+		snprintf(buf, size, "keycode_%u", kb->keycode);
+		return;
+	}
+
+	xkb_keysym_get_name(kb->keysym, buf, size);
+}
+
 static void hotkey_list(ipc_args_t *a) {
 	IPC_REPLY_GROWING(b);
 	for (size_t i = 0; i < num_keybinds; i++) {
@@ -23,10 +38,7 @@ static void hotkey_list(ipc_args_t *a) {
 			str_append_sep(mods, sizeof(mods), "+", "shift");
 
 		char key_name[64] = {0};
-		if (kb->use_keycode)
-			snprintf(key_name, sizeof(key_name), "keycode_%u", kb->keycode);
-		else
-			xkb_keysym_get_name(kb->keysym, key_name, sizeof(key_name));
+		keybind_key_name(kb, key_name, sizeof(key_name));
 
 		char action_buf[MAXLEN * 2 + 32];
 		if (kb->submap_name)
@@ -41,6 +53,12 @@ static void hotkey_list(ipc_args_t *a) {
 			char flag_part[80];
 			snprintf(flag_part, sizeof(flag_part), " [flags: %s]", flags_buf);
 			str_append(action_buf, sizeof(action_buf), flag_part);
+		}
+
+		if (kb->description) {
+			char desc_part[MAXLEN + 16];
+			snprintf(desc_part, sizeof(desc_part), " [desc: %s]", kb->description);
+			str_append(action_buf, sizeof(action_buf), desc_part);
 		}
 
 		ipc_buff(&b, "%zu\t%s\t%s\t%s\n", i, mods[0] ? mods : "(none)", key_name, action_buf);
@@ -106,13 +124,16 @@ static void hotkey_add(ipc_args_t *a) {
 	char submap_name[MAXLEN];
 	const bind_kind_t kind = parse_bind_kind(cmd, submap_name);
 
+	char description[MAXLEN];
+	parse_bind_description(spec, description, sizeof(description));
+
 	if (a->dry_run) {
 		ipc_ok(a, "hotkey would be added\n");
 		return;
 	}
 
 	add_keybind(modifiers, keysym, keycode, use_keycode, flags, kind,
-		submap_name[0] ? submap_name : NULL, cmd);
+		submap_name[0] ? submap_name : NULL, cmd, description[0] ? description : NULL);
 
 	ipc_ok(a, "Hotkey added\n");
 }
