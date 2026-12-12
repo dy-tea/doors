@@ -3,6 +3,7 @@ name: Build
 on:
   push:
     branches: [master]
+  pull_request:
 
 jobs:
   nix:
@@ -14,6 +15,8 @@ jobs:
         run: nix build .#doors -L
       - name: Build Doorsctl
         run: nix build .#doorsctl -L
+      - name: Test Doors
+        run: nix build .#checks.x86_64-linux.doors-tests -L
 
   arch:
     runs-on: ubuntu-latest

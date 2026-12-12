@@ -148,6 +148,23 @@
               moduleData = ./nix/modules/upstream-settings.nix;
               settingsModule = ./nix/modules/settings.nix;
             };
+
+            # Builds doors with the unit tests enabled and runs them, so the
+            # nix CI job covers the same tests as the arch and alpine jobs.
+            doors-tests = doors.overrideAttrs (prev: {
+              pname = "doors-tests";
+              mesonFlags = [ "-Dtests=true" ];
+              buildInputs = prev.buildInputs ++ [ pkgs.glib ];
+              doCheck = true;
+              mesonCheckFlags = [ "--print-errorlogs" ];
+              # The meson hook already runs inside the build directory, so
+              # `meson test` alone is right here. Some tests need a private
+              # runtime dir and a writable home.
+              preCheck = ''
+                export XDG_RUNTIME_DIR=$(mktemp -d)
+                export HOME=$(mktemp -d)
+              '';
+            });
           };
 
 					devShells.default = pkgs.mkShell {

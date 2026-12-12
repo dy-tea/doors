@@ -453,11 +453,13 @@ static void test_persistence(void) {
 }
 
 static void run_tests(void) {
-	char tmp[] = "/tmp/doors-permissions-XXXXXX";
-	char *dir = mkdtemp(tmp);
+	char *tmp = test_tmp_path("doors-permissions-XXXXXX");
+	char *dir = tmp ? mkdtemp(tmp) : NULL;
 	CHECK(dir != NULL);
-	if (!dir)
+	if (!dir) {
+		free(tmp);
 		return;
+	}
 
 	setenv("XDG_STATE_HOME", dir, 1);
 	permission_init();
@@ -484,6 +486,7 @@ static void run_tests(void) {
 	rmdir(dir);
 
 	unsetenv("XDG_STATE_HOME");
+	free(tmp);
 }
 
 TEST_MAIN(run_tests)

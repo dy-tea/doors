@@ -8,7 +8,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 static char *write_config(const char *content) {
-	char *path = strdup("/tmp/doors-test-hkrc-XXXXXX");
+	char *path = test_tmp_path("doors-test-hkrc-XXXXXX");
 	if (path == NULL)
 		return NULL;
 

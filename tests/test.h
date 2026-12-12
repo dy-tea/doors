@@ -1,10 +1,26 @@
 #pragma once
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int test_failures;
 static int test_checks;
+
+static char *test_tmp_path(const char *name) {
+	const char *base = getenv("TMPDIR");
+	if (base == NULL || base[0] != '/')
+		base = "/tmp";
+
+	const size_t len = strlen(base) + strlen(name) + 2;
+	char *path = malloc(len);
+	if (path == NULL)
+		return NULL;
+
+	snprintf(path, len, "%s/%s", base, name);
+	return path;
+}
+
 
 #define CHECK(cond) \
 	do { \

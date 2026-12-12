@@ -197,7 +197,12 @@ static void test_crash_bundle(void) {
 }
 
 static void run_tests(void) {
-	str_copy(tmpdir, sizeof(tmpdir), "/tmp/doors-diag-XXXXXX");
+	char *path = test_tmp_path("doors-diag-XXXXXX");
+	CHECK(path != NULL);
+	if (!path)
+		return;
+	str_copy(tmpdir, sizeof(tmpdir), path);
+	free(path);
 
 	char *base = mkdtemp(tmpdir);
 	CHECK(base != NULL);
