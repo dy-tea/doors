@@ -34,6 +34,7 @@ test_programs = {
 	'subscribe': 'test_subscribe.c',
 	'config-reset': 'test_config_reset.c',
 	'diagnostics': 'test_diagnostics.c',
+	'tabs': 'test_tabs.c',
 }
 
 docs_usage_test = executable(

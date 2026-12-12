@@ -31,6 +31,7 @@ static const str_pair_t rule_flag_names[] = {
 	{"stay_focused", RULE_TYPE_STAY_FOCUSED},
 	{"idle_inhibit", RULE_TYPE_IDLE_INHIBIT},
 	{"swallow", RULE_TYPE_SWALLOW},
+	{"group", RULE_TYPE_GROUP},
 	IPC_ENUM_END,
 };
 
@@ -40,6 +41,7 @@ static const str_pair_t rule_inverted_flag_names[] = {
 	{"no_shadow", RULE_TYPE_SHADOW},
 	{"no_glow", RULE_TYPE_GLOW},
 	{"no_anim", RULE_TYPE_ANIM_DISABLE},
+	{"no_group", RULE_TYPE_GROUP},
 	IPC_ENUM_END,
 };
 

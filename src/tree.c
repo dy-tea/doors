@@ -448,6 +448,12 @@ node_t *insert_node(desktop_t *d, node_t *n, node_t *f) {
 		}
 	}
 
+	if (n->client != NULL && n->client->flags.deny_group && f->presel == NULL && p != NULL &&
+			p->split_type == TYPE_TABBED) {
+		f = p;
+		p = f->parent;
+	}
+
 	n->parent = c;
 
 	if (f->presel == NULL) {

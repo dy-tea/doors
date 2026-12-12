@@ -211,6 +211,8 @@ bool list_rules(char *buf, size_t buf_size) {
 			ipc_buff(&b, "opacity=%.1f ", r->consequence.opacity);
 		if (r->consequence.has & RULE_TYPE_SWALLOW)
 			ipc_buff(&b, "swallow=%s ", r->consequence.flags & RULE_TYPE_SWALLOW ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_GROUP)
+			ipc_buff(&b, "group=%s ", r->consequence.flags & RULE_TYPE_GROUP ? "on" : "off");
 
 		ipc_buff(&b, "\n");
 
@@ -513,6 +515,9 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 		client->flags.allow_tearing = rule_flag(rule, RULE_TYPE_ALLOW_TEARING);
 		client->flags.allow_tearing_from_rule = true;
 	}
+
+	if (rule->has & RULE_TYPE_GROUP)
+		client->flags.deny_group = !rule_flag(rule, RULE_TYPE_GROUP);
 
 	if (rule->has & RULE_TYPE_RENDER_UNFOCUSED_FPS)
 		client->render_unfocused_fps = rule->render_unfocused_fps;

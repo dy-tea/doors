@@ -1501,6 +1501,10 @@ C<doorsctl node -g|--flag I<key>[=true|false]>
 
 Toggle window flags and effects.
 
+C<group_lock> locks the tab group of the window, so its tabs cannot leave it
+and other windows cannot join it. C<deny_group> stops the window from joining
+a tab group when it opens.
+
 =item I<--scratchpad>
 
 C<doorsctl node -S|--scratchpad>
@@ -1526,6 +1530,22 @@ size instead. A tiled window floats first.
 C<doorsctl node -e|--center>
 
 Center window on its output. A tiled window floats first.
+
+=item I<--move-to-group>
+
+C<doorsctl node -M|--move-to-group I<direction>>
+
+Move the focused tiled window into the tab group of the window in
+I<direction>. I<direction> is C<north>, C<south>, C<east>, C<west>, or C<n>,
+C<s>, C<e>, C<w>. If the other window has no group, the two windows start
+one. A locked group refuses the move.
+
+=item I<--move-out-of-group>
+
+C<doorsctl node -x|--move-out-of-group I<direction>>
+
+Move the focused window out of its tab group and put it next to the group on
+the I<direction> side. A locked group refuses the move.
 
 =item I<--activate>
 
@@ -1873,8 +1893,8 @@ The consequences that take C<on|off> are C<follow>, C<focus>, C<manage>,
 C<locked>, C<hidden>, C<maximized>, C<minimized>, C<sticky>, C<pin>,
 C<blur>, C<mica>, C<acrylic>, C<shadow>, C<glow>, C<block_out_from_screenshare>,
 C<allow_tearing>, C<shortcuts_inhibitor>, C<animations_disable>,
-C<no_dim>, C<no_initial_focus>, C<stay_focused>, C<idle_inhibit>, and
-C<swallow>.
+C<no_dim>, C<no_initial_focus>, C<stay_focused>, C<idle_inhibit>,
+C<swallow>, and C<group>.
 
 C<pin> is the same flag as C<sticky>. A sticky floating window stays on
 screen on every desktop of its output. A pinned window moves to the current
@@ -1886,7 +1906,9 @@ the C<enable_swallow> setting for that window. C<swallow=off> stops the window
 from taking the place of the window it was launched from, and stops another
 window from taking its place.
 
-C<no_anim>, C<no_blur>, C<no_shadow> and C<no_glow> are the inverse of
+C<group=off> stops the window from joining a tab group when it opens, the
+same as the C<deny_group> window flag. C<no_group> is the inverse. C<no_anim>,
+C<no_blur>, C<no_shadow> and C<no_glow> are the inverse of
 C<animations_disable>, C<blur>, C<shadow> and C<glow>. C<no_initial_focus>
 opens the window without giving it focus. C<stay_focused> keeps the window
 focused when another window asks for activation. C<idle_inhibit> keeps idle and

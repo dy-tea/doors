@@ -357,6 +357,100 @@ node_t *tabs_hit_test_desktop(const desktop_t *d, const double lx, const double 
 	return hit_test_subtree(d->root, lx, ly);
 }
 
+static bool node_holds(const node_t *top, const node_t *n) {
+	for (const node_t *p = n; p != NULL; p = p->parent)
+		if (p == top)
+			return true;
+
+	return false;
+}
+
+node_t *tab_group_join(desktop_t *d, node_t *n, node_t *anchor) {
+	if (d == NULL || n == NULL || anchor == NULL || n == anchor || n->client == NULL)
+		return NULL;
+	if (!is_tiled(n->client) || (n->desktop != NULL && n->desktop != d))
+		return NULL;
+
+	anchor = first_extrema(anchor);
+	if (anchor == NULL || anchor == n || node_holds(n, anchor))
+		return NULL;
+
+	node_t *group = tabbed_ancestor(anchor);
+	if (group != NULL) {
+		remove_node(d, n);
+		insert_node(d, n, anchor);
+		return tabbed_ancestor(n);
+	}
+
+	if (n->parent != NULL || d->root == n)
+		remove_node(d, n);
+	n->parent = NULL;
+	n->first_child = NULL;
+	n->second_child = NULL;
+
+	node_t *p = anchor->parent;
+	node_t *g = make_node(0);
+	if (g == NULL)
+		return NULL;
+
+	node_set_split_type(g, TYPE_TABBED);
+	node_set_split_ratio(g, settings.split_ratio);
+	node_replace_child(d, anchor, g, p);
+	anchor->parent = g;
+	n->parent = g;
+	n->desktop = d;
+	g->first_child = anchor;
+	g->second_child = n;
+	return g;
+}
+
+node_t *tab_group_leave(desktop_t *d, node_t *n, const direction_t dir) {
+	if (d == NULL || n == NULL)
+		return NULL;
+
+	node_t *g = tabbed_ancestor(n);
+	if (g == NULL || tabbed_leaf_count(g) < 2)
+		return NULL;
+
+	node_t *p = g->parent;
+	const bool g_first = p != NULL && p->first_child == g;
+	const bool g_is_parent = n->parent == g;
+
+	remove_node(d, n);
+
+	node_t *rest = NULL;
+	if (!g_is_parent)
+		rest = g;
+	else if (p == NULL)
+		rest = d->root;
+	else
+		rest = g_first ? p->first_child : p->second_child;
+
+	if (rest == NULL || rest == n)
+		return NULL;
+
+	node_t *c = make_node(0);
+	if (c == NULL)
+		return NULL;
+
+	node_set_split_type(c, (dir == DIR_WEST || dir == DIR_EAST) ? TYPE_VERTICAL : TYPE_HORIZONTAL);
+	node_set_split_ratio(c, settings.split_ratio);
+
+	node_replace_child(d, rest, c, rest->parent);
+	rest->parent = c;
+	n->parent = c;
+
+	if (dir == DIR_WEST || dir == DIR_NORTH) {
+		c->first_child = n;
+		c->second_child = rest;
+	} else {
+		c->first_child = rest;
+		c->second_child = n;
+	}
+
+	return c;
+}
+
 // shows only `active` among the leaves of a tab group
 void tabs_set_active_leaf(node_t *tabbed, const node_t *active) {
 	if (tabbed->tab_bar != NULL)

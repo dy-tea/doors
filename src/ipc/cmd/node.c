@@ -365,6 +365,13 @@ static void node_flag(ipc_args_t *a) {
 		n->client->flags.no_dim = val ? want : !n->client->flags.no_dim;
 		dim_update();
 		ipc_ok(a, "flag changed\n");
+	} else if (streq(key, "deny_group")) {
+		if (!n->client) {
+			ipc_fail(a, "Focused node has no client\n");
+			return;
+		}
+		n->client->flags.deny_group = val ? want : !n->client->flags.deny_group;
+		ipc_ok(a, "flag changed\n");
 	} else if (numeric) {
 		if (!val) {
 			ipc_fail(a, "Flag \"%s\" requires a value\n", key);
@@ -1122,6 +1129,76 @@ static void node_swap_prev(ipc_args_t *a) {
 	node_swap_by_history(a, true);
 }
 
+static void node_move_to_group(ipc_args_t *a) {
+	long dir;
+	if (!ipc_enum(a, "direction", direction_values, &dir))
+		return;
+
+	output_t *m;
+	node_t *n = focused_client(a, &m);
+	if (!n)
+		return;
+
+	if (!IS_TILED(n->client)) {
+		ipc_fail(a, "Window must be tiled to join a tab group\n");
+		return;
+	}
+
+	node_t *other = find_fence_from(n, (direction_t)dir);
+	if (other == NULL) {
+		ipc_fail(a, "No window in that direction\n");
+		return;
+	}
+
+	node_t *anchor = first_extrema(other);
+	node_t *group = tabbed_ancestor(anchor);
+	if (group != NULL && group->group_locked) {
+		ipc_fail(a, "Tab group is locked\n");
+		return;
+	}
+
+	if (tab_group_join(m->desk, n, anchor) == NULL) {
+		ipc_fail(a, "Cannot move window into a tab group\n");
+		return;
+	}
+
+	focus_node(m, m->desk, n);
+	arrange(m, m->desk, true);
+	transaction_commit_dirty();
+	ipc_ok(a, "Moved into tab group\n");
+}
+
+static void node_move_out_of_group(ipc_args_t *a) {
+	long dir;
+	if (!ipc_enum(a, "direction", direction_values, &dir))
+		return;
+
+	output_t *m;
+	node_t *n = focused_client(a, &m);
+	if (!n)
+		return;
+
+	node_t *group = tabbed_ancestor(n);
+	if (group == NULL) {
+		ipc_fail(a, "Focused node not in tab group\n");
+		return;
+	}
+	if (group->group_locked) {
+		ipc_fail(a, "Tab group is locked\n");
+		return;
+	}
+
+	if (tab_group_leave(m->desk, n, (direction_t)dir) == NULL) {
+		ipc_fail(a, "Cannot move window out of its tab group\n");
+		return;
+	}
+
+	focus_node(m, m->desk, n);
+	arrange(m, m->desk, true);
+	transaction_commit_dirty();
+	ipc_ok(a, "Moved out of tab group\n");
+}
+
 static void node_interactive_move(ipc_args_t *a) {
 	if (!cursor_interactive_move()) {
 		ipc_fail(a, "No movable window under the cursor\n");
@@ -1178,6 +1255,9 @@ const ipc_sub_t node_subs[] = {
 	IPC_SUB("-N", "--swap-next", "node -N|--swap-next", node_swap_next),
 	IPC_SUB("-P", "--swap-prev", "node -P|--swap-prev", node_swap_prev),
 	IPC_SUB("-u", "--focus-urgent", "node -u|--focus-urgent", node_focus_urgent),
+	IPC_SUB("-M", "--move-to-group", "node -M|--move-to-group <direction>", node_move_to_group),
+	IPC_SUB("-x", "--move-out-of-group", "node -x|--move-out-of-group <direction>",
+		node_move_out_of_group),
 	IPC_SUB_END,
 };
 

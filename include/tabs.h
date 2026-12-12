@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fwd.h"
+#include "types.h"
 
 #include <stdbool.h>
 #include <wlr/types/wlr_scene.h>
@@ -48,6 +49,14 @@ node_t *tabs_hit_test(const node_t *n, double lx, double ly);
 node_t *tabs_hit_test_desktop(const desktop_t *d, double lx, double ly);
 
 void tabs_show(const node_t *n, bool show);
+
+// moves n into the tab group that holds `anchor`, or starts a group of the
+// two when the anchor has none. Returns the group node, or NULL.
+node_t *tab_group_join(desktop_t *d, node_t *n, node_t *anchor);
+
+// moves n out of its tab group, as a sibling of the group on side `dir`.
+// Returns the new split node, or NULL when n is not in a group.
+node_t *tab_group_leave(desktop_t *d, node_t *n, direction_t dir);
 
 void tabs_set_active_leaf(node_t *tabbed, const node_t *active);
 void tabs_arrange_group(output_t *m, desktop_t *d, node_t *tabbed, struct wlr_box rect,

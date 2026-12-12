@@ -41,6 +41,7 @@
 #define RULE_TYPE_MAX_SIZE (1ull << 30)
 #define RULE_TYPE_SWALLOW (1ull << 31)
 #define RULE_TYPE_GLOW (1ull << 32)
+#define RULE_TYPE_GROUP (1ull << 33)
 
 typedef enum {
 	RULE_MATCH_EXACT,
