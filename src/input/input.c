@@ -251,10 +251,7 @@ bool input_parse_calibration_matrix(const char *value, float out[6]) {
 
 		out[i] = (float)v;
 		p = end;
-	}
-
-	while (*p == ' ' || *p == '\t' || *p == ',')
-		p++;
+	} while (*p == ' ' || *p == '\t' || *p == ',')p++;
 
 	return *p == '\0';
 }
@@ -366,7 +363,7 @@ bool input_config_set_value(input_config_t *config, const char *name, const char
 	}
 	if (streq(name, "map_to_output")) {
 		free(config->map_to_output);
-		config->map_to_output = (value != NULL && value[0] != '\0') ? strdup(value) : NULL;
+		config->map_to_output = strdup(value != NULL ? value : "");
 		return true;
 	}
 
