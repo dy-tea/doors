@@ -1,3 +1,4 @@
+#include "decoration.h"
 #include "plugin.h"
 #include "str.h"
 #include <dlfcn.h>
@@ -65,14 +66,15 @@ bool plugin_load(const char *path) {
 		return false;
 	}
 
-	if (plugin->layouts == NULL) {
-		wlr_log(WLR_ERROR, "plugin \"%s\" provides no layouts", name);
+	// a plugin supplies layouts, decorations, or both
+	if (plugin->layouts == NULL && plugin->decorations == NULL) {
+		wlr_log(WLR_ERROR, "plugin \"%s\" provides no layouts or decorations", name);
 		dlclose(handle);
 		return false;
 	}
 
 	size_t registered = 0;
-	for (size_t i = 0; plugin->layouts[i] != NULL; i++) {
+	for (size_t i = 0; plugin->layouts != NULL && plugin->layouts[i] != NULL; i++) {
 		const layout_t id = layout_register(plugin->layouts[i]);
 		if (id != (layout_t)-1)
 			registered++;
@@ -81,8 +83,18 @@ bool plugin_load(const char *path) {
 				plugin->layouts[i]->name != NULL ? plugin->layouts[i]->name : "?");
 	}
 
-	if (registered == 0) {
-		wlr_log(WLR_ERROR, "plugin \"%s\" registered no layouts", name);
+	size_t registered_decorations = 0;
+	for (size_t i = 0; plugin->decorations != NULL && plugin->decorations[i] != NULL; i++) {
+		const decoration_impl_t *impl = plugin->decorations[i];
+		if (decoration_register(impl) != DECORATION_INVALID)
+			registered_decorations++;
+		else
+			wlr_log(WLR_ERROR, "plugin \"%s\": failed to register decoration \"%s\"", name,
+				impl != NULL && impl->name != NULL ? impl->name : "?");
+	}
+
+	if (registered == 0 && registered_decorations == 0) {
+		wlr_log(WLR_ERROR, "plugin \"%s\" registered no layouts and no decorations", name);
 		dlclose(handle);
 		return false;
 	}
@@ -99,7 +111,8 @@ bool plugin_load(const char *path) {
 	entry->plugin = plugin;
 	wl_list_insert(plugins.prev, &entry->link);
 
-	wlr_log(WLR_INFO, "loaded plugin \"%s\" (%zu layouts) from %s", name, registered, path);
+	wlr_log(WLR_INFO, "loaded plugin \"%s\" (%zu layouts, %zu decorations) from %s", name, registered,
+		registered_decorations, path);
 	return true;
 }
 

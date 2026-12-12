@@ -1,5 +1,18 @@
 test_includes = include_directories('..', '../include', '../src/ipc/cmd')
 
+frame_plugin = shared_module(
+	'frame',
+	'../examples' / 'decoration_plugin' / 'frame.c',
+	name_prefix: '',
+	include_directories: include_directories('..', '../include'),
+	c_args: ['-DWLR_USE_UNSTABLE'],
+	dependencies: [
+		dependency('wayland-server'),
+		dependency('glib-2.0'),
+		dependency('wlroots-0.21', version: ['>=0.21.0', '<0.22.0']),
+	],
+)
+
 strip_plugin = shared_module(
 	'strip',
 	'../examples' / 'layout_plugin' / 'strip.c',
@@ -65,6 +78,9 @@ test_plugin_loader = executable(
 	link_whole: doors_core,
 	export_dynamic: true,
 	dependencies: libs + [wl_protos_dep],
-	c_args: ['-DSTRIP_PLUGIN_PATH="' + strip_plugin.full_path() + '"'],
+	c_args: [
+		'-DSTRIP_PLUGIN_PATH="' + strip_plugin.full_path() + '"',
+		'-DFRAME_PLUGIN_PATH="' + frame_plugin.full_path() + '"',
+	],
 )
-test('plugin-loader', test_plugin_loader, depends: strip_plugin)
+test('plugin-loader', test_plugin_loader, depends: [strip_plugin, frame_plugin])

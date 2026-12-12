@@ -27,22 +27,28 @@
 
 =head1 NAME
 
-doors-plugins - writing layout plugins for the doors Wayland compositor
+doors-plugins - writing layout and decoration plugins for the doors Wayland
+compositor
 
 =head1 DESCRIPTION
 
 doors can load shared libraries at runtime that register additional
-I<layouts>. A layout decides how tiled windows are arranged on a desktop
-and how focus and swaps move between them.
+I<layouts> and I<decorations>. A layout decides how tiled windows are
+arranged on a desktop and how focus and swaps move between them. A
+decoration draws a frame around a window and decides how much room the frame
+needs.
 
 A plugin is a shared library that exports a single global structure
 named C<doors_plugin>:
 
 	struct doors_plugin_t {
-		uint32_t api_version;                // must be DOORS_PLUGIN_API_VERSION
-		const char *name;                    // plugin name, for logging and listing
-		const layout_impl_t *const *layouts; // NULL-terminated list of layouts
+		uint32_t api_version;                      // must be DOORS_PLUGIN_API_VERSION
+		const char *name;                          // plugin name, for logging and listing
+		const layout_impl_t *const *layouts;       // NULL-terminated list of layouts, or NULL
+		const decoration_impl_t *const *decorations; // NULL-terminated list, or NULL
 	};
+
+A plugin has to provide at least one layout or one decoration.
 
 Every element of I<layouts> is a C<layout_impl_t>. See C<include/layout/layout.h>
 All callbacks are optional (set them to C<NULL> when not needed), except
@@ -135,6 +141,44 @@ Per-client state is stored the same way with C<client_layout_state_get()> and
 C<client_layout_state_get_impl()>. Clients start without state, so
 I<client_created> is the place to attach it; it is dropped when the client is
 freed.
+
+=head2 Writing a decoration
+
+A decoration is a C<decoration_impl_t>, described in C<include/decoration.h>.
+The required callback is I<insets>: it tells doors how much space the frame
+needs inside the window's tile. The other callbacks are optional:
+
+=over 4
+
+=item I<create> and I<destroy>
+
+Build the scene tree of the frame under C<view->decoration_tree>, and free it
+again.
+
+=item I<arrange>
+
+Place the frame. Doors passes the window box in the tile's local coordinates,
+so the frame tree goes at C<frame.x>, C<frame.y> and its parts around that box.
+
+=item I<update>
+
+Title, focus or state changed. Redraw colours and text.
+
+=item I<hit_test>, I<button> and I<cursor>
+
+Let the frame take pointer input for its own buttons.
+
+=back
+
+I<settings> and I<commands> work like the ones of a layout, and are published
+as C<doorsctl decoration I<name>>.
+
+The example in C<examples/decoration_plugin/frame.c> draws a solid border
+around each window:
+
+	doorsctl plugin load /path/to/frame.so
+	doorsctl config decoration frame
+	doorsctl decoration frame width 3
 
 =head2 Building a plugin
 

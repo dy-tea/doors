@@ -4,12 +4,13 @@
 
 #include <stdbool.h>
 
-#define DOORS_PLUGIN_API_VERSION 1
+#define DOORS_PLUGIN_API_VERSION 2
 
 typedef struct {
 	uint32_t api_version;
 	const char *name;
 	const layout_impl_t *const *layouts;
+	const struct decoration_impl_t *const *decorations;
 } doors_plugin_t;
 
 void plugin_init(void);
