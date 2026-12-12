@@ -26,6 +26,7 @@ static const char *const dry_run_commands[] = {
 	"input",
 	"layer_rule",
 	"layout",
+	"node",
 	"permission",
 	"rule",
 	"spring",

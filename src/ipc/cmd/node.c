@@ -411,10 +411,48 @@ static void node_scratchpad(ipc_args_t *a) {
 	ipc_ok(a, "Sent to scratchpad\n");
 }
 
+// "<first>,<second>" as two integers
+static bool parse_xy(const char *s, int *first, int *second) {
+	if (s == NULL)
+		return false;
+
+	const char *comma = strchr(s, ',');
+	if (comma == NULL || comma == s || comma[1] == '\0')
+		return false;
+
+	char head[16];
+	size_t len = (size_t)(comma - s);
+	if (len >= sizeof(head))
+		return false;
+
+	memcpy(head, s, len);
+	head[len] = '\0';
+
+	long x, y;
+	if (!parse_long(head, &x) || !parse_long(comma + 1, &y))
+		return false;
+	if (x < INT_MIN || x > INT_MAX || y < INT_MIN || y > INT_MAX)
+		return false;
+
+	*first = (int)x;
+	*second = (int)y;
+	return true;
+}
+
 static void node_move(ipc_args_t *a) {
-	int dx, dy;
-	if (!ipc_int(a, "dx", INT_MIN, INT_MAX, &dx) || !ipc_int(a, "dy", INT_MIN, INT_MAX, &dy))
+	int x, y;
+	bool absolute = parse_xy(ipc_peek(a), &x, &y);
+
+	if (absolute) {
+		ipc_take(a);
+	} else if (!ipc_int(a, "dx", INT_MIN, INT_MAX, &x) || !ipc_int(a, "dy", INT_MIN, INT_MAX, &y)) {
 		return;
+	}
+
+	if (a->dry_run) {
+		ipc_ok(a, "window would be moved\n");
+		return;
+	}
 
 	output_t *m;
 	node_t *n = focused_client(a, &m);
@@ -423,9 +461,14 @@ static void node_move(ipc_args_t *a) {
 
 	if (IS_FLOATING(n->client)) {
 		struct wlr_box moved = n->client->floating_rectangle;
-		moved.x += dx;
-		moved.y += dy;
+		moved.x = absolute ? x : moved.x + x;
+		moved.y = absolute ? y : moved.y + y;
 		float_node_set_rect(n, moved);
+	} else if (absolute) {
+		struct wlr_box moved = node_current_rect(n);
+		moved.x = x;
+		moved.y = y;
+		float_node(m, m->desk, n, &moved);
 	} else {
 		float_node(m, m->desk, n, NULL);
 	}
@@ -461,11 +504,25 @@ static const resize_handle_t resize_handles[] = {
 	{"c", 1, 1, 1, 1},
 };
 
+static int anchor_x(const resize_handle_t *h, const struct wlr_box old, const int width) {
+	if (h->mx == 0)
+		return old.x;
+	if (h->mw == 1)
+		return old.x + (old.width - width) / 2;
+	return old.x + old.width - width;
+}
+
+static int anchor_y(const resize_handle_t *h, const struct wlr_box old, const int height) {
+	if (h->my == 0)
+		return old.y;
+	if (h->mh == 1)
+		return old.y + (old.height - height) / 2;
+	return old.y + old.height - height;
+}
+
 static void node_resize(ipc_args_t *a) {
 	const char *handle;
-	int dx, dy;
-	if (!ipc_need(a, "handle", &handle) || !ipc_int(a, "dx", INT_MIN, INT_MAX, &dx) || !ipc_int(a, "dy",
-		INT_MIN, INT_MAX, &dy))
+	if (!ipc_need(a, "handle", &handle))
 		return;
 
 	const resize_handle_t *h = NULL;
@@ -480,6 +537,25 @@ static void node_resize(ipc_args_t *a) {
 		return;
 	}
 
+	int dx = 0, dy = 0, width = 0, height = 0;
+	const char *size = ipc_peek(a);
+	bool absolute = parse_xy(size, &width, &height) || (size && parse_size(size, &width, &height));
+
+	if (absolute) {
+		ipc_take(a);
+		if (width < 1 || height < 1) {
+			ipc_fail(a, "width and height must be at least 1\n");
+			return;
+		}
+	} else if (!ipc_int(a, "dx", INT_MIN, INT_MAX, &dx) || !ipc_int(a, "dy", INT_MIN, INT_MAX, &dy)) {
+		return;
+	}
+
+	if (a->dry_run) {
+		ipc_ok(a, "window would be resized\n");
+		return;
+	}
+
 	output_t *m;
 	node_t *n = focused_client(a, &m);
 	if (!n)
@@ -487,10 +563,19 @@ static void node_resize(ipc_args_t *a) {
 
 	bool was_floating = IS_FLOATING(n->client);
 	struct wlr_box resized = node_current_rect(n);
-	resized.x += h->mx * dx;
-	resized.y += h->my * dy;
-	resized.width += h->mw * dx;
-	resized.height += h->mh * dy;
+
+	if (absolute) {
+		const struct wlr_box old = resized;
+		resized.x = anchor_x(h, old, width);
+		resized.y = anchor_y(h, old, height);
+		resized.width = width;
+		resized.height = height;
+	} else {
+		resized.x += h->mx * dx;
+		resized.y += h->my * dy;
+		resized.width += h->mw * dx;
+		resized.height += h->mh * dy;
+	}
 
 	if (resized.width < 50)
 		resized.width = 50;
@@ -504,6 +589,33 @@ static void node_resize(ipc_args_t *a) {
 		float_node(m, m->desk, n, &resized);
 
 	ipc_ok(a, "Resized\n");
+}
+
+static void node_center(ipc_args_t *a) {
+	if (a->dry_run) {
+		ipc_ok(a, "window would be centered\n");
+		return;
+	}
+
+	output_t *m;
+	node_t *n = focused_client(a, &m);
+	if (!n)
+		return;
+
+	struct wlr_box area = m->usable_area;
+	if (area.width <= 0 || area.height <= 0)
+		area = m->rectangle;
+
+	struct wlr_box rect = node_current_rect(n);
+	rect.x = area.x + (area.width - rect.width) / 2;
+	rect.y = area.y + (area.height - rect.height) / 2;
+
+	if (IS_FLOATING(n->client))
+		float_node_set_rect(n, rect);
+	else
+		float_node(m, m->desk, n, &rect);
+
+	ipc_ok(a, "Centered\n");
 }
 
 static void node_activate(ipc_args_t *a) {
@@ -1045,8 +1157,9 @@ const ipc_sub_t node_subs[] = {
 	IPC_SUB("tiling_drag", NULL, "node tiling_drag", node_tiling_drag),
 	IPC_SUBM("-g", "--flag", "node -g|--flag <key>[=true|false]", node_flag, node_flag_key_matches),
 	IPC_SUB("-S", "--scratchpad", "node -S|--scratchpad", node_scratchpad),
-	IPC_SUB("-v", "--move", "node -v|--move <dx> <dy>", node_move),
-	IPC_SUB("-z", "--resize", "node -z|--resize <handle> <dx> <dy>", node_resize),
+	IPC_SUB("-v", "--move", "node -v|--move <dx> <dy>|<x>,<y>", node_move),
+	IPC_SUB("-z", "--resize", "node -z|--resize <handle> <dx> <dy>|<w>x<h>", node_resize),
+	IPC_SUB("-e", "--center", "node -e|--center", node_center),
 	IPC_SUB("-a", "--activate", "node -a|--activate", node_activate),
 	IPC_SUB("-k", "--kill", "node -k|--kill", node_kill),
 	IPC_SUB("-m", "--to-monitor", "node -m|--to-monitor <monitor> [--follow]", node_to_monitor),
@@ -1068,7 +1181,17 @@ const ipc_sub_t node_subs[] = {
 	IPC_SUB_END,
 };
 
+static bool node_dry_run_supported(const char *arg) {
+	return arg != NULL && (streq(arg, "-v") || streq(arg, "--move") || streq(arg, "-z") || streq(arg,
+		"--resize") || streq(arg, "-e") || streq(arg, "--center"));
+}
+
 void ipc_cmd_node(ipc_args_t *a) {
+	if (a->dry_run && !node_dry_run_supported(ipc_peek(a))) {
+		ipc_fail(a, "\"%s\" is not supported with --dry-run\n", ipc_peek(a) ? ipc_peek(a) : "");
+		return;
+	}
+
 	if (!ipc_sub_dispatch(a, node_subs))
 		ipc_fail_unknown(a, node_subs);
 }

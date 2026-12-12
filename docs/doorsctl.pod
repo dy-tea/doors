@@ -1509,15 +1509,23 @@ Send focused window to scratchpad.
 
 =item I<--move>
 
-C<doorsctl node -v|--move I<dx> I<dy>>
+C<doorsctl node -v|--move I<dx> I<dy>|I<x>,I<y>>
 
-Move floating window.
+Move window by I<dx> I<dy>. A single I<x>,I<y> pair sets the position instead.
+A tiled window floats first.
 
 =item I<--resize>
 
-C<doorsctl node -z|--resize I<handle> I<dx> I<dy>>
+C<doorsctl node -z|--resize I<handle> I<dx> I<dy>|I<w>xI<h>>
 
-Resize floating window.
+Resize window by I<dx> I<dy> from I<handle>. A single I<w>xI<h> pair sets the
+size instead. A tiled window floats first.
+
+=item I<--center>
+
+C<doorsctl node -e|--center>
+
+Center window on its output. A tiled window floats first.
 
 =item I<--activate>
 

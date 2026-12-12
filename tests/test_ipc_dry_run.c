@@ -427,6 +427,94 @@ static void test_shared_subcommand_parity(void) {
 	check_parity(node_circ_bad, sizeof(node_circ_bad) - 1, tree_circ_bad, sizeof(tree_circ_bad) - 1);
 }
 
+// move, resize and center check their arguments without a focused window
+static void test_dry_run_node_geometry(void) {
+	char reply[512];
+
+	const char move_delta[] = "--dry-run\0node\0--move\0"
+		"10\0"
+		"-20\0";
+	size_t n = exchange(move_delta, sizeof(move_delta) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+	CHECK(strstr(reply + 1, "would be moved") != NULL);
+
+	const char move_abs[] = "--dry-run\0node\0-v\0"
+		"40,50\0";
+	n = exchange(move_abs, sizeof(move_abs) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+	CHECK(strstr(reply + 1, "would be moved") != NULL);
+
+	const char move_bad[] = "--dry-run\0node\0--move\0"
+		"1,2,3\0";
+	n = exchange(move_bad, sizeof(move_bad) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\x01');
+	CHECK(strstr(reply + 1, "Invalid dx") != NULL);
+
+	const char resize_delta[] = "--dry-run\0node\0--resize\0"
+		"nw\0"
+		"-5\0"
+		"-5\0";
+	n = exchange(resize_delta, sizeof(resize_delta) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+	CHECK(strstr(reply + 1, "would be resized") != NULL);
+
+	const char resize_size[] = "--dry-run\0node\0--resize\0"
+		"center\0"
+		"800x600\0";
+	n = exchange(resize_size, sizeof(resize_size) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+	CHECK(strstr(reply + 1, "would be resized") != NULL);
+
+	const char resize_pair[] = "--dry-run\0node\0--resize\0"
+		"se\0"
+		"640,480\0";
+	n = exchange(resize_pair, sizeof(resize_pair) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+	CHECK(strstr(reply + 1, "would be resized") != NULL);
+
+	const char resize_bad[] = "--dry-run\0node\0--resize\0"
+		"center\0"
+		"big\0";
+	n = exchange(resize_bad, sizeof(resize_bad) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\x01');
+	CHECK(strstr(reply + 1, "Invalid dx") != NULL);
+
+	const char resize_handle[] = "--dry-run\0node\0--resize\0"
+		"middle\0"
+		"10\0"
+		"10\0";
+	n = exchange(resize_handle, sizeof(resize_handle) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\x01');
+	CHECK(strstr(reply + 1, "Unknown handle") != NULL);
+
+	const char center[] = "--dry-run\0node\0--center\0";
+	n = exchange(center, sizeof(center) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+	CHECK(strstr(reply + 1, "would be centered") != NULL);
+
+	const char center_short[] = "--dry-run\0node\0-e\0";
+	n = exchange(center_short, sizeof(center_short) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\0');
+	CHECK(strstr(reply + 1, "would be centered") != NULL);
+
+	// a subcommand that changes the tree refuses to run dry
+	const char kill[] = "--dry-run\0node\0--kill\0";
+	n = exchange(kill, sizeof(kill) - 1, reply, sizeof(reply));
+	CHECK(n > 1);
+	CHECK(reply[0] == '\x01');
+	CHECK(strstr(reply + 1, "not supported") != NULL);
+}
+
 static void test_apply_still_works(void) {
 	int before = settings.border_width;
 	const char msg[] = "config\0border_width\0"
@@ -457,6 +545,7 @@ static void run_tests(void) {
 	test_dry_run_curves();
 	test_dry_run_input();
 	test_shared_subcommand_parity();
+	test_dry_run_node_geometry();
 	test_apply_still_works();
 }
 
