@@ -866,6 +866,15 @@ void client_set_fullscreen(output_t *m, desktop_t *d, node_t *n, const bool valu
 
 	if (n->client->view != NULL)
 		client_update_foreign_toplevel_state(n->client);
+
+	if (d != NULL) {
+		node_t **nodes = NULL;
+		const int count = desktop_toplevels(d, &nodes);
+		for (int i = 0; i < count; i++)
+			if (nodes[i]->client != NULL)
+				client_update_suspended(nodes[i]->client);
+		free(nodes);
+	}
 }
 
 bool client_set_maximized(output_t *m, desktop_t *d, node_t *n, const bool value) {
@@ -1200,6 +1209,9 @@ void node_set_hidden(node_t *n, const bool hidden) {
 	n->hidden = hidden;
 	n->pending.hidden = hidden;
 	node_set_dirty(n);
+
+	if (n->client != NULL)
+		client_update_suspended(n->client);
 }
 
 static bool validate_subtree(node_t *n, const node_t *expected_parent, const int depth) {

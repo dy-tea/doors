@@ -89,6 +89,36 @@ struct wlr_foreign_toplevel_handle_v1 *client_get_foreign_toplevel(const client_
 	return client && client->view ? client->view->foreign_toplevel : NULL;
 }
 
+// true when a fullscreen window on the same desktop hides this one
+static bool client_covered_by_fullscreen(const client_t *client) {
+	const node_t *node = client_get_node(client);
+	if (node == NULL || node->desktop == NULL || client->state == STATE_FULLSCREEN)
+		return false;
+
+	FOR_EACH_LEAF(leaf, node->desktop->root) {
+		if (leaf->client != NULL && leaf->client != client && leaf->client->state == STATE_FULLSCREEN &&
+			leaf->client->flags.shown)
+			return true;
+	}
+
+	return false;
+}
+
+void client_update_suspended(client_t *client) {
+	if (client == NULL || client->view == NULL)
+		return;
+
+	const node_t *node = client_get_node(client);
+	const bool suspended = !client->flags.shown || client->flags.minimized || (node != NULL &&
+		node->hidden) || client_covered_by_fullscreen(client);
+
+	if (client->flags.suspended == suspended)
+		return;
+
+	client->flags.suspended = suspended;
+	view_set_suspended(client->view, suspended);
+}
+
 // flips a client between visible and hidden in the scene graph
 void client_set_visible(client_t *client, const bool show) {
 	if (client == NULL)
@@ -102,6 +132,8 @@ void client_set_visible(client_t *client, const bool show) {
 	struct wlr_scene_tree *st = client_get_scene_tree(client);
 	if (st)
 		wlr_scene_node_set_enabled(&st->node, show);
+
+	client_update_suspended(client);
 }
 
 node_t *client_get_node(const client_t *client) {

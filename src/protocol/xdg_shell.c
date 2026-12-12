@@ -21,7 +21,7 @@ static void handle_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 
 void xdg_shell_init(void) {
 	ONCE();
-	server.xdg_shell = wlr_xdg_shell_create(server.wl_display, 5);
+	server.xdg_shell = wlr_xdg_shell_create(server.wl_display, 7);
 	if (!server.xdg_shell) {
 		wlr_log(WLR_ERROR, "Failed to create xdg shell");
 		exit(EXIT_FAILURE);

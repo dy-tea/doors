@@ -37,12 +37,14 @@
 
 static void xdg_toplevel_handle_maximize(xdg_toplevel_t *toplevel, bool requested_maximized);
 static void xdg_view_impl_set_activated(view_t *view, bool activated);
+static void xdg_view_impl_set_suspended(view_t *view, bool suspended);
 static void xdg_view_impl_close(view_t *view);
 static void xdg_view_impl_set_decorations(view_t *view);
 static void xdg_view_impl_configure(view_t *view, struct wlr_box rect);
 
 static const view_impl_t xdg_view_impl = {
 	.set_activated = xdg_view_impl_set_activated,
+	.set_suspended = xdg_view_impl_set_suspended,
 	.close = xdg_view_impl_close,
 	.set_decorations = xdg_view_impl_set_decorations,
 	.configure = xdg_view_impl_configure,
@@ -124,6 +126,17 @@ static void xdg_view_impl_set_activated(view_t *view, bool activated) {
 	}
 
 	wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, activated);
+}
+
+static void xdg_view_impl_set_suspended(view_t *view, const bool suspended) {
+	xdg_toplevel_t *toplevel = view_to_xdg(view);
+	if (toplevel == NULL || toplevel->xdg_toplevel == NULL)
+		return;
+
+	if (!toplevel->xdg_toplevel->base->initialized)
+		return;
+
+	wlr_xdg_toplevel_set_suspended(toplevel->xdg_toplevel, suspended);
 }
 
 static void xdg_view_impl_set_decorations(view_t *view) {

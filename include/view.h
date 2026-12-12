@@ -75,6 +75,7 @@ struct view_t {
 
 typedef struct view_impl_t {
 	void (*set_activated)(view_t *view, bool activated);
+	void (*set_suspended)(view_t *view, bool suspended);
 	void (*close)(view_t *view);
 	void (*set_decorations)(view_t *view);
 	void (*configure)(view_t *view, struct wlr_box rect);
@@ -108,6 +109,7 @@ bool view_get_surface_offset(view_t *view, int *ox, int *oy);
 void view_update_image_capture_block_out(view_t *view);
 
 void view_set_activated(view_t *view, bool activated);
+void view_set_suspended(view_t *view, bool suspended);
 void view_close(view_t *view);
 void view_configure(view_t *view, struct wlr_box rect);
 

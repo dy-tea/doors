@@ -63,6 +63,7 @@ typedef struct {
 typedef struct {
 	uint32_t urgent : 1;
 	uint32_t shown : 1;
+	uint32_t suspended : 1;
 	uint32_t freed : 1;
 	uint32_t maximized : 1;
 	uint32_t minimized : 1;

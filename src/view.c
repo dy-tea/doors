@@ -240,6 +240,13 @@ void view_close(view_t *view) {
 	view->impl->close(view);
 }
 
+void view_set_suspended(view_t *view, const bool suspended) {
+	if (view == NULL || view->impl == NULL || view->impl->set_suspended == NULL)
+		return;
+
+	view->impl->set_suspended(view, suspended);
+}
+
 void view_configure(view_t *view, const struct wlr_box rect) {
 	if (view == NULL || view->impl == NULL || view->impl->configure == NULL)
 		return;
