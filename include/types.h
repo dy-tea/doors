@@ -82,6 +82,7 @@ typedef struct {
 	uint32_t idle_inhibit : 1;
 	uint32_t swallow : 1;
 	uint32_t swallow_from_rule : 1;
+	uint32_t border_radius_from_rule : 1;
 } client_flags_t;
 
 struct client_t {

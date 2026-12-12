@@ -130,6 +130,14 @@ C<doorsctl config border_width [I<pixels>]>
 
 Set the border width. Defaults to C<2>.
 
+=item I<border_radius>
+
+C<doorsctl config border_radius [I<pixels>]>
+
+Set the corner radius of windows, in pixels. A C<border_radius> window rule
+overrides it for the matched windows. C<0> draws square corners. Defaults to
+C<0>.
+
 =item I<window_gap>
 
 C<doorsctl config window_gap [I<pixels>]>

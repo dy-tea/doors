@@ -7,7 +7,7 @@
 static int test_failures;
 static int test_checks;
 
-static char *test_tmp_path(const char *name) {
+static inline char *test_tmp_path(const char *name) {
 	const char *base = getenv("TMPDIR");
 	if (base == NULL || base[0] != '/')
 		base = "/tmp";

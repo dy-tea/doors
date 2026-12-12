@@ -144,6 +144,7 @@ typedef struct {
 
 	// gaps, borders and decoration
 	int border_width;
+	float border_radius;
 	int window_gap;
 	int floating_default_width;
 	int floating_default_height;

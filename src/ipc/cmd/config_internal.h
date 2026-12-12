@@ -14,7 +14,7 @@
 #define CFG_INTRO_MAX 256
 
 // every global setting reachable through `doorsctl config <name>`
-#define CFG_SETTINGS_COUNT 102
+#define CFG_SETTINGS_COUNT 103
 
 extern const setting_t settings_table[CFG_SETTINGS_COUNT];
 

@@ -528,8 +528,10 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 	if (rule->has & RULE_TYPE_ACRYLIC)
 		client->flags.acrylic = rule_flag(rule, RULE_TYPE_ACRYLIC);
 
-	if (rule->has & RULE_TYPE_BORDER_RADIUS)
+	if (rule->has & RULE_TYPE_BORDER_RADIUS) {
 		client->border_radius = rule->border_radius;
+		client->flags.border_radius_from_rule = true;
+	}
 
 	if (rule->has & RULE_TYPE_OPACITY)
 		client->opacity = rule->opacity;
@@ -588,7 +590,14 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 // build the shader/region nodes a rule asks for, on top of the flags
 // rule_apply_consequence already set on the client
 void rule_apply_view_consequence(const view_t *view, const rule_consequence_t *rule) {
-	if (view == NULL || rule == NULL || view->client == NULL)
+	if (view == NULL || view->client == NULL)
+		return;
+
+	surface_client_set_border_radius(view->client,
+		rule != NULL &&
+		(rule->has & RULE_TYPE_BORDER_RADIUS) ? rule->border_radius : view->client->border_radius);
+
+	if (rule == NULL)
 		return;
 
 	if (rule->has & RULE_TYPE_BLUR)
@@ -597,8 +606,6 @@ void rule_apply_view_consequence(const view_t *view, const rule_consequence_t *r
 		surface_client_set_effect(view->client, EFFECT_MICA, rule_flag(rule, RULE_TYPE_MICA));
 	if (rule->has & RULE_TYPE_ACRYLIC)
 		surface_client_set_effect(view->client, EFFECT_ACRYLIC, rule_flag(rule, RULE_TYPE_ACRYLIC));
-	if (rule->has & RULE_TYPE_BORDER_RADIUS)
-		surface_client_set_border_radius(view->client, rule->border_radius);
 	if (rule->has & RULE_TYPE_SHADOW)
 		surface_client_set_shadow(view->client, rule_flag(rule, RULE_TYPE_SHADOW));
 	if (rule->has & RULE_TYPE_GLOW)

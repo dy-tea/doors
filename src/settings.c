@@ -27,6 +27,7 @@ settings_t settings = {
 
 	// gaps, borders and decoration
 	.border_width = 2,
+	.border_radius = 0.0f,
 	.window_gap = 10,
 	.floating_default_width = 60,
 	.floating_default_height = 60,

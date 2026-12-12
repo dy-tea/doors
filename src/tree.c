@@ -79,6 +79,7 @@ client_t *make_client(void) {
 	c->flags.urgent = false;
 	c->flags.shown = false;
 	c->opacity = 1.0f;
+	c->border_radius = settings.border_radius;
 	wl_list_init(&c->layout_states);
 
 	// initialize shadow defaults

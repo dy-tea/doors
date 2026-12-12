@@ -55,6 +55,18 @@ static void on_window_gap(void) {
 	}
 }
 
+static void on_border_radius(void) {
+	view_t *tl;
+	wl_list_for_each(tl, &server.views, link) {
+		if (tl->client && !tl->client->flags.border_radius_from_rule)
+			surface_client_set_border_radius(tl->client, settings.border_radius);
+	}
+
+	output_t *m;
+	wl_list_for_each(m, &mon_list, link)
+		output_schedule_frame(m);
+}
+
 static void on_decoration_mode(void) {
 	tabs_rebuild_all();
 	decoration_reflow_all();
@@ -155,6 +167,8 @@ static void on_dim(void) {
 const setting_t settings_table[] = {
 	/* geometry */
 	I("border_width", NULL, settings.border_width, INT_MIN, INT_MAX, "%d\n", SETTING_COMMIT, NULL),
+	F("border_radius", NULL, settings.border_radius, 0.0, 1000.0, "%.1f\n", SETTING_COMMIT,
+		on_border_radius),
 	I("window_gap", NULL, settings.window_gap, INT_MIN, INT_MAX, "%d\n", SETTING_COMMIT,
 		on_window_gap),
 	I("floating_default_width", NULL, settings.floating_default_width, 1, 100, "%d\n", 0, NULL),
