@@ -39,6 +39,17 @@ static node_t *make_split(const uint32_t id, const split_type_t type, node_t *fi
 	return n;
 }
 
+// the test builds its own nodes, so it frees them itself
+static void free_tree(node_t *n) {
+	if (n == NULL)
+		return;
+
+	free_tree(n->first_child);
+	free_tree(n->second_child);
+	free(n->client);
+	free(n);
+}
+
 static void test_leave_of_two(void) {
 	node_t *a = make_leaf(1);
 	node_t *b = make_leaf(2);
@@ -63,6 +74,8 @@ static void test_leave_of_two(void) {
 	CHECK(p->second_child == c);
 	CHECK(tabbed_ancestor(a) == NULL);
 	CHECK(tabbed_ancestor(b) == NULL);
+
+	free_tree(d.root);
 }
 
 static void test_leave_from_three(void) {
@@ -87,6 +100,8 @@ static void test_leave_from_three(void) {
 	CHECK(tabbed_leaf_count(g) == 2);
 	CHECK(tabbed_ancestor(b) == g);
 	CHECK(tabbed_ancestor(c) == NULL);
+
+	free_tree(d.root);
 }
 
 static void test_leave_without_group(void) {
@@ -102,6 +117,8 @@ static void test_leave_without_group(void) {
 	CHECK(d.root == p);
 	CHECK(p->first_child == x);
 	CHECK(p->second_child == y);
+
+	free_tree(d.root);
 }
 
 static void test_join_starts_group(void) {
@@ -123,6 +140,8 @@ static void test_join_starts_group(void) {
 	CHECK(b->parent == g);
 	CHECK(tabbed_ancestor(b) == g);
 	CHECK(tabbed_leaf_count(g) == 2);
+
+	free_tree(d.root);
 }
 
 static void test_join_existing_group(void) {
@@ -142,6 +161,8 @@ static void test_join_existing_group(void) {
 	CHECK(tabbed_ancestor(n) == g);
 	CHECK(tabbed_leaf_count(g) == 3);
 	CHECK(g->parent == NULL);
+
+	free_tree(d.root);
 }
 
 static void test_join_refuses_floating(void) {
@@ -158,6 +179,9 @@ static void test_join_refuses_floating(void) {
 	CHECK(tab_group_join(&d, f, a) == NULL);
 	CHECK(d.root == p);
 	CHECK(tabbed_leaf_count(p) == 2);
+
+	free_tree(f);
+	free_tree(d.root);
 }
 
 static void test_deny_group_client(void) {
@@ -178,6 +202,8 @@ static void test_deny_group_client(void) {
 	CHECK(d.root == g->parent);
 	CHECK(g->parent->first_child == n || g->parent->second_child == n);
 	CHECK(n->client->state == STATE_TILED);
+
+	free_tree(d.root);
 }
 
 static void run_tests(void) {
