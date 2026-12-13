@@ -9,6 +9,7 @@
 #include "layout/layout.h"
 #include "macros.h"
 #include "output/output.h"
+#include "protocol/lock.h"
 #include "protocol/workspace.h"
 #include "protocol/xwayland.h"
 #include "render_unfocused.h"
@@ -181,8 +182,8 @@ static void unmanaged_handle_map(struct wl_listener *listener, void *data) {
 		surface->set_geometry.notify = unmanaged_handle_set_geometry;
 	}
 
-	// focus override-redirect windows that want focus
-	if (wlr_xwayland_surface_override_redirect_wants_focus(xsurface)) {
+	// focus override-redirect windows that want focus, but never while locked
+	if (!session_lock_active() && wlr_xwayland_surface_override_redirect_wants_focus(xsurface)) {
 		struct wlr_xwayland *xwayland = server.xwayland.wlr_xwayland;
 		seat_t *s = seat_default();
 		if (!s)
@@ -213,7 +214,7 @@ static void unmanaged_handle_request_activate(struct wl_listener *listener, void
 	if (xsurface->surface == NULL || !xsurface->surface->mapped)
 		return;
 
-	if (wlr_xwayland_surface_override_redirect_wants_focus(xsurface)) {
+	if (!session_lock_active() && wlr_xwayland_surface_override_redirect_wants_focus(xsurface)) {
 		seat_t *s = seat_default();
 		if (!s)
 			return;

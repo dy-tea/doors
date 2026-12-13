@@ -7,6 +7,7 @@
 #include "macros.h"
 #include "output/output.h"
 #include "protocol/layer.h"
+#include "protocol/lock.h"
 #include "protocol/popup.h"
 #include "server.h"
 #include "settings.h"
@@ -490,6 +491,9 @@ void arrange_layers(output_t *output) {
 }
 
 void focus_layer_surface(layer_surface_t *layer_surface) {
+	if (session_lock_active())
+		return;
+
 	if (!layer_surface->layer_surface || !layer_surface->layer_surface->surface ||
 		!layer_surface->layer_surface->surface->mapped)
 		return;

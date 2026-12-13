@@ -11,6 +11,7 @@
 #include "tiling_drag.h"
 #include "tree.h"
 #include "tree_focus.h"
+#include "view.h"
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
@@ -27,7 +28,10 @@
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_keyboard_group.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_seat.h>
 #include <xdg-shell-client-protocol.h>
 
 static char runtime_dir[256];
@@ -463,6 +467,47 @@ static void run_tests(void) {
 	CHECK(d1->focus == n_a);
 	CHECK(d2->focus == n_b);
 	CHECK(first->desk == d1);
+
+	// a window that appears while locked must not take the keyboard
+	struct wlr_keyboard_group *kb_group = wlr_keyboard_group_create();
+	CHECK(kb_group != NULL);
+	if (kb_group != NULL) {
+		wlr_seat_set_keyboard(server.seat, &kb_group->keyboard);
+		CHECK(server.seat->keyboard_state.keyboard == &kb_group->keyboard);
+
+		CHECK(focus_node(first, d1, n_a));
+		struct wlr_surface *a_surface = view_wlr_surface(n_a->client->view);
+		CHECK(a_surface != NULL);
+		CHECK(server.seat->keyboard_state.focused_surface == a_surface);
+
+		server.locked = true;
+
+		pid_t client_locked = spawn_client("multimon-locked");
+		node_t *n_locked = wait_for_node("multimon-locked", 5000);
+		CHECK(n_locked != NULL);
+
+		if (n_locked != NULL && n_locked->client != NULL && n_locked->client->view != NULL) {
+			struct wlr_surface *locked_surface = view_wlr_surface(n_locked->client->view);
+			CHECK(locked_surface != NULL && locked_surface != a_surface);
+
+			// the window maps and may get the focus, but the keys stay with the lock
+			CHECK(server.seat->keyboard_state.focused_surface == a_surface);
+			CHECK(server.locked);
+
+			// after the unlock the focused window takes the keyboard again
+			server.locked = false;
+			CHECK(focus_node(first, d1, n_locked));
+			CHECK(server.seat->keyboard_state.focused_surface == locked_surface);
+		}
+
+		server.locked = false;
+		stop_client(client_locked);
+		pump_ms(100);
+		wlr_seat_set_keyboard(server.seat, NULL);
+		wlr_keyboard_group_destroy(kb_group);
+	}
+
+	CHECK(focus_node(first, d1, n_a));
 
 	// send moves the focused window to the next desktop of its own output
 	CHECK(ipc_run_line("output HEADLESS-1 add-desktops 2"));

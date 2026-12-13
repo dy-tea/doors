@@ -9,6 +9,7 @@
 #include "ipc/ipc.h"
 #include "layout/tree.h"
 #include "output/output.h"
+#include "protocol/lock.h"
 #include "protocol/workspace.h"
 #include "protocol/xdg_toplevel.h"
 #include "protocol/xwayland.h"
@@ -194,6 +195,11 @@ void view_set_activated(view_t *view, const bool activated) {
 		wlr_scene_node_raise_to_top(&view->scene_tree->node);
 
 	if (!activated)
+		return;
+
+	// a window that appears while locked must not take the keyboard from the
+	// lock screen
+	if (session_lock_active())
 		return;
 
 	if (seat->keyboard_state.keyboard != NULL)

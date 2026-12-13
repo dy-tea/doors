@@ -20,6 +20,10 @@ typedef struct session_lock_t {
 	struct wl_listener destroy;
 } session_lock_t;
 
+bool session_lock_active(void) {
+	return server.locked;
+}
+
 static void destroy_unlock(session_lock_t *session_lock, const bool unlock) {
 	if (server.current_session_lock == NULL)
 		return;
