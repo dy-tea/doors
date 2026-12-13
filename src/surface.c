@@ -368,8 +368,16 @@ static void surface_set_opacity_for_each_buffer(struct wlr_scene_buffer *buffer,
 }
 
 void surface_set_opacity(struct wlr_scene_node *node, float opacity) {
-	if (node)
-		wlr_scene_node_for_each_buffer(node, surface_set_opacity_for_each_buffer, &opacity);
+	if (!node)
+		return;
+
+	// clamp opacity to 0.0 - 1.0
+	if (opacity < 0.0f)
+		opacity = 0.0f;
+	else if (opacity > 1.0f)
+		opacity = 1.0f;
+
+	wlr_scene_node_for_each_buffer(node, surface_set_opacity_for_each_buffer, &opacity);
 }
 
 void rounded_mark_border_size(surface_rounded_t *rounded, const int content_w, const int content_h,
