@@ -219,12 +219,15 @@ typedef struct server_t {
 	} tiled_resize;
 
 	// tiling drag state
-	struct node_t *tiling_drag_node;
-	double tiling_drag_grab_x, tiling_drag_grab_y;
-	struct node_t *tiling_drag_target_node;
-	enum wlr_edges tiling_drag_target_edge;
-	struct wlr_scene_rect *tiling_drag_indicator;
-	bool tiling_drag_threshold_reached;
+	struct {
+		node_t *node;
+		double grab_x, grab_y;
+		node_t *target_node;
+		desktop_t *target_desktop;
+		enum wlr_edges target_edge;
+		struct wlr_scene_rect *indicator;
+		bool threshold_reached;
+	} tiling_drag;
 
 	output_t *focused_output;
 

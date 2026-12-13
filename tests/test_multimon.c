@@ -1,12 +1,14 @@
 #include "input/keyboard.h"
 #include "ipc/ipc.h"
 #include "layout/floating.h"
+#include "layout/tree.h"
 #include "output/output.h"
 #include "protocol/workspace.h"
 #include "server.h"
 #include "settings.h"
 #include "str.h"
 #include "test.h"
+#include "tiling_drag.h"
 #include "tree.h"
 #include "tree_focus.h"
 #include <fcntl.h>
@@ -24,6 +26,7 @@
 #include <wlr/backend/headless.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_output.h>
 #include <xdg-shell-client-protocol.h>
 
@@ -543,6 +546,85 @@ static void run_tests(void) {
 		}
 	}
 
+	// a tiled drag drops on an empty output and its desktop
+	output_set_focused(first);
+	pid_t client_c = spawn_client("multimon-c");
+	node_t *n_c = wait_for_node("multimon-c", 5000);
+	CHECK(n_c != NULL);
+	pump_ms(200);
+
+	output_t *empty = add_output(1280, 720);
+	CHECK(empty != NULL);
+
+	if (n_c != NULL && n_c->client != NULL && empty != NULL && empty->desk != NULL) {
+		desktop_t *d_empty = empty->desk;
+
+		for (int i = 0; i < 100 && n_c->rectangle.width == 0; i++)
+			pump_ms(10);
+
+		CHECK(n_c->client->state == STATE_TILED);
+		CHECK(desktop_for_app("multimon-c") == d1);
+		CHECK(d_empty->root == NULL);
+		CHECK(n_c->rectangle.width > 0);
+
+		// grab the middle of the tiled window
+		server.cursor->x = n_c->rectangle.x + n_c->rectangle.width / 2.0;
+		server.cursor->y = n_c->rectangle.y + n_c->rectangle.height / 2.0;
+		tiling_drag_begin(n_c);
+		CHECK(server.tiling_drag.node == n_c);
+
+		// a motion past the threshold starts the drag
+		server.cursor->x += 10;
+		server.cursor->y += 10;
+		tiling_drag_motion();
+		CHECK(server.tiling_drag.threshold_reached);
+
+		// the empty output is the drop target, and the indicator covers its usable area
+		server.cursor->x = empty->rectangle.x + empty->rectangle.width / 2.0;
+		server.cursor->y = empty->rectangle.y + empty->rectangle.height / 2.0;
+		tiling_drag_motion();
+
+		CHECK(server.tiling_drag.target_node == NULL);
+		CHECK(server.tiling_drag.target_desktop == d_empty);
+		CHECK(server.tiling_drag.indicator != NULL);
+		if (server.tiling_drag.indicator != NULL) {
+			const struct wlr_box area = desktop_usable_area(empty, d_empty);
+			CHECK(server.tiling_drag.indicator->node.enabled);
+			CHECK(server.tiling_drag.indicator->node.x == area.x);
+			CHECK(server.tiling_drag.indicator->node.y == area.y);
+			CHECK(server.tiling_drag.indicator->width == area.width);
+			CHECK(server.tiling_drag.indicator->height == area.height);
+		}
+
+		// the release moves the window to the empty desktop as its only tile
+		tiling_drag_finish();
+		CHECK(server.cursor_mode == CURSOR_PASSTHROUGH);
+		CHECK(server.tiling_drag.node == NULL);
+		CHECK(server.tiling_drag.indicator == NULL);
+		CHECK(n_c->output == empty);
+		CHECK(n_c->desktop == d_empty);
+		CHECK(d_empty->root == n_c);
+		CHECK(d_empty->focus == n_c);
+		CHECK(desktop_for_app("multimon-c") == d_empty);
+		CHECK(n_c->client->flags.shown);
+		CHECK(server.focused_output == empty);
+
+		// the layout places the tile on the new output
+		for (int i = 0; i < 100 && n_c->client->arranged_rectangle.x < empty->rectangle.x; i++)
+			pump_ms(10);
+
+		const struct wlr_box placed = n_c->client->arranged_rectangle;
+		CHECK(placed.x >= empty->rectangle.x);
+		CHECK(placed.y >= empty->rectangle.y);
+		CHECK(placed.x + placed.width <= empty->rectangle.x + empty->rectangle.width);
+
+		// the source desktop is empty again
+		CHECK(d1->root == NULL);
+		CHECK(d1->focus == NULL);
+		CHECK(desktop_node(d1, "multimon-c") == NULL);
+	}
+
+	stop_client(client_c);
 	stop_client(client_a);
 	stop_client(client_b);
 	pump_ms(100);

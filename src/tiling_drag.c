@@ -1,9 +1,12 @@
 #include "layout/layout.h"
+#include "layout/tree.h"
 #include "output/output.h"
+#include "protocol/workspace.h"
 #include "server.h"
 #include "settings.h"
 #include "tiling_drag.h"
 #include "tree.h"
+#include "tree_focus.h"
 #include "types.h"
 #include <math.h>
 #include <wlr/types/wlr_cursor.h>
@@ -51,15 +54,15 @@ static enum wlr_edges determine_drop_edge(const node_t *target, const double lx,
 }
 
 static void update_indicator(enum wlr_edges edge, node_t *target) {
-	if (!server.tiling_drag_indicator || !target) {
-		if (server.tiling_drag_indicator)
-			wlr_scene_node_set_enabled(&server.tiling_drag_indicator->node, false);
+	if (!server.tiling_drag.indicator || !target) {
+		if (server.tiling_drag.indicator)
+			wlr_scene_node_set_enabled(&server.tiling_drag.indicator->node, false);
 		return;
 	}
 
 	const struct wlr_box rect = get_leaf_rect(target);
 	if (rect.width == 0 || rect.height == 0) {
-		wlr_scene_node_set_enabled(&server.tiling_drag_indicator->node, false);
+		wlr_scene_node_set_enabled(&server.tiling_drag.indicator->node, false);
 		return;
 	}
 
@@ -68,38 +71,66 @@ static void update_indicator(enum wlr_edges edge, node_t *target) {
 	case WLR_EDGE_LEFT:
 		iw = 4;
 		ih = rect.height;
-		wlr_scene_rect_set_size(server.tiling_drag_indicator, iw, ih);
-		wlr_scene_node_set_position(&server.tiling_drag_indicator->node, rect.x, rect.y);
+		wlr_scene_rect_set_size(server.tiling_drag.indicator, iw, ih);
+		wlr_scene_node_set_position(&server.tiling_drag.indicator->node, rect.x, rect.y);
 		break;
 	case WLR_EDGE_RIGHT:
 		iw = 4;
 		ih = rect.height;
-		wlr_scene_rect_set_size(server.tiling_drag_indicator, iw, ih);
-		wlr_scene_node_set_position(&server.tiling_drag_indicator->node, rect.x + rect.width - iw,
+		wlr_scene_rect_set_size(server.tiling_drag.indicator, iw, ih);
+		wlr_scene_node_set_position(&server.tiling_drag.indicator->node, rect.x + rect.width - iw,
 			rect.y);
 		break;
 	case WLR_EDGE_TOP:
 		iw = rect.width;
 		ih = 4;
-		wlr_scene_rect_set_size(server.tiling_drag_indicator, iw, ih);
-		wlr_scene_node_set_position(&server.tiling_drag_indicator->node, rect.x, rect.y);
+		wlr_scene_rect_set_size(server.tiling_drag.indicator, iw, ih);
+		wlr_scene_node_set_position(&server.tiling_drag.indicator->node, rect.x, rect.y);
 		break;
 	case WLR_EDGE_BOTTOM:
 		iw = rect.width;
 		ih = 4;
-		wlr_scene_rect_set_size(server.tiling_drag_indicator, iw, ih);
-		wlr_scene_node_set_position(&server.tiling_drag_indicator->node, rect.x,
+		wlr_scene_rect_set_size(server.tiling_drag.indicator, iw, ih);
+		wlr_scene_node_set_position(&server.tiling_drag.indicator->node, rect.x,
 			rect.y + rect.height - ih);
 		break;
 	default:
 		iw = rect.width;
 		ih = rect.height;
-		wlr_scene_rect_set_size(server.tiling_drag_indicator, iw, ih);
-		wlr_scene_node_set_position(&server.tiling_drag_indicator->node, rect.x, rect.y);
+		wlr_scene_rect_set_size(server.tiling_drag.indicator, iw, ih);
+		wlr_scene_node_set_position(&server.tiling_drag.indicator->node, rect.x, rect.y);
 		break;
 	}
 
-	wlr_scene_node_set_enabled(&server.tiling_drag_indicator->node, true);
+	wlr_scene_node_set_enabled(&server.tiling_drag.indicator->node, true);
+}
+
+// drop box of a desktop is the whole usable area of its output
+static void update_indicator_area(const struct wlr_box *rect) {
+	if (!server.tiling_drag.indicator || !rect || rect->width <= 0 || rect->height <= 0) {
+		if (server.tiling_drag.indicator)
+			wlr_scene_node_set_enabled(&server.tiling_drag.indicator->node, false);
+		return;
+	}
+
+	wlr_scene_rect_set_size(server.tiling_drag.indicator, rect->width, rect->height);
+	wlr_scene_node_set_position(&server.tiling_drag.indicator->node, rect->x, rect->y);
+	wlr_scene_node_set_enabled(&server.tiling_drag.indicator->node, true);
+}
+
+// the shown desktop of the output under the cursor
+static desktop_t *desktop_at_point(output_t **out) {
+	output_t *m = output_at(server.cursor->x, server.cursor->y);
+	if (out != NULL)
+		*out = m;
+	if (m == NULL)
+		return NULL;
+
+	desktop_t *d = m->desk;
+	if (d == NULL && !wl_list_empty(&m->desk_list))
+		d = wl_container_of(m->desk_list.next, d, link);
+
+	return d;
 }
 
 static node_t *find_leaf_at(node_t *node, double lx, double ly, node_t *exclude) {
@@ -127,31 +158,32 @@ void tiling_drag_begin(node_t *node) {
 	wlr_log(WLR_DEBUG, "Node=%u app_id=%s", node->id, node->client->app_id);
 
 	server.cursor_mode = CURSOR_TILING_DRAG;
-	server.tiling_drag_node = node;
-	server.tiling_drag_grab_x = server.cursor->x;
-	server.tiling_drag_grab_y = server.cursor->y;
-	server.tiling_drag_target_node = NULL;
-	server.tiling_drag_target_edge = WLR_EDGE_NONE;
-	server.tiling_drag_threshold_reached = false;
+	server.tiling_drag.node = node;
+	server.tiling_drag.grab_x = server.cursor->x;
+	server.tiling_drag.grab_y = server.cursor->y;
+	server.tiling_drag.target_node = NULL;
+	server.tiling_drag.target_desktop = NULL;
+	server.tiling_drag.target_edge = WLR_EDGE_NONE;
+	server.tiling_drag.threshold_reached = false;
 
-	if (!server.tiling_drag_indicator) {
-		server.tiling_drag_indicator = wlr_scene_rect_create(server.drag_tree, 0, 0,
+	if (!server.tiling_drag.indicator) {
+		server.tiling_drag.indicator = wlr_scene_rect_create(server.drag_tree, 0, 0,
 			settings.tiling_drag_indicator_color_rgba);
 	}
-	wlr_scene_node_set_enabled(&server.tiling_drag_indicator->node, false);
+	wlr_scene_node_set_enabled(&server.tiling_drag.indicator->node, false);
 }
 
 void tiling_drag_motion(void) {
-	if (!server.tiling_drag_node)
+	if (!server.tiling_drag.node)
 		return;
 
-	double dx = server.cursor->x - server.tiling_drag_grab_x;
-	double dy = server.cursor->y - server.tiling_drag_grab_y;
+	double dx = server.cursor->x - server.tiling_drag.grab_x;
+	double dy = server.cursor->y - server.tiling_drag.grab_y;
 	double dist = sqrt(dx * dx + dy * dy);
 
-	if (!server.tiling_drag_threshold_reached) {
+	if (!server.tiling_drag.threshold_reached) {
 		if (dist >= TILING_DRAG_THRESHOLD)
-			server.tiling_drag_threshold_reached = true;
+			server.tiling_drag.threshold_reached = true;
 		return;
 	}
 
@@ -161,36 +193,87 @@ void tiling_drag_motion(void) {
 		desktop_t *d = m->desk;
 		if (!d || !d->root)
 			continue;
-		target = find_leaf_at(d->root, server.cursor->x, server.cursor->y, server.tiling_drag_node);
+		target = find_leaf_at(d->root, server.cursor->x, server.cursor->y, server.tiling_drag.node);
 		if (target)
 			break;
 	}
 
+	server.tiling_drag.target_node = NULL;
+	server.tiling_drag.target_desktop = NULL;
+	server.tiling_drag.target_edge = WLR_EDGE_NONE;
+
 	if (target && target->client) {
-		server.tiling_drag_target_node = target;
-		server.tiling_drag_target_edge = determine_drop_edge(target, server.cursor->x, server.cursor->y);
-		update_indicator(server.tiling_drag_target_edge, target);
-	} else {
-		server.tiling_drag_target_node = NULL;
-		server.tiling_drag_target_edge = WLR_EDGE_NONE;
-		if (server.tiling_drag_indicator)
-			wlr_scene_node_set_enabled(&server.tiling_drag_indicator->node, false);
+		server.tiling_drag.target_node = target;
+		server.tiling_drag.target_edge = determine_drop_edge(target, server.cursor->x, server.cursor->y);
+		update_indicator(server.tiling_drag.target_edge, target);
+		return;
 	}
+
+	output_t *drop_out = NULL;
+	desktop_t *drop_desk = desktop_at_point(&drop_out);
+	if (drop_desk == NULL || drop_desk == server.tiling_drag.node->desktop) {
+		update_indicator_area(NULL);
+		return;
+	}
+
+	server.tiling_drag.target_desktop = drop_desk;
+	const struct wlr_box area = desktop_usable_area(drop_out, drop_desk);
+	update_indicator_area(&area);
+}
+
+// window leaves its tree and joins the target desktop
+static void drop_on_desktop(node_t *dragged, desktop_t *target_desk) {
+	output_t *target_out = target_desk->output;
+	desktop_t *src_desk = dragged->desktop;
+	output_t *src_out = dragged->output;
+
+	if (target_out == NULL)
+		return;
+
+	client_set_visible(dragged->client, false);
+	remove_node(src_desk, dragged);
+
+	if (src_desk != NULL)
+		src_desk->focus = src_desk->root != NULL ? first_extrema(src_desk->root) : NULL;
+
+	// an empty desktop gets the window as its only tile
+	insert_node(target_desk, dragged, find_public(target_desk));
+	dragged->output = target_out;
+	target_desk->focus = dragged;
+
+	if (src_desk != NULL)
+		arrange(src_out, src_desk, src_desk->root != NULL);
+	arrange(target_out, target_desk, true);
+
+	server.focus_from_click = true;
+	focus_node(target_out, target_desk, dragged);
+
+	node_set_dirty(dragged);
+	workspace_update_visibility(target_out, target_desk);
+
+	wlr_log(WLR_DEBUG, "Dropped node %u on desktop %s", dragged->id, target_desk->name);
 }
 
 void tiling_drag_finish(void) {
-	node_t *dragged = server.tiling_drag_node;
-	node_t *target = server.tiling_drag_target_node;
+	node_t *dragged = server.tiling_drag.node;
+	node_t *target = server.tiling_drag.target_node;
+	desktop_t *drop_desk = server.tiling_drag.target_desktop;
 
-	if (!dragged || !target) {
+	if (!dragged || (!target && !drop_desk)) {
+		tiling_drag_abort();
+		return;
+	}
+
+	if (target == NULL) {
+		drop_on_desktop(dragged, drop_desk);
 		tiling_drag_abort();
 		return;
 	}
 
 	wlr_log(WLR_DEBUG, "Dragged=%u target=%u edge=%d", dragged->id, target->id,
-		server.tiling_drag_target_edge);
+		server.tiling_drag.target_edge);
 
-	const enum wlr_edges edge = server.tiling_drag_target_edge;
+	const enum wlr_edges edge = server.tiling_drag.target_edge;
 	desktop_t *src_desk = dragged->desktop;
 	output_t *src_out = dragged->output;
 
@@ -235,12 +318,13 @@ void tiling_drag_finish(void) {
 
 void tiling_drag_abort(void) {
 	server.cursor_mode = CURSOR_PASSTHROUGH;
-	server.tiling_drag_node = NULL;
-	server.tiling_drag_target_node = NULL;
-	server.tiling_drag_target_edge = WLR_EDGE_NONE;
+	server.tiling_drag.node = NULL;
+	server.tiling_drag.target_node = NULL;
+	server.tiling_drag.target_desktop = NULL;
+	server.tiling_drag.target_edge = WLR_EDGE_NONE;
 
-	if (server.tiling_drag_indicator) {
-		wlr_scene_node_destroy(&server.tiling_drag_indicator->node);
-		server.tiling_drag_indicator = NULL;
+	if (server.tiling_drag.indicator) {
+		wlr_scene_node_destroy(&server.tiling_drag.indicator->node);
+		server.tiling_drag.indicator = NULL;
 	}
 }

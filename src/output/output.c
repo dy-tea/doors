@@ -959,8 +959,16 @@ void output_update_usable_area(output_t *output) {
 	if (!output || !output->enabled)
 		return;
 
-	output->usable_area.x = 0;
-	output->usable_area.y = 0;
+	// the usable area is in layout coordinates, like the output rectangle
+	struct wlr_box layout_box;
+	wlr_output_layout_get_box(server.output_layout, output->wlr_output, &layout_box);
+	if (layout_box.width > 0 && layout_box.height > 0) {
+		output->usable_area = layout_box;
+		return;
+	}
+
+	output->usable_area.x = output->rectangle.x;
+	output->usable_area.y = output->rectangle.y;
 	output->usable_area.width = output->width;
 	output->usable_area.height = output->height;
 }
