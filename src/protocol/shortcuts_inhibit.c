@@ -31,7 +31,10 @@ void handle_keyboard_shortcuts_inhibit_new_inhibitor(struct wl_listener *listene
 
 	bool allow = true;
 	if (app_id || title || tag) {
-		rule_consequence_t *rule = find_matching_rule(app_id, title, tag);
+		// an inhibitor gives no state to match on
+		rule_query_t query;
+		rule_query_init(&query, app_id, title, tag);
+		rule_consequence_t *rule = find_matching_rule(&query);
 		if (rule && rule->has & RULE_TYPE_SHORTCUTS_INHIBITOR)
 			allow = rule_flag(rule, RULE_TYPE_SHORTCUTS_INHIBITOR);
 	}

@@ -199,7 +199,7 @@ static float dim_view_radius(view_t *view) {
 	if (c == NULL || c->state == STATE_FULLSCREEN || view->node == NULL)
 		return 0.0f;
 
-	int bw = effective_border_width(view->node->desktop);
+	int bw = node_border_width(view->node);
 	if (c->border_radius <= (float)bw)
 		return 0.0f;
 

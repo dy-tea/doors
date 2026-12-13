@@ -85,11 +85,19 @@ typedef struct {
 	uint32_t swallow_from_rule : 1;
 	uint32_t border_radius_from_rule : 1;
 	uint32_t deny_group : 1;
+	uint32_t border_size_from_rule : 1;
+	uint32_t center : 1;
+	uint32_t keep_aspect_ratio : 1;
+	uint32_t nearest_neighbor : 1;
+	uint32_t decorate : 1;
+	uint32_t decorate_from_rule : 1;
+	uint32_t modal : 1;
 } client_flags_t;
 
 struct client_t {
 	char app_id[MAXLEN];
 	char title[MAXLEN];
+	char tag[SMALEN];
 	pid_t pid;
 	client_state_t state, last_state;
 	struct wlr_box floating_rectangle, tiled_rectangle, committed_tiled_rectangle, arranged_rectangle;
@@ -122,6 +130,9 @@ struct client_t {
 	// RULE_TYPE_MIN_SIZE / RULE_TYPE_MAX_SIZE
 	uint16_t rule_min_width, rule_min_height;
 	uint16_t rule_max_width, rule_max_height;
+
+	// RULE_TYPE_BORDER_SIZE
+	int border_size;
 
 	struct wlr_box content_rectangle;
 };

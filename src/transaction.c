@@ -348,8 +348,8 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 	// skip border/clip updates during resize animation (handled by animation tick)
 	if (!resizing) {
 		struct wlr_scene_tree *border_tree = client_border_tree(node->client);
-		if (effective_border_width(node->desktop) != 0) {
-			unsigned int bw = effective_border_width(node->desktop);
+		if (node_border_width(node) != 0) {
+			unsigned int bw = (unsigned int)node_border_width(node);
 			struct wlr_scene_rect **border_rects = client_border_rects(node->client);
 
 			if (node->client->view) {

@@ -871,7 +871,7 @@ static void update_resize_entry(animation_entry_t *entry) {
 	if (entry->view->border_tree) {
 		unsigned int bw = 0;
 		if (entry->node && entry->node->client)
-			bw = effective_border_width(entry->node->desktop);
+			bw = (unsigned int)node_border_width(entry->node);
 
 		update_borders(entry->view->border_tree, entry->view->border_rects, border_size, bw,
 			content_offset.x, content_offset.y);

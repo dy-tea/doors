@@ -32,6 +32,10 @@ static const str_pair_t rule_flag_names[] = {
 	{"idle_inhibit", RULE_TYPE_IDLE_INHIBIT},
 	{"swallow", RULE_TYPE_SWALLOW},
 	{"group", RULE_TYPE_GROUP},
+	{"center", RULE_TYPE_CENTER},
+	{"keep_aspect_ratio", RULE_TYPE_KEEP_ASPECT_RATIO},
+	{"nearest_neighbor", RULE_TYPE_NEAREST_NEIGHBOR},
+	{"decorate", RULE_TYPE_DECORATE},
 	IPC_ENUM_END,
 };
 
@@ -64,6 +68,40 @@ static bool rule_clear_flag(ipc_args_t *a, rule_t *r, const char *arg, bool *ok)
 		else
 			r->consequence.flags |= e->value;
 		r->consequence.has |= e->value;
+		return true;
+	}
+	return false;
+}
+
+static const str_pair_t rule_match_names[] = {
+	{"xwayland", RULE_MATCH_XWAYLAND},
+	{"floating", RULE_MATCH_FLOATING},
+	{"fullscreen", RULE_MATCH_FULLSCREEN},
+	{"pinned", RULE_MATCH_PINNED},
+	{"grouped", RULE_MATCH_GROUPED},
+	{"modal", RULE_MATCH_MODAL},
+	IPC_ENUM_END,
+};
+
+static bool rule_apply_match(ipc_args_t *a, rule_t *r, const char *arg, bool *ok) {
+	*ok = true;
+
+	for (const str_pair_t *e = rule_match_names; e->name; e++) {
+		const char *value;
+		if (!parse_kv_named(arg, e->name, &value) || value == NULL)
+			continue;
+
+		long on;
+		if (!ipc_enum_names(a, e->name, value, parse_bool_values, &on)) {
+			*ok = false;
+			return true;
+		}
+
+		r->match.has |= e->value;
+		if (on)
+			r->match.flags |= e->value;
+		else
+			r->match.flags &= ~e->value;
 		return true;
 	}
 	return false;
@@ -108,6 +146,10 @@ static bool rule_apply_flag(ipc_args_t *a, rule_t *r, const char *arg, bool *ok)
 static bool rule_apply_key(ipc_args_t *a, rule_t *r, const char *arg) {
 	char errbuf[256] = {0};
 	const char *value;
+
+	bool match_ok;
+	if (rule_apply_match(a, r, arg, &match_ok))
+		return match_ok;
 
 	if (parse_kv_named(arg, "title", &value)) {
 		if (!rule_pattern_set(&r->match.title, value, errbuf, sizeof(errbuf))) {
@@ -160,6 +202,15 @@ static bool rule_apply_key(ipc_args_t *a, rule_t *r, const char *arg) {
 
 		r->consequence.border_radius = v;
 		r->consequence.has |= RULE_TYPE_BORDER_RADIUS;
+		return true;
+	}
+	if (parse_kv_named(arg, "border_size", &value)) {
+		int v;
+		if (!ipc_int_str(a, value, "border_size", 0, 255, &v))
+			return false;
+
+		r->consequence.border_size = v;
+		r->consequence.has |= RULE_TYPE_BORDER_SIZE;
 		return true;
 	}
 	if (parse_kv_named(arg, "min_size", &value)) {
@@ -281,9 +332,10 @@ static void rule_add(ipc_args_t *a) {
 			have_app_id = true;
 	}
 
-	if (!have_app_id && r->match.title.pattern[0] == '\0' && r->match.tag.pattern[0] == '\0') {
+	if (!have_app_id && r->match.title.pattern[0] == '\0' && r->match.tag.pattern[0] == '\0' &&
+			r->match.has == 0) {
 		free_rule(r);
-		ipc_fail(a, "Must specify an app_id, title= or tag=\n");
+		ipc_fail(a, "Must specify an app_id, title=, tag= or a match kind\n");
 		return;
 	}
 

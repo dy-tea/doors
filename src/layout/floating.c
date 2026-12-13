@@ -97,6 +97,35 @@ static struct wlr_box client_requested_frame(const client_t *c, const struct wlr
 	return client_add_frame(c, client_requested_size(c, area));
 }
 
+static struct wlr_box apply_aspect_ratio(const node_t *n, struct wlr_box frame) {
+	if (n == NULL || n->client == NULL || !n->client->flags.keep_aspect_ratio)
+		return frame;
+
+	const struct wlr_box border = client_add_frame(n->client, (struct wlr_box){0});
+	const int content_w = frame.width - border.width;
+	const int content_h = frame.height - border.height;
+	if (content_w < 1 || content_h < 1)
+		return frame;
+
+	const struct wlr_box want = client_requested_size(n->client, frame);
+	if (want.width < 1 || want.height < 1)
+		return frame;
+
+	const double ratio = (double)want.width / (double)want.height;
+	int w = content_w;
+	int h = (int)((double)content_w / ratio + 0.5);
+	if (h > content_h) {
+		h = content_h;
+		w = (int)((double)content_h * ratio + 0.5);
+	}
+	if (w < 1 || h < 1)
+		return frame;
+
+	frame.width = w + border.width;
+	frame.height = h + border.height;
+	return frame;
+}
+
 struct wlr_box float_frame_apply_limits(const node_t *n, struct wlr_box frame) {
 	if (n == NULL || n->client == NULL)
 		return frame;
@@ -112,7 +141,7 @@ struct wlr_box float_frame_apply_limits(const node_t *n, struct wlr_box frame) {
 
 	frame.width = content.width + border.width;
 	frame.height = content.height + border.height;
-	return frame;
+	return apply_aspect_ratio(n, frame);
 }
 
 static struct wlr_box cascade_rect(const struct wlr_box area, struct wlr_box size, int index) {
@@ -460,7 +489,7 @@ void floating_arrange(output_t *m, desktop_t *d, struct wlr_box available) {
 		// a maximized window fills the usable area, with the gaps and border still applied
 		if (client_is_maximized(c)) {
 			const int wg = compute_window_gap(d);
-			const struct wlr_box maxed = apply_bleed(gapped_area(usable, wg), effective_border_width(d), wg);
+			const struct wlr_box maxed = apply_bleed(gapped_area(usable, wg), node_border_width(n), wg);
 			apply_float_rect(n, maxed);
 			n->output = m;
 			continue;

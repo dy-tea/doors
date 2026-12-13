@@ -80,6 +80,9 @@ static bool xdg_toplevel_should_use_server_decorations(xdg_toplevel_t *tl) {
 	if (tl->view.client != NULL && tl->view.client->state == STATE_FULLSCREEN)
 		return false;
 
+	if (tl->view.client != NULL && tl->view.client->flags.decorate_from_rule)
+		return tl->view.client->flags.decorate;
+
 	if (settings.decoration_mode == DECORATION_CSD)
 		return false;
 
@@ -260,10 +263,15 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 
 	client_set_app_id(n->client, app_id);
 	client_set_title(n->client, title);
+	if (toplevel->tag != NULL)
+		snprintf(n->client->tag, sizeof(n->client->tag), "%s", toplevel->tag);
 
 	wlr_log(WLR_INFO, "New window: %s (%s)", title ? title : "untitled", app_id ? app_id : "unknown");
 
-	rule_consequence_t *rule = find_matching_rule(app_id, title, toplevel->tag);
+	rule_query_t query;
+	rule_query_init(&query, app_id, title, toplevel->tag);
+	query.known = RULE_MATCH_XWAYLAND | RULE_MATCH_MODAL;
+	rule_consequence_t *rule = find_matching_rule(&query);
 
 	if (rule && rule->has & RULE_TYPE_MANAGE && !rule_flag(rule, RULE_TYPE_MANAGE)) {
 		wlr_log(WLR_INFO, "Window %s ignored by rule (manage=off)", app_id ? app_id : "?");
@@ -384,8 +392,8 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 			target_output->wlr_output);
 
 	// create borders if applicable
-	create_borders(toplevel->view.scene_tree, &toplevel->view.border_tree,
-		toplevel->view.border_rects);
+	create_borders(toplevel->view.scene_tree, &toplevel->view.border_tree, toplevel->view.border_rects,
+		node_border_width(n));
 
 	// mark dirty to update borders
 	if (n->client->state == STATE_FLOATING)
@@ -434,6 +442,8 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 
 	if (n->client->flags.minimized)
 		desktop_minimized_push(target_desktop, n);
+
+	rule_apply_center(n);
 
 	toplevel->view.wants_fade = true;
 	arrange(target_output, target_desktop, true);

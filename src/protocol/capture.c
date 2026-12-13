@@ -51,7 +51,7 @@ static bool blocked_view_rect(const output_t *o, const view_t *view, struct wlr_
 	if (!wlr_scene_node_coords(&view->scene_tree->node, &x, &y))
 		return false;
 
-	const int border = effective_border_width(view->node->desktop);
+	const int border = node_border_width(view->node);
 	*logical = (struct wlr_box){
 		.x = x - border - o->rectangle.x,
 		.y = y - border - o->rectangle.y,

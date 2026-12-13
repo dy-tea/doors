@@ -22,7 +22,7 @@ border_state_t get_border_state(client_t *client) {
 }
 
 static void get_border_color(client_t *client, float *color) {
-	if (!client || settings.border_width == 0) {
+	if (!client || node_border_width(client_get_node(client)) == 0) {
 		color[0] = color[1] = color[2] = 0.0f;
 		color[3] = 1.0f;
 		return;
@@ -58,8 +58,8 @@ static void get_border_color(client_t *client, float *color) {
 }
 
 void create_borders(struct wlr_scene_tree *parent, struct wlr_scene_tree **border_tree,
-		struct wlr_scene_rect *rects[4]) {
-	if (settings.border_width == 0) {
+		struct wlr_scene_rect *rects[4], const int width) {
+	if (width <= 0) {
 		if (*border_tree) {
 			wlr_scene_node_destroy(&(*border_tree)->node);
 			*border_tree = NULL;
@@ -69,15 +69,18 @@ void create_borders(struct wlr_scene_tree *parent, struct wlr_scene_tree **borde
 		return;
 	}
 
+	if (*border_tree)
+		return;
+
 	// create border tree container
 	*border_tree = wlr_scene_tree_create(parent);
 	if (!*border_tree)
 		return;
 
-	rects[0] = wlr_scene_rect_create(*border_tree, 0, settings.border_width, COLOR_TRANSPARENT);
-	rects[1] = wlr_scene_rect_create(*border_tree, 0, settings.border_width, COLOR_TRANSPARENT);
-	rects[2] = wlr_scene_rect_create(*border_tree, settings.border_width, 0, COLOR_TRANSPARENT);
-	rects[3] = wlr_scene_rect_create(*border_tree, settings.border_width, 0, COLOR_TRANSPARENT);
+	rects[0] = wlr_scene_rect_create(*border_tree, 0, width, COLOR_TRANSPARENT);
+	rects[1] = wlr_scene_rect_create(*border_tree, 0, width, COLOR_TRANSPARENT);
+	rects[2] = wlr_scene_rect_create(*border_tree, width, 0, COLOR_TRANSPARENT);
+	rects[3] = wlr_scene_rect_create(*border_tree, width, 0, COLOR_TRANSPARENT);
 }
 
 void destroy_borders(struct wlr_scene_tree **border_tree, struct wlr_scene_rect *rects[4]) {
@@ -158,7 +161,7 @@ void update_border_colors(client_t *client) {
 		return;
 	}
 
-	if (settings.border_width == 0 || !border_tree)
+	if (node_border_width(client_get_node(client)) == 0 || !border_tree)
 		return;
 
 	float color[4];

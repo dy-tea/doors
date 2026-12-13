@@ -12,6 +12,7 @@
 #include "output/output.h"
 #include "parse.h"
 #include "protocol/workspace.h"
+#include "rule.h"
 #include "scratchpad.h"
 #include "server.h"
 #include "str.h"
@@ -23,6 +24,7 @@
 #include "tree_focus.h"
 #include <limits.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wayland-server-core.h>
@@ -407,6 +409,44 @@ static void node_flag(ipc_args_t *a) {
 	} else {
 		ipc_fail(a, "Unknown flag \"%s\"\n", key);
 	}
+}
+
+static void node_tag(ipc_args_t *a) {
+	output_t *m;
+	node_t *n = ipc_focused(a, &m);
+	if (!n)
+		return;
+	if (!n->client) {
+		ipc_fail(a, "Focused node has no client\n");
+		return;
+	}
+
+	const char *name;
+	if (!ipc_need(a, "tag", &name))
+		return;
+	if (strlen(name) >= sizeof(n->client->tag)) {
+		ipc_fail(a, "Tag is too long, the limit is %zu characters\n", sizeof(n->client->tag) - 1);
+		return;
+	}
+
+	snprintf(n->client->tag, sizeof(n->client->tag), "%s", name);
+	rule_reapply_client(n);
+	ipc_okf(a, "Tag set to %s\n", n->client->tag);
+}
+
+static void node_clear_tags(ipc_args_t *a) {
+	output_t *m;
+	node_t *n = ipc_focused(a, &m);
+	if (!n)
+		return;
+	if (!n->client) {
+		ipc_fail(a, "Focused node has no client\n");
+		return;
+	}
+
+	n->client->tag[0] = '\0';
+	rule_reapply_client(n);
+	ipc_ok(a, "Tags cleared\n");
 }
 
 static void node_scratchpad(ipc_args_t *a) {
@@ -1258,6 +1298,8 @@ const ipc_sub_t node_subs[] = {
 	IPC_SUB("-M", "--move-to-group", "node -M|--move-to-group <direction>", node_move_to_group),
 	IPC_SUB("-x", "--move-out-of-group", "node -x|--move-out-of-group <direction>",
 		node_move_out_of_group),
+	IPC_SUB("--tag", NULL, "node --tag <name>", node_tag),
+	IPC_SUB("--clear-tags", NULL, "node --clear-tags", node_clear_tags),
 	IPC_SUB_END,
 };
 

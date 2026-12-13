@@ -59,7 +59,7 @@ void render_leaf(const output_t *m, desktop_t *d, const node_t *n, const struct 
 	if (n == NULL || n->client == NULL)
 		return;
 
-	const unsigned int bw = effective_border_width(d);
+	const unsigned int bw = (unsigned int)node_border_width(n);
 
 	struct wlr_box r;
 	struct wlr_box slot = {0};

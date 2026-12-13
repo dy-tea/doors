@@ -185,7 +185,9 @@ static void test_rule_phase1_merge(void) {
 	CHECK(n > 1);
 	CHECK(reply[0] == '\0');
 
-	rule_consequence_t *rule = find_matching_rule("phase1app", NULL, NULL);
+	rule_query_t query;
+	rule_query_init(&query, "phase1app", NULL, NULL);
+	rule_consequence_t *rule = find_matching_rule(&query);
 	CHECK(rule != NULL);
 	if (!rule)
 		return;
@@ -204,7 +206,8 @@ static void test_rule_phase1_merge(void) {
 	CHECK(rule->has & RULE_TYPE_SWALLOW);
 	CHECK(!rule_flag(rule, RULE_TYPE_SWALLOW));
 
-	CHECK(find_matching_rule("other-app", NULL, NULL) == NULL);
+	rule_query_init(&query, "other-app", NULL, NULL);
+	CHECK(find_matching_rule(&query) == NULL);
 }
 
 static void test_query_layers(void) {

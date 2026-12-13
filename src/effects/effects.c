@@ -1607,7 +1607,7 @@ static bool blur_render_shadow(view_t *tl) {
 	int size = (int)settings.shadow_size;
 	if (size <= 0)
 		return false;
-	int bw_i = effective_border_width(tl->node->desktop);
+	int bw_i = node_border_width(tl->node);
 	int buf_w = frame.width + 2 * (bw_i + size);
 	int buf_h = frame.height + 2 * (bw_i + size);
 	if (buf_w <= 0 || buf_h <= 0)
@@ -1823,7 +1823,7 @@ static bool blur_render_border(view_t *tl, struct wlr_box content) {
 
 	float scale = tl->node->output ? tl->node->output->wlr_output->scale : 1.0f;
 	client_t *c = tl->node->client;
-	int bw_i = effective_border_width(tl->node->desktop);
+	int bw_i = node_border_width(tl->node);
 	if (bw_i <= 0) {
 		if (tl->rounded->border_shader_node && tl->rounded->border_shader_node->node.enabled)
 			wlr_scene_node_set_enabled(&tl->rounded->border_shader_node->node, false);
@@ -2096,7 +2096,7 @@ static bool rebuild_corner_masks(output_t *output) {
 			continue;
 
 		float ow = (float)w, oh = (float)h;
-		int bw_i = (c->state == STATE_FULLSCREEN) ? 0 : effective_border_width(tl->node->desktop);
+		int bw_i = (c->state == STATE_FULLSCREEN) ? 0 : node_border_width(tl->node);
 		float inner_r = (c->border_radius > (float)bw_i) ? c->border_radius - (float)bw_i : 0.0f;
 
 		float win_u = (float)(content_r.x - output->lx) / ow;
@@ -2627,7 +2627,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 			if (tl->shadow->shadow_geometry_dirty && !tl->shadow->shadow_dirty) {
 				int size = (int)settings.shadow_size;
 				if (tl->shadow->shadow_node && size > 0) {
-					int bw_i = effective_border_width(tl->node->desktop);
+					int bw_i = node_border_width(tl->node);
 					struct wlr_box client_r = get_client_rect(tl);
 					int buf_w = client_r.width + 2 * (bw_i + size);
 					int buf_h = client_r.height + 2 * (bw_i + size);
@@ -2827,7 +2827,7 @@ after_capture:
 				continue;
 
 			float scale = tl->node->output->wlr_output->scale;
-			int bw = effective_border_width(tl->node->desktop);
+			int bw = node_border_width(tl->node);
 			if (tl->rounded->border_shader_origin_x != round_px(((double)content.x - bw) * scale) ||
 				tl->rounded->border_shader_origin_y != round_px(((double)content.y - bw) * scale))
 				tl->rounded->border_dirty = true;

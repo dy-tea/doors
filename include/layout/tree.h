@@ -37,6 +37,12 @@ static inline int effective_border_width(const desktop_t *d) {
 	return settings.border_width;
 }
 
+static inline int node_border_width(const node_t *n) {
+	if (n != NULL && n->client != NULL && n->client->flags.border_size_from_rule)
+		return n->client->state == STATE_FULLSCREEN ? 0 : n->client->border_size;
+	return effective_border_width(n != NULL ? n->desktop : NULL);
+}
+
 static inline int compute_window_gap(const desktop_t *d) {
 	if (settings.smart_gaps && visible_tiled_count(d) <= 1)
 		return 0;

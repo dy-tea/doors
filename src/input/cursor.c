@@ -386,15 +386,14 @@ static void snap_floating_move(node_t *node, struct wlr_box *frame) {
 	struct wlr_box targets[SNAP_TARGET_MAX];
 	const size_t count = collect_snap_targets(node, targets, SNAP_TARGET_MAX);
 
-	snap_move(frame, snap_work_area(node), (int)effective_border_width(node->desktop), targets, count);
+	snap_move(frame, snap_work_area(node), node_border_width(node), targets, count);
 }
 
 static void snap_floating_resize(node_t *node, struct wlr_box *frame, uint32_t edges) {
 	struct wlr_box targets[SNAP_TARGET_MAX];
 	const size_t count = collect_snap_targets(node, targets, SNAP_TARGET_MAX);
 
-	snap_resize(frame, snap_work_area(node), (int)effective_border_width(node->desktop), targets, count,
-		edges);
+	snap_resize(frame, snap_work_area(node), node_border_width(node), targets, count, edges);
 }
 
 static void process_cursor_move(void) {
@@ -530,7 +529,7 @@ static void process_cursor_resize(void) {
 	view_configure(view, content);
 
 	// update borders
-	const unsigned int bw = effective_border_width(view->node->desktop);
+	const unsigned int bw = (unsigned int)node_border_width(view->node);
 	if (bw != 0) {
 		const struct wlr_box geo = {
 			0,

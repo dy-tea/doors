@@ -1547,6 +1547,18 @@ C<doorsctl node -x|--move-out-of-group I<direction>>
 Move the focused window out of its tab group and put it next to the group on
 the I<direction> side. A locked group refuses the move.
 
+=item I<--tag>
+
+C<doorsctl node --tag I<name>>
+
+Set the tag of the focused window. A C<tag=> rule matches the tag.
+
+=item I<--clear-tags>
+
+C<doorsctl node --clear-tags>
+
+Remove the tag of the focused window and match the rules again.
+
 =item I<--activate>
 
 C<doorsctl node -a|--activate>
@@ -1878,9 +1890,18 @@ Manage window rules. Match fields accept C<exact:>, C<glob:> and C<regex:>
 prefixes, plus C<i:> for caseless matching. Rules are appended and the last
 matching rule wins.
 
+The match kinds C<xwayland>, C<floating>, C<fullscreen>, C<pinned>, C<grouped>
+and C<modal> take C<on|off>. A rule with a match kind matches a window only when
+the compositor knows the value. When a window opens, the compositor knows
+C<xwayland> and C<modal> only, so C<floating>, C<fullscreen>, C<pinned> and
+C<grouped> do not match at that moment. They match when the tag of a live window
+changes, through C<node --tag> or the xdg-toplevel-tag protocol. C<pinned> is
+the C<sticky> window flag and C<grouped> means that the window is in a tab
+group.
+
 The consequences that take a value are C<desktop=I<name>>, C<monitor=I<name>>,
 C<state=tiled|floating|pseudo_tiled|fullscreen>, C<opacity=0-1>,
-C<border_radius=I<px>>, C<render_unfocused_fps=I<n>>,
+C<border_radius=I<px>>, C<border_size=I<px>>, C<render_unfocused_fps=I<n>>,
 C<scroller_proportion=0-1>, C<scroller_proportion_single=0-1>,
 C<no_close_for=I<ms>>, C<min_size=WIDTHxHEIGHT>, and C<max_size=WIDTHxHEIGHT>.
 C<no_close_for> ignores close requests for I<ms> milliseconds after the window
@@ -1894,7 +1915,23 @@ C<locked>, C<hidden>, C<maximized>, C<minimized>, C<sticky>, C<pin>,
 C<blur>, C<mica>, C<acrylic>, C<shadow>, C<glow>, C<block_out_from_screenshare>,
 C<allow_tearing>, C<shortcuts_inhibitor>, C<animations_disable>,
 C<no_dim>, C<no_initial_focus>, C<stay_focused>, C<idle_inhibit>,
-C<swallow>, and C<group>.
+C<swallow>, C<group>, C<center>, C<keep_aspect_ratio>, C<nearest_neighbor>,
+and C<decorate>.
+
+C<border_size> sets the width of the border that is drawn around the window and
+overrides the C<border_width> setting for it. It also wins over C<smart_borders>.
+
+C<center=on> centers a floating window on its output when it opens. C<center> is
+only applied when the window is floating.
+
+C<keep_aspect_ratio> keeps the ratio of the size the client asked for when the
+window is resized.
+
+C<nearest_neighbor> draws the window with nearest neighbour sampling.
+
+C<decorate=on> draws the frame of the compositor on the window and C<decorate=off>
+leaves the decoration to the client. This overwites the C<decoration_mode>
+setting, but a fullscreen window is never framed.
 
 C<pin> is the same flag as C<sticky>. A sticky floating window stays on
 screen on every desktop of its output. A pinned window moves to the current
@@ -1907,14 +1944,13 @@ from taking the place of the window it was launched from, and stops another
 window from taking its place.
 
 C<group=off> stops the window from joining a tab group when it opens, the
-same as the C<deny_group> window flag. C<no_group> is the inverse. C<no_anim>,
-C<no_blur>, C<no_shadow> and C<no_glow> are the inverse of
-C<animations_disable>, C<blur>, C<shadow> and C<glow>. C<no_initial_focus>
-opens the window without giving it focus. C<stay_focused> keeps the window
-focused when another window asks for activation. C<idle_inhibit> keeps idle and
-DPMS from running while the window is visible. C<glow> also needs the
-C<glow_enabled> setting, and the other glow settings set its color, range and
-falloff.
+same as the C<deny_group> window flag. C<no_group> is the inverse.
+
+C<no_initial_focus> opens the window without giving it focus.
+C<stay_focused> keeps the window focused when another window asks for
+activation.
+
+C<idle_inhibit> keeps idle and DPMS from running while the window is visible.
 
 =item scratchpad
 

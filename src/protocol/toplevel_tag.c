@@ -4,6 +4,7 @@
 #include "rule.h"
 #include "server.h"
 #include "transaction.h"
+#include <stdio.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_xdg_toplevel_tag_v1.h>
 
@@ -25,7 +26,8 @@ static void xdg_toplevel_tag_manager_v1_handle_set_tag(struct wl_listener *liste
 	if (n && n->client) {
 		const char *app_id = n->client->app_id;
 		const char *title = n->client->title;
-		find_matching_rule(app_id, title, toplevel->tag);
+		snprintf(n->client->tag, sizeof(n->client->tag), "%s", toplevel->tag);
+		rule_reapply_client(n);
 		ipc_put_status(SUB_MASK_NODE_CHANGE, "node_change[%s,%s,%u,tag]\n",
 			app_id && app_id[0] ? app_id : "?", title && title[0] ? title : "?", n->id);
 	}

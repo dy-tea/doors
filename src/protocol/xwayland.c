@@ -527,7 +527,14 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	client_set_app_id(client, app_id);
 	client_set_title(client, title);
 
-	rule_consequence_t *rule = find_matching_rule(app_id, title, NULL);
+	client->flags.modal = xsurface->modal;
+
+	rule_query_t query;
+	rule_query_init(&query, app_id, title, NULL);
+	query.known = RULE_MATCH_XWAYLAND | RULE_MATCH_MODAL | RULE_MATCH_FLOATING;
+	query.flags = RULE_MATCH_XWAYLAND | (xsurface->modal ? RULE_MATCH_MODAL : 0) | (wants_float ?
+		RULE_MATCH_FLOATING : 0);
+	rule_consequence_t *rule = find_matching_rule(&query);
 
 	if (rule && rule->has & RULE_TYPE_MANAGE && !rule_flag(rule, RULE_TYPE_MANAGE)) {
 		wlr_log(WLR_INFO, "XWayland window %s ignored by rule (manage=off)", app_id ? app_id : "?");
@@ -557,6 +564,10 @@ static void handle_map(struct wl_listener *listener, void *data) {
 
 	rule_apply_consequence(node, client, rule);
 	rule_apply_view_consequence(&xwayland_toplevel->view, rule);
+
+	if (xwayland_toplevel->view.border_tree == NULL && node_border_width(node) > 0)
+		create_borders(xwayland_toplevel->view.scene_tree, &xwayland_toplevel->view.border_tree,
+			xwayland_toplevel->view.border_rects, node_border_width(node));
 
 	render_unfocused_client_update(client);
 
@@ -617,6 +628,8 @@ static void handle_map(struct wl_listener *listener, void *data) {
 			insert_node(target_desktop, node, target_desktop->focus);
 		}
 	}
+
+	rule_apply_center(node);
 
 	// let the layout adopt the new toplevel
 	layout_client_mapped(target_monitor, target_desktop, client, should_focus);
@@ -1044,7 +1057,7 @@ static xwayland_toplevel_t *xwayland_toplevel_create(struct wlr_xwayland_surface
 	wlr_scene_node_set_enabled(&xwayland_toplevel->view.scene_tree->node, false);
 
 	create_borders(xwayland_toplevel->view.scene_tree, &xwayland_toplevel->view.border_tree,
-		xwayland_toplevel->view.border_rects);
+		xwayland_toplevel->view.border_rects, settings.border_width);
 
 	wl_signal_add(&xsurface->events.destroy, &xwayland_toplevel->destroy);
 	xwayland_toplevel->destroy.notify = handle_destroy;

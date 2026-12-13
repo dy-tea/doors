@@ -1,11 +1,16 @@
+#include "borders.h"
 #include "client.h"
 #include "ipc/args.h"
 #include "layout/layout.h"
+#include "layout/tree.h"
 #include "macros.h"
+#include "output/output.h"
 #include "rule.h"
 #include "str.h"
 #include "settings.h"
 #include "surface.h"
+#include "tabs.h"
+#include "transaction.h"
 #include "tree.h"
 #include "types.h"
 #include "view.h"
@@ -29,6 +34,18 @@ static const struct {
 	{"exact", RULE_MATCH_EXACT},
 	{"glob", RULE_MATCH_GLOB},
 	{"regex", RULE_MATCH_REGEX},
+};
+
+static const struct {
+	uint64_t bit;
+	const char *name;
+} rule_bool_names[] = {
+	{RULE_MATCH_XWAYLAND, "xwayland"},
+	{RULE_MATCH_FLOATING, "floating"},
+	{RULE_MATCH_FULLSCREEN, "fullscreen"},
+	{RULE_MATCH_PINNED, "pinned"},
+	{RULE_MATCH_GROUPED, "grouped"},
+	{RULE_MATCH_MODAL, "modal"},
 };
 
 rule_t *make_rule(void) {
@@ -118,6 +135,13 @@ bool list_rules(char *buf, size_t buf_size) {
 		if (r->match.tag.pattern[0] != '\0') {
 			rule_pattern_spec(&r->match.tag, spec, sizeof(spec));
 			ipc_buff(&b, "tag=%s ", spec);
+		}
+
+		for (size_t i = 0; i < sizeof(rule_bool_names) / sizeof(rule_bool_names[0]); i++) {
+			if (!(r->match.has & rule_bool_names[i].bit))
+				continue;
+			ipc_buff(&b, "%s=%s ", rule_bool_names[i].name,
+				r->match.flags & rule_bool_names[i].bit ? "on" : "off");
 		}
 
 		if (r->match.one_shot)
@@ -213,6 +237,18 @@ bool list_rules(char *buf, size_t buf_size) {
 			ipc_buff(&b, "swallow=%s ", r->consequence.flags & RULE_TYPE_SWALLOW ? "on" : "off");
 		if (r->consequence.has & RULE_TYPE_GROUP)
 			ipc_buff(&b, "group=%s ", r->consequence.flags & RULE_TYPE_GROUP ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_CENTER)
+			ipc_buff(&b, "center=%s ", r->consequence.flags & RULE_TYPE_CENTER ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_BORDER_SIZE)
+			ipc_buff(&b, "border_size=%d ", r->consequence.border_size);
+		if (r->consequence.has & RULE_TYPE_KEEP_ASPECT_RATIO)
+			ipc_buff(&b, "keep_aspect_ratio=%s ",
+				r->consequence.flags & RULE_TYPE_KEEP_ASPECT_RATIO ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_NEAREST_NEIGHBOR)
+			ipc_buff(&b, "nearest_neighbor=%s ",
+				r->consequence.flags & RULE_TYPE_NEAREST_NEIGHBOR ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_DECORATE)
+			ipc_buff(&b, "decorate=%s ", r->consequence.flags & RULE_TYPE_DECORATE ? "on" : "off");
 
 		ipc_buff(&b, "\n");
 
@@ -467,19 +503,39 @@ static void rule_merge(rule_consequence_t *dst, const rule_consequence_t *src) {
 		dst->max_width = src->max_width;
 		dst->max_height = src->max_height;
 	}
+	if (bits & RULE_TYPE_BORDER_SIZE)
+		dst->border_size = src->border_size;
 }
 
-rule_consequence_t *find_matching_rule(const char *app_id, const char *title, const char *tag) {
+void rule_query_init(rule_query_t *query, const char *app_id, const char *title, const char *tag) {
+	memset(query, 0, sizeof(*query));
+	query->app_id = app_id;
+	query->title = title;
+	query->tag = tag;
+}
+
+static bool rule_bools_match(const rule_match_t *match, const rule_query_t *query) {
+	if (match->has == 0)
+		return true;
+	if ((query->known & match->has) != match->has)
+		return false;
+	return (query->flags & match->has) == (match->flags & match->has);
+}
+
+rule_consequence_t *find_matching_rule(const rule_query_t *query) {
 	static rule_consequence_t merged;
 	memset(&merged, 0, sizeof(merged));
 
+	if (query == NULL)
+		return NULL;
+
 	rule_t *r, *tmp;
 	wl_list_for_each_safe(r, tmp, &rule_list, link) {
-		const bool app_id_matches = rule_pattern_match(&r->match.app_id, app_id);
-		const bool title_matches = rule_pattern_match(&r->match.title, title);
-		const bool tag_matches = rule_pattern_match(&r->match.tag, tag);
+		const bool app_id_matches = rule_pattern_match(&r->match.app_id, query->app_id);
+		const bool title_matches = rule_pattern_match(&r->match.title, query->title);
+		const bool tag_matches = rule_pattern_match(&r->match.tag, query->tag);
 
-		if (app_id_matches && title_matches && tag_matches) {
+		if (app_id_matches && title_matches && tag_matches && rule_bools_match(&r->match, query)) {
 			rule_merge(&merged, &r->consequence);
 
 			if (r->match.one_shot)
@@ -518,6 +574,25 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 
 	if (rule->has & RULE_TYPE_GROUP)
 		client->flags.deny_group = !rule_flag(rule, RULE_TYPE_GROUP);
+
+	if (rule->has & RULE_TYPE_CENTER)
+		client->flags.center = rule_flag(rule, RULE_TYPE_CENTER);
+
+	if (rule->has & RULE_TYPE_KEEP_ASPECT_RATIO)
+		client->flags.keep_aspect_ratio = rule_flag(rule, RULE_TYPE_KEEP_ASPECT_RATIO);
+
+	if (rule->has & RULE_TYPE_NEAREST_NEIGHBOR)
+		client->flags.nearest_neighbor = rule_flag(rule, RULE_TYPE_NEAREST_NEIGHBOR);
+
+	if (rule->has & RULE_TYPE_DECORATE) {
+		client->flags.decorate = rule_flag(rule, RULE_TYPE_DECORATE);
+		client->flags.decorate_from_rule = true;
+	}
+
+	if (rule->has & RULE_TYPE_BORDER_SIZE) {
+		client->border_size = rule->border_size;
+		client->flags.border_size_from_rule = true;
+	}
 
 	if (rule->has & RULE_TYPE_RENDER_UNFOCUSED_FPS)
 		client->render_unfocused_fps = rule->render_unfocused_fps;
@@ -594,7 +669,9 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 
 // build the shader/region nodes a rule asks for, on top of the flags
 // rule_apply_consequence already set on the client
-void rule_apply_view_consequence(const view_t *view, const rule_consequence_t *rule) {
+static void view_set_nearest_neighbor(view_t *view, bool nearest);
+
+void rule_apply_view_consequence(view_t *view, const rule_consequence_t *rule) {
 	if (view == NULL || view->client == NULL)
 		return;
 
@@ -617,6 +694,88 @@ void rule_apply_view_consequence(const view_t *view, const rule_consequence_t *r
 		surface_client_set_glow(view->client, rule_flag(rule, RULE_TYPE_GLOW));
 	if (rule->has & RULE_TYPE_OPACITY)
 		surface_set_opacity(&view->scene_tree->node, client_effective_opacity(view->client));
+	if (rule->has & RULE_TYPE_NEAREST_NEIGHBOR)
+		view_set_nearest_neighbor(view, rule_flag(rule, RULE_TYPE_NEAREST_NEIGHBOR));
+	if ((rule->has & RULE_TYPE_DECORATE) && view->impl != NULL && view->impl->set_decorations != NULL)
+		view->impl->set_decorations(view);
+}
+
+static void set_buffer_filter(struct wlr_scene_buffer *buffer, int sx, int sy, void *data) {
+	(void)sx;
+	(void)sy;
+	const bool nearest = *(const bool *)data;
+	wlr_scene_buffer_set_filter_mode(buffer,
+		nearest ? WLR_SCALE_FILTER_NEAREST : WLR_SCALE_FILTER_BILINEAR);
+}
+
+void rule_apply_center(node_t *node) {
+	if (node == NULL || node->client == NULL || !node->client->flags.center)
+		return;
+	if (!IS_FLOATING(node->client))
+		return;
+
+	output_t *m = node->output != NULL ? node->output : output_focused();
+	desktop_t *d = node->desktop != NULL ? node->desktop : (m != NULL ? m->desk : NULL);
+	if (m == NULL || d == NULL)
+		return;
+
+	struct wlr_box area = desktop_usable_area(m, d);
+	if (area.width <= 0 || area.height <= 0)
+		area = m->rectangle;
+
+	struct wlr_box rect = node->client->floating_rectangle;
+	rect.x = area.x + (area.width - rect.width) / 2;
+	rect.y = area.y + (area.height - rect.height) / 2;
+	node->client->floating_rectangle = rect;
+	node->client->arranged_rectangle = rect;
+	node->pending.rectangle = rect;
+	node_set_dirty(node);
+}
+
+static void view_set_nearest_neighbor(view_t *view, bool nearest) {
+	if (view == NULL || view->content_tree == NULL)
+		return;
+
+	wlr_scene_node_for_each_buffer(&view->content_tree->node, set_buffer_filter, &nearest);
+}
+
+bool rule_reapply_client(node_t *node) {
+	if (node == NULL || node->client == NULL)
+		return false;
+
+	client_t *client = node->client;
+
+	rule_query_t query;
+	rule_query_init(&query, client->app_id, client->title, client->tag);
+	query.known = RULE_MATCH_XWAYLAND | RULE_MATCH_FLOATING | RULE_MATCH_FULLSCREEN | RULE_MATCH_PINNED
+		| RULE_MATCH_GROUPED | RULE_MATCH_MODAL;
+	query.flags = (client->view != NULL &&
+		client->view->type == VIEW_XWAYLAND ? RULE_MATCH_XWAYLAND : 0) | (IS_FLOATING(client) ?
+		RULE_MATCH_FLOATING : 0) | (client->state == STATE_FULLSCREEN ? RULE_MATCH_FULLSCREEN : 0) |
+		(node->sticky ? RULE_MATCH_PINNED : 0) | (tabbed_ancestor(node) != NULL ? RULE_MATCH_GROUPED : 0)
+		| (client->flags.modal ? RULE_MATCH_MODAL : 0);
+
+	rule_consequence_t *rule = find_matching_rule(&query);
+	if (rule == NULL)
+		return false;
+
+	// skip consequences that only make sense while a window opens
+	rule_consequence_t live = *rule;
+	live.has &= ~(RULE_TYPE_STATE | RULE_TYPE_MINIMIZED | RULE_TYPE_MAXIMIZED);
+
+	rule_apply_consequence(node, client, &live);
+	rule_apply_view_consequence(client->view, &live);
+	rule_apply_center(node);
+
+	if (client->view != NULL && client->view->border_tree == NULL && node_border_width(node) > 0)
+		create_borders(client->view->scene_tree, &client->view->border_tree, client->view->border_rects,
+			node_border_width(node));
+
+	if (node->output != NULL && node->desktop != NULL)
+		arrange(node->output, node->desktop, true);
+
+	transaction_commit_dirty();
+	return true;
 }
 
 void rule_init(void) {

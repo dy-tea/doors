@@ -591,7 +591,7 @@ void view_center_and_clip_surface(view_t *view) {
 		view->client->content_rectangle = content_rect;
 	}
 
-	const int bw = effective_border_width(view->node->desktop);
+	const int bw = node_border_width(view->node);
 	view_layout_t layout = {0};
 	if (container_rect != NULL)
 		view_resolve_layout(view, *container_rect, insets, &layout);

@@ -8,6 +8,7 @@
 
 #define MAX_RULES 128
 
+// rule types
 #define RULE_TYPE_DESKTOP (1ull << 0)
 #define RULE_TYPE_MONITOR (1ull << 1)
 #define RULE_TYPE_STATE (1ull << 2)
@@ -42,6 +43,19 @@
 #define RULE_TYPE_SWALLOW (1ull << 31)
 #define RULE_TYPE_GLOW (1ull << 32)
 #define RULE_TYPE_GROUP (1ull << 33)
+#define RULE_TYPE_CENTER (1ull << 34)
+#define RULE_TYPE_BORDER_SIZE (1ull << 35)
+#define RULE_TYPE_KEEP_ASPECT_RATIO (1ull << 36)
+#define RULE_TYPE_NEAREST_NEIGHBOR (1ull << 37)
+#define RULE_TYPE_DECORATE (1ull << 38)
+
+// match kinds
+#define RULE_MATCH_XWAYLAND (1ull << 0)
+#define RULE_MATCH_FLOATING (1ull << 1)
+#define RULE_MATCH_FULLSCREEN (1ull << 2)
+#define RULE_MATCH_PINNED (1ull << 3)
+#define RULE_MATCH_GROUPED (1ull << 4)
+#define RULE_MATCH_MODAL (1ull << 5)
 
 typedef enum {
 	RULE_MATCH_EXACT,
@@ -59,11 +73,16 @@ typedef struct rule_pattern {
 } rule_pattern_t;
 
 typedef struct {
-	rule_pattern_t app_id;
-	rule_pattern_t title;
-	rule_pattern_t tag;
+	rule_pattern_t app_id, title, tag;
+	uint64_t has; // fields set of RULE_MATCH_*
+	uint64_t flags; // boolean field values of RULE_MATCH_*
 	bool one_shot;
 } rule_match_t;
+
+typedef struct {
+	const char *app_id, *title, *tag;
+	uint64_t known, flags;
+} rule_query_t;
 
 typedef struct {
 	uint64_t has; // what fields are set in this rule
@@ -81,6 +100,7 @@ typedef struct {
 	int close_block_ms; // RULE_TYPE_NO_CLOSE_FOR, 0 disables the block
 	int min_width, min_height; // RULE_TYPE_MIN_SIZE
 	int max_width, max_height; // RULE_TYPE_MAX_SIZE
+	int border_size; // RULE_TYPE_BORDER_SIZE
 } rule_consequence_t;
 
 static inline bool rule_flag(const rule_consequence_t *rule, uint64_t flag) {
@@ -104,12 +124,19 @@ extern struct wl_list rule_list;
 
 void rule_init(void);
 void rule_fini(void);
+
 rule_t *make_rule(void);
 void add_rule(rule_t *r);
 void remove_rule(rule_t *r);
 void free_rule(rule_t *r);
 bool remove_rule_by_index(int idx);
 bool list_rules(char *buf, size_t buf_size);
-rule_consequence_t *find_matching_rule(const char *app_id, const char *title, const char *tag);
+
+void rule_query_init(rule_query_t *query, const char *app_id, const char *title, const char *tag);
+
+rule_consequence_t *find_matching_rule(const rule_query_t *query);
 void rule_apply_consequence(node_t *node, client_t *client, const rule_consequence_t *rule);
-void rule_apply_view_consequence(const view_t *view, const rule_consequence_t *rule);
+void rule_apply_view_consequence(view_t *view, const rule_consequence_t *rule);
+
+void rule_apply_center(node_t *node);
+bool rule_reapply_client(node_t *node);
