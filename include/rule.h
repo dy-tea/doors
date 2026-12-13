@@ -6,8 +6,6 @@
 #include <stddef.h>
 #include <wayland-server-core.h>
 
-#define MAX_RULES 128
-
 // rule types
 #define RULE_TYPE_DESKTOP (1ull << 0)
 #define RULE_TYPE_MONITOR (1ull << 1)

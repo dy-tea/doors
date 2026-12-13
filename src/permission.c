@@ -17,6 +17,7 @@ typedef struct {
 	rule_pattern_t exe;
 	perm_cap_t cap;
 	perm_decision_t decision;
+	struct wl_list link;
 } perm_rule_t;
 
 typedef struct {
@@ -78,7 +79,7 @@ static const char *subject_name(const perm_subject_t *s) {
 	return s->known && s->exe[0] ? s->exe : "?";
 }
 
-static perm_rule_t rules[MAX_PERMISSION_RULES];
+static struct wl_list rules; // perm_rule_t.link
 static size_t rule_len;
 
 static perm_remember_entry_t remembered[MAX_PERMISSION_REMEMBER];
@@ -101,6 +102,7 @@ static char state_dir[PATH_MAX + 16];
 
 static void remember_purge(void);
 static bool remember_save(void);
+static perm_rule_t *rule_at_index(size_t index);
 
 const char *permission_cap_name(perm_cap_t cap) {
 	if (cap < 0 || cap >= PERM_CAP_COUNT)
@@ -213,10 +215,13 @@ bool permission_subject(struct wl_client *client, perm_subject_t *out) {
 }
 
 static int matching_rule(const char *exe, perm_cap_t cap) {
-	for (size_t i = rule_len; i > 0; i--) {
-		const perm_rule_t *r = &rules[i - 1];
+	int index = (int)rule_len - 1;
+
+	perm_rule_t *r;
+	wl_list_for_each_reverse(r, &rules, link) {
 		if (r->cap == cap && rule_pattern_match(&r->exe, exe))
-			return (int)(i - 1);
+			return index;
+		index--;
 	}
 	return -1;
 }
@@ -253,7 +258,8 @@ perm_result_t permission_decide(const perm_subject_t *subject, const perm_cap_t 
 
 	const int rule = matching_rule(subject->exe, cap);
 	if (rule >= 0) {
-		result.decision = rules[rule].decision;
+		const perm_rule_t *r = rule_at_index((size_t)rule);
+		result.decision = r->decision;
 		result.source = "policy";
 		result.rule_index = rule;
 		return result;
@@ -636,20 +642,34 @@ void permission_answer(struct wl_client *client, const perm_subject_t *subject, 
 	c->decision[cap] = decision;
 }
 
+static perm_rule_t *rule_at_index(const size_t index) {
+	size_t i = 0;
+
+	perm_rule_t *r;
+	wl_list_for_each(r, &rules, link) {
+		if (i++ == index)
+			return r;
+	}
+	return NULL;
+}
+
 int permission_rule_add(const char *exe_spec, const perm_cap_t cap, const perm_decision_t decision,
 		char *err, size_t errsz) {
-	if (rule_len >= MAX_PERMISSION_RULES) {
-		snprintf(err, errsz, "too many permission rules, the limit is %d", MAX_PERMISSION_RULES);
-		return -1;
-	}
-
 	rule_pattern_t p = {0};
 	if (!subject_pattern(&p, exe_spec, err, errsz))
 		return -1;
 
-	rules[rule_len].exe = p;
-	rules[rule_len].cap = cap;
-	rules[rule_len].decision = decision;
+	perm_rule_t *r = calloc(1, sizeof(*r));
+	if (!r) {
+		rule_pattern_clear(&p);
+		snprintf(err, errsz, "out of memory");
+		return -1;
+	}
+
+	r->exe = p;
+	r->cap = cap;
+	r->decision = decision;
+	wl_list_insert(rules.prev, &r->link);
 	int index = (int)rule_len++;
 
 	permission_cache_clear();
@@ -658,13 +678,16 @@ int permission_rule_add(const char *exe_spec, const perm_cap_t cap, const perm_d
 }
 
 bool permission_rule_remove(const int index) {
-	if (index < 0 || (size_t)index >= rule_len)
+	if (index < 0)
 		return false;
 
-	rule_pattern_clear(&rules[index].exe);
+	perm_rule_t *r = rule_at_index((size_t)index);
+	if (!r)
+		return false;
 
-	for (size_t i = (size_t)index; i + 1 < rule_len; i++)
-		rules[i] = rules[i + 1];
+	wl_list_remove(&r->link);
+	rule_pattern_clear(&r->exe);
+	free(r);
 
 	rule_len--;
 	permission_cache_clear();
@@ -676,12 +699,13 @@ size_t permission_rule_count(void) {
 }
 
 bool permission_rule_at(const size_t index, perm_rule_info_t *out) {
-	if (index >= rule_len)
+	const perm_rule_t *r = rule_at_index(index);
+	if (!r)
 		return false;
 
-	rule_pattern_spec(&rules[index].exe, out->spec, sizeof(out->spec));
-	out->cap = rules[index].cap;
-	out->decision = rules[index].decision;
+	rule_pattern_spec(&r->exe, out->spec, sizeof(out->spec));
+	out->cap = r->cap;
+	out->decision = r->decision;
 	return true;
 }
 
@@ -959,6 +983,7 @@ static void remember_load(void) {
 }
 
 void permission_init(void) {
+	wl_list_init(&rules);
 	rule_len = 0;
 	remember_len = 0;
 	defaults[PERM_CAPTURE] = PERM_ALLOW;
@@ -980,8 +1005,13 @@ void permission_fini(void) {
 	wl_list_for_each_safe(p, tmp, &pending, link)
 		pending_resolve(p, PERM_DENY, "shutdown");
 
-	for (size_t i = 0; i < rule_len; i++)
-		rule_pattern_clear(&rules[i].exe);
+	perm_rule_t *r, *rtmp;
+	wl_list_for_each_safe(r, rtmp, &rules, link) {
+		wl_list_remove(&r->link);
+		rule_pattern_clear(&r->exe);
+		free(r);
+	}
+	wl_list_init(&rules);
 	rule_len = 0;
 
 	permission_cache_clear();

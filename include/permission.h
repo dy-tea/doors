@@ -10,7 +10,6 @@
 #include <sys/types.h>
 #include <wayland-server-core.h>
 
-#define MAX_PERMISSION_RULES 64
 #define MAX_PERMISSION_REMEMBER 64
 #define PERM_TOKEN_LEN 8
 #define PERM_ASK_TIMEOUT_MS 15000

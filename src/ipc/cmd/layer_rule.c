@@ -54,11 +54,6 @@ static bool layer_rule_apply_flag(ipc_args_t *a, layer_rule_t *r, const char *ar
 }
 
 static void layer_rule_add(ipc_args_t *a) {
-	if (layer_rule_count() >= MAX_LAYER_RULES) {
-		ipc_fail(a, "Too many layer rules, the limit is %d\n", MAX_LAYER_RULES);
-		return;
-	}
-
 	layer_rule_t *r = make_layer_rule();
 	if (!r) {
 		ipc_fail(a, "Failed to create layer rule\n");

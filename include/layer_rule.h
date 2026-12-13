@@ -8,8 +8,6 @@
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 
-#define MAX_LAYER_RULES 64
-
 typedef enum {
 	LAYER_RULE_NONE = 0,
 	LAYER_RULE_BLUR = 1 << 0,

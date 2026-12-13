@@ -134,11 +134,6 @@ static void permission_add(ipc_args_t *a, const char *subject) {
 		return;
 	}
 
-	if (permission_rule_count() + n > MAX_PERMISSION_RULES) {
-		ipc_fail(a, "Too many permission rules, the limit is %d\n", MAX_PERMISSION_RULES);
-		return;
-	}
-
 	if (a->dry_run) {
 		ipc_okf(a, "%zu permission rule%s would be added\n", n, n == 1 ? "" : "s");
 		return;

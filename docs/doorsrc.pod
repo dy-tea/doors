@@ -109,8 +109,8 @@ C<doorsctl output>; see L<doorsctl(1)>.
 =head1 WINDOW RULES
 
 Window rules control how specific applications are managed when they open.
-They are added from I<doorsrc> with C<doorsctl rule -a>. At most 128 rules
-may be defined at once. Rules are appended and the last matching rule wins.
+They are added from I<doorsrc> with C<doorsctl rule -a>. Rules are appended
+and the last matching rule wins.
 
     doorsctl rule -a dev.zed.Zed desktop=I follow=off
     doorsctl rule -a firefox desktop=II state=floating

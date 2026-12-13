@@ -286,12 +286,6 @@ static void rule_add(ipc_args_t *a) {
 	r->consequence.has = RULE_TYPE_FOLLOW | RULE_TYPE_FOCUS | RULE_TYPE_MANAGE;
 	r->consequence.flags = RULE_TYPE_FOLLOW | RULE_TYPE_FOCUS | RULE_TYPE_MANAGE;
 
-	if (rule_count() >= MAX_RULES) {
-		free_rule(r);
-		ipc_fail(a, "Too many rules, the limit is %d\n", MAX_RULES);
-		return;
-	}
-
 	bool have_app_id = false;
 	char errbuf[256] = {0};
 
