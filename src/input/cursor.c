@@ -417,6 +417,11 @@ static void process_cursor_move(void) {
 	view->node->client->floating_rectangle.x = (int)x;
 	view->node->client->floating_rectangle.y = (int)y;
 
+	// the toplevel changes owner while the drag crosses an output edge
+	const struct wlr_box *rect = &view->node->client->floating_rectangle;
+	float_node_follow_point(view->node, (double)rect->x + (double)rect->width / 2.0,
+		(double)rect->y + (double)rect->height / 2.0);
+
 	if (view->scene_tree) {
 		struct wlr_scene_node *stn = &view->scene_tree->node;
 		if (stn->x != x || stn->y != y) {

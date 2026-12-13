@@ -5,11 +5,14 @@
 #include "layout/floating.h"
 #include "layout/layout.h"
 #include "output/output.h"
+#include "protocol/workspace.h"
 #include "protocol/xdg_toplevel.h"
 #include "protocol/xwayland.h"
+#include "server.h"
 #include "settings.h"
 #include "transaction.h"
 #include "tree.h"
+#include "tree_focus.h"
 #include "types.h"
 #include <stdlib.h>
 #include <wlr/types/wlr_scene.h>
@@ -238,6 +241,38 @@ void float_node_clamp(output_t *m, desktop_t *d, node_t *n) {
 		size.height = available.height;
 
 	float_node_set_rect(n, cascade_rect(available, size, 0));
+}
+
+bool float_node_follow_point(node_t *n, const double x, const double y) {
+	if (n == NULL || n->client == NULL || !IS_FLOATING(n->client))
+		return false;
+
+	output_t *m = output_at(x, y);
+	if (m == NULL || m == n->output)
+		return false;
+
+	desktop_t *d = m->desk;
+	if (d == NULL && !wl_list_empty(&m->desk_list))
+		d = wl_container_of(m->desk_list.next, d, link);
+	if (d == NULL)
+		return false;
+
+	desktop_t *old_desk = n->desktop;
+
+	n->output = m;
+	n->desktop = d;
+
+	if (old_desk != NULL && old_desk != d && old_desk->focus == n)
+		old_desk->focus = old_desk->root != NULL ? first_extrema(old_desk->root) : NULL;
+
+	server.focus_from_click = true;
+	focus_node(m, d, n);
+
+	node_set_dirty(n);
+	workspace_update_visibility(m, d);
+
+	wlr_log(WLR_DEBUG, "Node %u belongs to output %s and desktop %s", n->id, m->name, d->name);
+	return true;
 }
 
 // `announce` is false for windows that were never announced to ipc subscribers yet

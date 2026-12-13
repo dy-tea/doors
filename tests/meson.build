@@ -72,6 +72,15 @@ foreach name, source : test_programs
 	test(name, prog)
 endforeach
 
+multimon_test = executable(
+	'test-multimon',
+	'test_multimon.c',
+	include_directories: test_includes,
+	link_with: doors_core,
+	dependencies: libs + [wl_protos_dep, dependency('wayland-client')],
+)
+test('multimon', multimon_test, timeout: 120)
+
 test_plugin_loader = executable(
 	'test-plugin-loader',
 	'test_plugin_loader.c',

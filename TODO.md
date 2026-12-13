@@ -14,7 +14,7 @@
 - Tiled layout with many toplevels is buggy (adding or removing toplevels causes borders to not be the correct size temporarily, toplevels get clipped to a very small size temporarily)
 
 # Misc
-- Multimon is barely tested
+- Multimon: focus, send and fullscreen have a two-output test, otherwise barely tested
 
 # Plugins
 - Add a way to do server side decorations

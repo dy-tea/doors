@@ -28,6 +28,10 @@ struct wlr_box float_frame_apply_limits(const node_t *n, struct wlr_box frame);
 // pulls a floating toplevel back into view when it is left outside of its output
 void float_node_clamp(output_t *m, desktop_t *d, node_t *n);
 
+// gives a floating toplevel to the output that holds the point, and to the active
+// desktop of that output; false when the output does not change
+bool float_node_follow_point(node_t *n, double x, double y);
+
 // clears the output of every toplevel of a desktop
 void desktop_clear_output(const desktop_t *d, output_t *m);
 
