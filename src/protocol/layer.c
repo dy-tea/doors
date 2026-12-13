@@ -280,6 +280,12 @@ static void layer_surface_commit(struct wl_listener *listener, void *data) {
 
 	bool needs_arrange = false;
 	const enum zwlr_layer_shell_v1_layer effective_layer = layer_effective_layer(layer);
+
+	if (layer_surface->current.committed & (WLR_LAYER_SURFACE_V1_STATE_DESIRED_SIZE |
+		WLR_LAYER_SURFACE_V1_STATE_ANCHOR | WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_ZONE |
+		WLR_LAYER_SURFACE_V1_STATE_MARGIN | WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_EDGE))
+		needs_arrange = true;
+
 	if (layer->layer != effective_layer) {
 		wl_list_remove(&layer->link);
 		wl_list_insert(&layer->output->layers[effective_layer], &layer->link);
