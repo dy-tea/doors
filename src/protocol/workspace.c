@@ -1,5 +1,6 @@
 #include "animation.h"
 #include "client.h"
+#include "desktop_rule.h"
 #include "dim.h"
 #include "ipc/ipc.h"
 #include "layout/layout.h"
@@ -203,7 +204,9 @@ void desktop_init(desktop_t *d, output_t *output, const char *name) {
 
 	if (wl_list_empty(&output->desk_list))
 		output->desk = d;
+
 	wl_list_insert(output->desk_list.prev, &d->link);
+	desktop_rule_apply(d, false);
 }
 
 void workspace_handle_destroy(desktop_t *desk) {
@@ -950,6 +953,7 @@ desktop_t *desktop_special_get(output_t *m, const char *name) {
 	desktop_init(d, m, full);
 	d->special = true;
 	layout_set(d, LAYOUT_FLOATING);
+	desktop_rule_apply(d, false);
 	workspace_create_desktop(d->name);
 
 	wlr_log(WLR_INFO, "Created special desktop %s on %s", d->name, m->name);

@@ -46,12 +46,13 @@ Note that a running doors compositor is required for commands to function.
 =head1 COMMANDS
 
 I<command> is one of the top-level commands, which include: L</"bezier">,
-L</"commands">, L</"config">, L</"decoration">, L</"desktop">, L</"env">, L</"focus">,
-L</"globalshortcuts">, L</"hotkey">, L</"input">, L</"layer_rule">,
-L</"layout">, L</"node">, L</"output">, L</"permission">, L</"plugin">,
-L</"query">, L</"quit">, L</"resize">, L</"rule">, L</"scratchpad">,
-L</"seat">, L</"send">, L</"sessions">, L</"spring">,
-L</"subscribe">, L</"swap">, L</"toggle">, L</"tree"> and L</"wm">.
+L</"commands">, L</"config">, L</"decoration">, L</"desktop">,
+L</"desktop_rule">, L</"env">, L</"focus">, L</"globalshortcuts">, L</"hotkey">,
+L</"input">, L</"layer_rule">, L</"layout">, L</"node">, L</"output">,
+L</"permission">, L</"plugin">, L</"query">, L</"quit">, L</"resize">,
+L</"rule">, L</"scratchpad">, L</"seat">, L</"send">, L</"sessions">,
+L</"spring">, L</"subscribe">, L</"swap">, L</"toggle">, L</"tree"> and
+L</"wm">.
 
 =over 4
 
@@ -1026,6 +1027,24 @@ C<doorsctl desktop -m|--to-monitor I<monitor>>
 Move desktop to monitor.
 
 =back
+
+=item desktop_rule
+
+C<doorsctl desktop_rule -a|--add I<name> [layout=I<layout>] [window_gap=I<px>]>
+
+C<doorsctl desktop_rule -r|--remove I<index>>
+
+C<doorsctl desktop_rule -l|--list>
+
+Manage desktop rules. A rule matches the full name of a desktop, including
+C<special:>I<name>, and accepts the C<exact:>, C<glob:> and C<regex:> prefixes
+and the C<i:> caseless prefix.
+
+Rules are appended and the last matching rule wins. C<layout> sets the layout
+of the desktop and C<window_gap> sets its window gap. A rule applies when a
+desktop is created, when it is renamed, and when the rule is added. A manual
+layout change lasts until the desktop matches a rule again. While a rule sets
+C<window_gap>, the C<window_gap> setting does not change that desktop.
 
 =item env
 

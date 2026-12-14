@@ -2,6 +2,7 @@
 #include "client.h"
 #include "config_internal.h"
 #include "decoration.h"
+#include "desktop_rule.h"
 #include "dim.h"
 #include "effects/effects.h"
 #include "input/keyboard.h"
@@ -50,8 +51,12 @@ static void on_window_gap(void) {
 	output_t *m;
 	wl_list_for_each(m, &mon_list, link) {
 		desktop_t *d;
-		wl_list_for_each(d, &m->desk_list, link)
+		wl_list_for_each(d, &m->desk_list, link) {
+			int gap;
+			if (desktop_rule_window_gap(d->name, &gap))
+				continue;
 			d->window_gap = settings.window_gap;
+		}
 	}
 }
 

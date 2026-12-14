@@ -3,6 +3,7 @@
 #include "bezier.h"
 #include "config.h"
 #include "decoration.h"
+#include "desktop_rule.h"
 #include "effects/effects.h"
 #include "input/cursor.h"
 #include "input/input.h"
@@ -175,6 +176,7 @@ void server_init(void) {
 	wl_list_init(&orphan_desk_list);
 	wl_list_init(&server.views);
 
+	desktop_rule_init();
 	output_mgmt_init();
 	output_init();
 
@@ -457,6 +459,7 @@ void server_fini(void) {
 	permission_fini();
 	rule_fini();
 	layer_rule_fini();
+	desktop_rule_fini();
 	output_config_fini();
 
 	global_shortcuts_fini();

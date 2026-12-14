@@ -15,6 +15,7 @@ void ipc_cmd_actions(ipc_args_t *a);
 void ipc_cmd_config(ipc_args_t *a);
 void ipc_cmd_decoration(ipc_args_t *a);
 void ipc_cmd_desktop(ipc_args_t *a);
+void ipc_cmd_desktop_rule(ipc_args_t *a);
 void ipc_cmd_env(ipc_args_t *a);
 void ipc_cmd_globalshortcuts(ipc_args_t *a);
 void ipc_cmd_hotkey(ipc_args_t *a);
@@ -40,6 +41,7 @@ void ipc_cmd_wm(ipc_args_t *a);
 
 extern const ipc_sub_t config_subs[];
 extern const ipc_sub_t desktop_subs[];
+extern const ipc_sub_t desktop_rule_subs[];
 extern const ipc_sub_t env_subs[];
 extern const ipc_sub_t hotkey_subs[];
 extern const ipc_sub_t node_subs[];

@@ -49,6 +49,7 @@ test_programs = {
 	'diagnostics': 'test_diagnostics.c',
 	'tabs': 'test_tabs.c',
 	'rule-match': 'test_rule_match.c',
+	'desktop-rule': 'test_desktop_rule.c',
 }
 
 docs_usage_test = executable(

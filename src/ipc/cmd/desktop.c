@@ -1,3 +1,4 @@
+#include "desktop_rule.h"
 #include "input/keyboard.h"
 #include "ipc/args.h"
 #include "ipc/helpers.h"
@@ -177,6 +178,7 @@ static void desk_rename(ipc_args_t *a) {
 	if (!ipc_str(a, "name", desk->name, SMALEN))
 		return;
 
+	desktop_rule_apply(desk, true);
 	ipc_put_status(SUB_MASK_DESKTOP_CHANGE, "desktop_change[%s]\n", desk->name);
 	transaction_commit_dirty();
 	ipc_ok(a, "renamed\n");

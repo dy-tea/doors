@@ -1,3 +1,4 @@
+#include "desktop_rule.h"
 #include "effects/effects.h"
 #include "ipc/args.h"
 #include "ipc/helpers.h"
@@ -470,6 +471,7 @@ static void out_desktops(ipc_args_t *a) {
 		if (d) {
 			snprintf(d->name, SMALEN, "%s", name);
 			d->name[SMALEN - 1] = '\0';
+			desktop_rule_apply(d, false);
 			workspace_create_desktop(d->name);
 			d = d->link.next == &mon->desk_list ? NULL : wl_container_of(d->link.next, d, link);
 		} else {
