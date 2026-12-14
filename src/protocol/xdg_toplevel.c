@@ -48,6 +48,7 @@ static const view_impl_t xdg_view_impl = {
 	.close = xdg_view_impl_close,
 	.set_decorations = xdg_view_impl_set_decorations,
 	.configure = xdg_view_impl_configure,
+	.resize_on_commit = true,
 };
 
 static uint32_t xdg_toplevel_wm_capabilities(void) {
@@ -622,12 +623,17 @@ void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 		if (new_size) {
 			// update stored geometry
 			memcpy(&toplevel->view.geometry, new_geo, sizeof(struct wlr_box));
+			view_drag_resize_commit(&toplevel->view, wl_list_empty(&xdg_surface->configure_list));
 
 			if (toplevel->view.client) {
 				client_t *c = toplevel->view.client;
 
+				const bool stale = !wl_list_empty(&xdg_surface->configure_list) ||
+					toplevel->view.drag_resize.active || (server.cursor_mode == CURSOR_RESIZE &&
+					server.grabbed_view == &toplevel->view);
+
 				if (c->state == STATE_FLOATING) {
-					if (c->floating_rectangle.width > 0) {
+					if (!stale && c->floating_rectangle.width > 0) {
 						const decoration_insets_t insets = decoration_insets_for(&toplevel->view);
 						const int frame_w = toplevel->view.geometry.width + insets.left + insets.right;
 						const int frame_h = toplevel->view.geometry.height + insets.top + insets.bottom;

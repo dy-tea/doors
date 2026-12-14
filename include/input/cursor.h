@@ -7,6 +7,8 @@
 
 struct seat_t;
 
+// draw a floating window being resized at the size its client has committed.
+void view_drag_resize_commit(view_t *view, bool settled);
 void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges);
 
 // begin an interactive move, resize or tiling drag on the window under the cursor

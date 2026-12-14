@@ -442,6 +442,76 @@ static void process_cursor_move(void) {
 	}
 }
 
+// draw a floating window and everything around it at the given frame
+static void apply_floating_frame(view_t *view, const struct wlr_box frame) {
+	client_t *c = view->node->client;
+	c->floating_rectangle = frame;
+
+	if (view->scene_tree) {
+		struct wlr_scene_node *stn = &view->scene_tree->node;
+		if (stn->x != frame.x || stn->y != frame.y) {
+			wlr_scene_node_set_position(stn, frame.x, frame.y);
+			if (view->node->output)
+				effects_dirty_corner_masks(view->node->output);
+		}
+	}
+
+	c->content_rectangle = view_content_rectangle(view, c->floating_rectangle);
+
+	// update borders
+	const unsigned int bw = (unsigned int)node_border_width(view->node);
+	if (bw != 0) {
+		const struct wlr_box geo = {
+			0,
+			0,
+			frame.width,
+			frame.height
+		};
+		update_borders(view->border_tree, view->border_rects, geo, bw, 0, 0);
+		update_border_colors(c);
+		if (c->border_radius > 0.0f && view->rounded) {
+			rounded_mark_border_size(view->rounded, frame.width, frame.height, (int)bw,
+				view->node->output ? view->node->output->wlr_output->scale : 1.0f);
+		}
+	}
+
+	view_center_and_clip_surface(view);
+}
+
+void view_drag_resize_commit(view_t *view, const bool settled) {
+	if (!view->drag_resize.active)
+		return;
+
+	client_t *c = view->node ? view->node->client : NULL;
+	const struct wlr_box applied = view->drag_resize.applied;
+	// something else moved or resized the window since, so the drag is history
+	if (!c || c->state != STATE_FLOATING || !wlr_box_equal(&c->floating_rectangle, &applied)) {
+		view->drag_resize.active = false;
+		return;
+	}
+
+	const decoration_insets_t insets = decoration_insets_for(view);
+	const struct wlr_box target = view->drag_resize.target;
+	struct wlr_box frame = {
+		.x = target.x,
+		.y = target.y,
+		.width = view->geometry.width + insets.left + insets.right,
+		.height = view->geometry.height + insets.top + insets.bottom,
+	};
+	// the edge opposite the dragged one stays where it is
+	if (view->drag_resize.edges & WLR_EDGE_LEFT)
+		frame.x = target.x + target.width - frame.width;
+	if (view->drag_resize.edges & WLR_EDGE_TOP)
+		frame.y = target.y + target.height - frame.height;
+
+	if (!wlr_box_equal(&frame, &applied))
+		apply_floating_frame(view, frame);
+	view->drag_resize.applied = frame;
+
+	if (settled && !(server.cursor_mode == CURSOR_RESIZE && server.grabbed_view == view))
+		view->drag_resize.active = false;
+}
+
 static void process_cursor_resize(void) {
 	// handle tiled mode resize
 	if (server.tiled_resize.node) {
@@ -513,42 +583,26 @@ static void process_cursor_resize(void) {
 	new_width = frame.width;
 	new_height = frame.height;
 
-	c->floating_rectangle.x = new_left;
-	c->floating_rectangle.y = new_top;
-	c->floating_rectangle.width = new_width;
-	c->floating_rectangle.height = new_height;
+	// frame, shadow and blur must not run ahead of client draw
+	if (view->impl->resize_on_commit) {
+		if (!view->drag_resize.active)
+			view->drag_resize.applied = c->floating_rectangle;
+		view->drag_resize.active = true;
+		view->drag_resize.edges = server.resize_edges;
+		view->drag_resize.target = frame;
 
-	if (view->scene_tree) {
-		struct wlr_scene_node *stn = &view->scene_tree->node;
-		if (stn->x != new_left || stn->y != new_top) {
-			wlr_scene_node_set_position(stn, new_left, new_top);
-			if (view->node->output)
-				effects_dirty_corner_masks(view->node->output);
-		}
+		struct wlr_box content = view_content_rectangle(view, frame);
+		content.x = frame.x;
+		content.y = frame.y;
+		view_configure(view, content);
+		return;
 	}
 
-	struct wlr_box content = view_content_rectangle(view, c->floating_rectangle);
-	c->content_rectangle = content;
-	content.x = new_left;
-	content.y = new_top;
+	apply_floating_frame(view, frame);
+	struct wlr_box content = c->content_rectangle;
+	content.x = frame.x;
+	content.y = frame.y;
 	view_configure(view, content);
-
-	// update borders
-	const unsigned int bw = (unsigned int)node_border_width(view->node);
-	if (bw != 0) {
-		const struct wlr_box geo = {
-			0,
-			0,
-			new_width,
-			new_height
-		};
-		update_borders(view->border_tree, view->border_rects, geo, bw, 0, 0);
-		update_border_colors(c);
-		if (c->border_radius > 0.0f && view->rounded) {
-			rounded_mark_border_size(view->rounded, new_width, new_height, (int)bw,
-				view->node && view->node->output ? view->node->output->wlr_output->scale : 1.0f);
-		}
-	}
 }
 
 static void process_cursor_motion(const uint32_t time, double dx, double dy, double dx_unaccel,
@@ -691,6 +745,7 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges) {
 	server.grabbed_view = view;
 	server.cursor_mode = mode;
+	view->drag_resize.active = false;
 
 	// clear tiled resize state
 	server.tiled_resize.node = NULL;
@@ -741,10 +796,14 @@ void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges)
 			// floating resize
 			double border_x = server.cursor->x;
 			double border_y = server.cursor->y;
-			if (edges & WLR_EDGE_RIGHT)
+			if (edges & WLR_EDGE_LEFT)
+				border_x = view->node->client->floating_rectangle.x;
+			else if (edges & WLR_EDGE_RIGHT)
 				border_x = view->node->client->floating_rectangle.x +
 					view->node->client->floating_rectangle.width;
-			if (edges & WLR_EDGE_BOTTOM)
+			if (edges & WLR_EDGE_TOP)
+				border_y = view->node->client->floating_rectangle.y;
+			else if (edges & WLR_EDGE_BOTTOM)
 				border_y = view->node->client->floating_rectangle.y +
 					view->node->client->floating_rectangle.height;
 

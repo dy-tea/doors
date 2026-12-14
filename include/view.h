@@ -59,6 +59,13 @@ struct view_t {
 	// -1 = start, 0 = center, 1 = end
 	int content_anchor_x, content_anchor_y;
 
+	// interactive resize of floating window
+	struct {
+		bool active;
+		uint32_t edges;
+		struct wlr_box target, applied;
+	} drag_resize;
+
 	bool mapped, configured, wants_fade;
 	int max_render_time;
 
@@ -79,6 +86,7 @@ typedef struct view_impl_t {
 	void (*close)(view_t *view);
 	void (*set_decorations)(view_t *view);
 	void (*configure)(view_t *view, struct wlr_box rect);
+	bool resize_on_commit;
 } view_impl_t;
 
 xdg_toplevel_t *view_to_xdg(view_t *view);
