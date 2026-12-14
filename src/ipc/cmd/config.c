@@ -113,21 +113,11 @@ static void on_enable_maximize(void) {
 }
 
 static void on_opacity(void) {
-	output_t *m;
-	wl_list_for_each(m, &mon_list, link) {
-		desktop_t *d = m->desk;
-		while (d) {
-			if (d->root) {
-				FOR_EACH_LEAF(n, d->root) {
-					if (n->client && n->client->view && !animation_is_opacity_fading(n->client->view)) {
-						surface_set_opacity(&n->client->view->scene_tree->node, client_effective_opacity(n->client));
-					}
-				}
-			}
-			if (d->link.next == &m->desk_list)
-				break;
-			d = wl_container_of(d->link.next, d, link);
-		}
+	view_t *view;
+	wl_list_for_each(view, &server.views, link) {
+		client_t *c = view->node ? view->node->client : NULL;
+		if (c && view->scene_tree && !animation_is_opacity_fading(view))
+			surface_set_opacity(&view->scene_tree->node, client_effective_opacity(c));
 	}
 }
 
