@@ -781,6 +781,14 @@ static bool gles2_ensure_buffer(struct wlr_buffer **buf, uint64_t native[2], int
 		wlr_buffer_drop(new_buf);
 		return false;
 	}
+	// a fresh texture defaults to mipmap filtering and samples black without one.
+	// wlroots only sets this on textures it draws itself, which this may never be
+	glBindTexture(attribs.target, attribs.tex);
+	glTexParameteri(attribs.target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(attribs.target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(attribs.target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(attribs.target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glBindTexture(attribs.target, 0);
 	wlr_texture_destroy(tex);
 
 	wlr_buffer_lock(new_buf);
