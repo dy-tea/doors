@@ -327,6 +327,8 @@ void view_create_foreign_toplevels(view_t *view, const char *app_id, const char 
 
 		if (app_id)
 			wlr_foreign_toplevel_handle_v1_set_app_id(view->foreign_toplevel, app_id);
+		if (title)
+			wlr_foreign_toplevel_handle_v1_set_title(view->foreign_toplevel, title);
 	}
 }
 
