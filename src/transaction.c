@@ -159,27 +159,23 @@ static void transaction_add_node(transaction_t *txn, node_t *node, bool server_r
 	wl_list_insert(&txn->instructions, &instruction->link);
 }
 
-static bool node_in_manual_resize(const node_t *node) {
-	if (server.tiled_resize.node == NULL || node == NULL || node->desktop == NULL)
+static bool node_in_interactive_resize(const node_t *node) {
+	const node_t *dragged = server.tiled_resize.node;
+	if (dragged == NULL || node == NULL || node->desktop == NULL)
 		return false;
-	if (node->desktop != server.tiled_resize.node->desktop)
+	if (node->desktop != dragged->desktop)
 		return false;
-	if (node->client == NULL || !IS_TILED(node->client))
-		return false;
-	return node->pending.rectangle.width > 0 && node->pending.rectangle.height > 0;
+	return node->client != NULL && IS_TILED(node->client);
 }
 
 static void copy_node_current_state(node_t *node, transaction_inst_t *instruction) {
 	if (!node || !instruction)
 		return;
 
-	const bool manual_resize = node_in_manual_resize(node);
-
-	node->current.rectangle = manual_resize ? node->pending.rectangle : instruction->rectangle;
-	node->current.split_ratio = manual_resize ? node->pending.split_ratio : instruction->split_ratio;
-	node->current.split_type = manual_resize ? node->pending.split_type :
-		(split_type_t)instruction->split_type;
-	node->current.hidden = manual_resize ? node->pending.hidden : instruction->hidden;
+	node->current.rectangle = instruction->rectangle;
+	node->current.split_ratio = instruction->split_ratio;
+	node->current.split_type = (split_type_t)instruction->split_type;
+	node->current.hidden = instruction->hidden;
 	node->rectangle = node->current.rectangle;
 	node->split_ratio = node->current.split_ratio;
 	node->split_type = node->current.split_type;
@@ -195,8 +191,7 @@ static void copy_node_current_state(node_t *node, transaction_inst_t *instructio
 	}
 
 	node->client->state = instruction->state;
-	node->client->tiled_rectangle = manual_resize ? node->client->arranged_rectangle :
-		instruction->tiled_rectangle;
+	node->client->tiled_rectangle = instruction->tiled_rectangle;
 	node->client->floating_rectangle = instruction->floating_rectangle;
 	node->client->committed_tiled_rectangle = node->client->tiled_rectangle;
 	instruction->applied = true;
@@ -224,7 +219,9 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 	if (!view_is_ready(view))
 		return;
 
-	const bool manual_resize = node_in_manual_resize(node);
+	const bool interactive = node_in_interactive_resize(node);
+	if (interactive)
+		animation_cancel_node(node);
 
 	struct wlr_box *rect;
 	if (instruction->state == STATE_FULLSCREEN) {
@@ -236,8 +233,6 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 			return;
 	} else if (instruction->state == STATE_FLOATING)
 		rect = &instruction->floating_rectangle;
-	else if (manual_resize)
-		rect = &node->client->arranged_rectangle;
 	else
 		rect = &instruction->tiled_rectangle;
 
@@ -306,7 +301,7 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 		effects_dirty_corner_masks(node->output);
 
 	bool snapshot_resize = false;
-	if (!manual_resize && node->client->view && instruction->previous_tiled_rectangle.width > 0 &&
+	if (!interactive && node->client->view && instruction->previous_tiled_rectangle.width > 0 &&
 			instruction->previous_tiled_rectangle.height > 0 &&
 			(instruction->previous_tiled_rectangle.width != rect->width ||
 			instruction->previous_tiled_rectangle.height != rect->height)) {
@@ -333,8 +328,7 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 			node->client->view->wants_fade = false;
 			wlr_scene_node_set_position(&scene_tree->node, rect->x, rect->y);
 			animation_fade_in(node->client->view);
-		} else if (manual_resize) {
-			animation_cancel_node(node);
+		} else if (interactive) {
 			wlr_scene_node_set_position(&scene_tree->node, rect->x, rect->y);
 		} else if (instruction->previous_tiled_rectangle.width > 0 &&
 				instruction->previous_tiled_rectangle.height > 0) {
@@ -472,9 +466,6 @@ static bool should_configure(node_t *node, transaction_inst_t *instruction) {
 		wlr_log(WLR_DEBUG, "Node %u is a new window and needs a configure", node->id);
 		return true;
 	}
-
-	if (node_in_manual_resize(node))
-		return false;
 
 	// determine target size based on state
 	struct wlr_box target_rect;
@@ -616,16 +607,19 @@ static void transaction_commit(transaction_t *txn) {
 				instruction->require_geometry_match = has_stable_frame && node->client->flags.shown &&
 					node->client->view->configured;
 
-				// wait for all mapped toplevels to respond
-				instruction->waiting = true;
-				txn->num_waiting++;
+				// pointer resize applies immediately
+				const bool interactive = node_in_interactive_resize(node);
+				instruction->waiting = !interactive;
+				if (instruction->waiting)
+					txn->num_waiting++;
 
 				num_configures++;
 
 				wlr_log(WLR_DEBUG, "Sent configure to node %u: serial=%u size=(%dx%d) waiting=%d", node->id,
 					instruction->serial, rect->width, rect->height, instruction->waiting);
 
-				view_save_buffer(node->client->view);
+				if (!interactive)
+					view_save_buffer(node->client->view);
 				view_send_frame_done(node->client->view);
 			}
 		}

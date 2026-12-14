@@ -6,8 +6,39 @@
 #include "tree.h"
 #include "tree_focus.h"
 #include "types.h"
+#include "view.h"
+
+// side of slot kept by leaf when split tree changes
+static int leaf_split_side(const node_t *leaf, const split_type_t type) {
+	const node_t *child = leaf;
+
+	for (const node_t *p = leaf->parent; p != NULL; child = p, p = p->parent) {
+		if (p->split_type == type)
+			return p->first_child == child ? -1 : 1;
+	}
+
+	return 0;
+}
+
+static void tiled_set_anchors(desktop_t *d) {
+	if (d == NULL || d->root == NULL)
+		return;
+
+	FOR_EACH_LEAF(n, d->root) {
+		if (n->client == NULL || n->client->view == NULL || !IS_TILED(n->client))
+			continue;
+
+		// pseudo tile keeps its own size and stays centered in the slot
+		const bool pin = n->client->state != STATE_PSEUDO_TILED;
+
+		n->client->view->content_anchor_x = pin ? leaf_split_side(n, TYPE_VERTICAL) : 0;
+		n->client->view->content_anchor_y = pin ? leaf_split_side(n, TYPE_HORIZONTAL) : 0;
+	}
+}
 
 static void tiled_arrange(output_t *m, desktop_t *d, struct wlr_box available) {
+	tiled_set_anchors(d);
+
 	const int wg = compute_window_gap(d);
 	available.x += wg;
 	available.y += wg;

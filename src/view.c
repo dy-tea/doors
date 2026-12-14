@@ -618,12 +618,11 @@ void view_center_and_clip_surface(view_t *view) {
 	};
 
 	if (tiled && container_rect) {
-		if (!server.tiled_resize.node) {
-			if (view->geometry.width == content_rect.width)
-				view->content_anchor_x = 0;
-			if (view->geometry.height == content_rect.height)
-				view->content_anchor_y = 0;
-		}
+		// filled slot needs no anchor
+		if (view->geometry.width == content_rect.width)
+			view->content_anchor_x = 0;
+		if (view->geometry.height == content_rect.height)
+			view->content_anchor_y = 0;
 	} else {
 		view->content_anchor_x = 0;
 		view->content_anchor_y = 0;

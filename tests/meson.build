@@ -41,6 +41,7 @@ test_programs = {
 	'ipc-dry-run': 'test_ipc_dry_run.c',
 	'layer-rule': 'test_layer_rule.c',
 	'size-limits': 'test_size_limits.c',
+	'tiled-resize-anchor': 'test_tiled_resize_anchor.c',
 	'special-desktop': 'test_special_desktop.c',
 	'snap': 'test_snap.c',
 	'permission': 'test_permission.c',

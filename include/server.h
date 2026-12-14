@@ -216,6 +216,7 @@ typedef struct server_t {
 		node_t *parent_horizontal;
 		double initial_ratio_v, initial_ratio_h;
 		double initial_width, initial_height;
+		int fence_v, fence_h;
 	} tiled_resize;
 
 	// tiling drag state

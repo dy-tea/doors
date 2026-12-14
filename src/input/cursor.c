@@ -64,29 +64,18 @@ static uint32_t get_time_ms(void) {
 	return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
 }
 
-static void clear_resize_anchors(desktop_t *d);
-
 static void reset_cursor_mode(void) {
 	if (server.tiled_resize.node) {
 		const node_t *node = server.tiled_resize.node;
 		output_t *m = node->output;
 		desktop_t *d = node->desktop;
 
-		clear_resize_anchors(d);
 		server.tiled_resize.node = NULL;
 		server.tiled_resize.parent_vertical = NULL;
 		server.tiled_resize.parent_horizontal = NULL;
 
 		if (m && d)
 			arrange(m, d, true);
-
-		if (d) {
-			FOR_EACH_LEAF(n, d->root) {
-				if (!n->client || !n->client->view || !IS_TILED(n->client))
-					continue;
-				view_center_and_clip_surface(n->client->view);
-			}
-		}
 	}
 
 	server.cursor_mode = CURSOR_PASSTHROUGH;
@@ -94,8 +83,6 @@ static void reset_cursor_mode(void) {
 	server.tiled_resize.node = NULL;
 	server.tiled_resize.parent_vertical = NULL;
 	server.tiled_resize.parent_horizontal = NULL;
-	server.tiled_resize.initial_width = 0;
-	server.tiled_resize.initial_height = 0;
 }
 
 void *desktop_type_at(const double lx, const double ly, struct wlr_surface **surface, double *sx,
@@ -150,6 +137,74 @@ static node_t *find_horizontal_ancestor(node_t *node) {
 	return p;
 }
 
+static void tiled_ratio_bounds(const node_t *parent, const double total, double *lo, double *hi) {
+	double min_ratio = RESIZE_RATIO_MIN;
+	double max_ratio = RESIZE_RATIO_MAX;
+
+	if (parent != NULL && total > 0.0) {
+		const bool horiz = parent->split_type == TYPE_HORIZONTAL;
+		const double first_min = settings.respect_tiled_min_size &&
+			parent->first_child ? (double)(horiz ? parent->first_child->constraints.min_height :
+			parent->first_child->constraints.min_width) : 0.0;
+		const double second_min = settings.respect_tiled_min_size &&
+			parent->second_child ? (double)(horiz ? parent->second_child->constraints.min_height :
+			parent->second_child->constraints.min_width) : 0.0;
+
+		if (first_min + second_min <= total) {
+			const double first_ratio = first_min / total;
+			const double second_ratio = 1.0 - second_min / total;
+			if (first_ratio > min_ratio)
+				min_ratio = first_ratio;
+			if (second_ratio < max_ratio)
+				max_ratio = second_ratio;
+		} else {
+			min_ratio = 0.5;
+			max_ratio = 0.5;
+		}
+	}
+
+	if (min_ratio > max_ratio) {
+		min_ratio = 0.5;
+		max_ratio = 0.5;
+	}
+
+	*lo = min_ratio;
+	*hi = max_ratio;
+}
+
+// keep ratio in the range allowed by min sizes
+static double tiled_clamp_ratio(const node_t *parent, const double total, double ratio) {
+	double lo, hi;
+	tiled_ratio_bounds(parent, total, &lo, &hi);
+	if (ratio < lo)
+		ratio = lo;
+	if (ratio > hi)
+		ratio = hi;
+	return ratio;
+}
+
+static void tiled_begin_axis(const node_t *parent, const node_t *node, double *ratio, double *extent,
+		int *fence) {
+	if (parent == NULL) {
+		*extent = 1.0;
+		*ratio = 0.5;
+		*fence = 0;
+		return;
+	}
+
+	const bool horiz = parent->split_type == TYPE_HORIZONTAL;
+	const output_t *m = node != NULL ? node->output : NULL;
+
+	*extent = horiz ? (double)parent->rectangle.height : (double)parent->rectangle.width;
+	if (*extent <= 0.0 && m != NULL)
+		*extent = horiz ? (double)m->usable_area.height : (double)m->usable_area.width;
+	if (*extent <= 0.0)
+		*extent = 1.0;
+
+	*ratio = tiled_clamp_ratio(parent, *extent, parent->split_ratio);
+	*fence = (int)(*ratio **extent);
+}
+
 static uint32_t get_tiled_resizable_edges(node_t *node) {
 	uint32_t edges = 0;
 
@@ -183,99 +238,21 @@ static uint32_t get_tiled_resizable_edges(node_t *node) {
 	return edges;
 }
 
-static void apply_leaf_positions(desktop_t *d) {
-	if (!d || !d->root)
-		return;
+// move fence of `parent` to ratio, return true if any movement happened
+static bool tiled_move_split(node_t *parent, const double initial_ratio, const double total,
+		const double delta, int *fence_out) {
+	if (parent == NULL || total <= 0.0)
+		return false;
 
-	FOR_EACH_LEAF(n, d->root) {
-		client_t *c = n->client;
-		if (!c || !c->view || !IS_TILED(c) || node_is_invisible(n))
-			continue;
+	const double ratio = tiled_clamp_ratio(parent, total, initial_ratio + delta / total);
 
-		struct wlr_box r = c->arranged_rectangle;
-		if (r.width < 1 || r.height < 1)
-			continue;
+	const int fence = (int)(ratio * total);
+	if (fence == *fence_out)
+		return false;
 
-		view_t *tl = c->view;
-		struct wlr_box content = view_content_rectangle(tl, r);
-		c->content_rectangle = content;
-		struct wlr_box configure_rect = content;
-		configure_rect.x = r.x;
-		configure_rect.y = r.y;
-
-		animation_cancel_node(n);
-		if (tl->saved_surface_tree)
-			view_remove_saved_buffer(tl);
-
-		struct wlr_scene_tree *st = client_get_scene_tree(c);
-		if (st && (st->node.x != r.x || st->node.y != r.y)) {
-			wlr_scene_node_set_position(&st->node, r.x, r.y);
-			if (n->output)
-				effects_dirty_corner_masks(n->output);
-		}
-
-		c->tiled_rectangle = r;
-		c->committed_tiled_rectangle = r;
-
-		const bool size_changed = configure_rect.width != tl->last_requested.width ||
-			configure_rect.height != tl->last_requested.height;
-		const bool pos_changed = r.x != tl->last_requested.x || r.y != tl->last_requested.y;
-
-		if (size_changed || (pos_changed && view_to_xwayland(tl))) {
-			view_configure(tl, configure_rect);
-			tl->last_requested = configure_rect;
-		}
-
-		view_center_and_clip_surface(tl);
-	}
-}
-
-// edge of a leaf's slot that doesn't move when ancestor is resized
-static int leaf_resize_anchor(node_t *leaf, node_t *ancestor) {
-	if (!ancestor)
-		return 0;
-
-	node_t *child = leaf;
-	while (child && child->parent != ancestor)
-		child = child->parent;
-
-	if (!child)
-		return 0;
-
-	return child == ancestor->first_child ? -1 : 1;
-}
-
-static void clear_resize_anchors(desktop_t *d) {
-	if (!d || !d->root)
-		return;
-
-	FOR_EACH_LEAF(n, d->root) {
-		if (!n->client || !n->client->view)
-			continue;
-		n->client->view->content_anchor_x = 0;
-		n->client->view->content_anchor_y = 0;
-	}
-}
-
-static void set_resize_anchors(desktop_t *d, node_t *v_ancestor, node_t *h_ancestor) {
-	if (!d || !d->root)
-		return;
-
-	FOR_EACH_LEAF(n, d->root) {
-		if (!n->client || !n->client->view || !IS_TILED(n->client))
-			continue;
-
-		client_t *c = n->client;
-
-		// only pin a window that already fills its slot
-		const bool fills_x = c->view->geometry.width <= 0 ||
-			c->view->geometry.width + 2 >= c->arranged_rectangle.width;
-		const bool fills_y = c->view->geometry.height <= 0 ||
-			c->view->geometry.height + 2 >= c->arranged_rectangle.height;
-
-		c->view->content_anchor_x = fills_x ? leaf_resize_anchor(n, v_ancestor) : 0;
-		c->view->content_anchor_y = fills_y ? leaf_resize_anchor(n, h_ancestor) : 0;
-	}
+	*fence_out = fence;
+	node_set_split_ratio(parent, ratio);
+	return true;
 }
 
 // process cursor motion for tiled window resizing
@@ -290,65 +267,27 @@ static void process_cursor_tiled_resize(void) {
 
 	// let the layout own the drag when it resizes something other than the split tree
 	if (layout_pointer_resize_update(node->output, d, node, server.cursor->x - server.grab_x)) {
-		arrange(node->output, d, false);
-		apply_leaf_positions(d);
+		arrange(node->output, d, true);
 		return;
 	}
 
-	// handle horizontal resizing
-	if (server.tiled_resize.parent_vertical &&
-			(server.resize_edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT))) {
-		node_t *parent = server.tiled_resize.parent_vertical;
+	const bool horiz = (server.resize_edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+	const bool vert = (server.resize_edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) != 0;
 
-		double total_width = server.tiled_resize.initial_width;
-		if (total_width <= 0)
-			total_width = 1.0;
+	bool moved = false;
+	if (horiz && tiled_move_split(server.tiled_resize.parent_vertical,
+		server.tiled_resize.initial_ratio_v, server.tiled_resize.initial_width,
+		server.cursor->x - server.grab_x, &server.tiled_resize.fence_v))
+		moved = true;
+	if (vert && tiled_move_split(server.tiled_resize.parent_horizontal,
+		server.tiled_resize.initial_ratio_h, server.tiled_resize.initial_height,
+		server.cursor->y - server.grab_y, &server.tiled_resize.fence_h))
+		moved = true;
 
-		// calculate delta from initial grab position
-		const double delta_x = server.cursor->x - server.grab_x;
+	if (!moved)
+		return;
 
-		// convert to ratio change
-		const double ratio_delta = delta_x / total_width;
-		double new_ratio = server.tiled_resize.initial_ratio_v + ratio_delta;
-
-		// clamp to valid range
-		if (new_ratio < RESIZE_RATIO_MIN)
-			new_ratio = RESIZE_RATIO_MIN;
-		if (new_ratio > RESIZE_RATIO_MAX)
-			new_ratio = RESIZE_RATIO_MAX;
-
-		node_set_split_ratio(parent, new_ratio);
-	}
-
-	// handle vertical resizing
-	if (server.tiled_resize.parent_horizontal &&
-			(server.resize_edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM))) {
-		node_t *parent = server.tiled_resize.parent_horizontal;
-		double total_height = server.tiled_resize.initial_height;
-		if (total_height <= 0)
-			total_height = 1.0;
-
-		// calculate delta from initial grab position
-		const double delta_y = server.cursor->y - server.grab_y;
-
-		// convert to ratio change
-		const double ratio_delta = delta_y / total_height;
-		double new_ratio = server.tiled_resize.initial_ratio_h + ratio_delta;
-
-		// clamp to valid range
-		if (new_ratio < RESIZE_RATIO_MIN)
-			new_ratio = RESIZE_RATIO_MIN;
-		if (new_ratio > RESIZE_RATIO_MAX)
-			new_ratio = RESIZE_RATIO_MAX;
-
-		node_set_split_ratio(parent, new_ratio);
-	}
-
-	// Use the proper layout function to recompute all positions
-	if (node->output && d) {
-		arrange(node->output, d, false);
-		apply_leaf_positions(d);
-	}
+	arrange(node->output, d, true);
 }
 
 static size_t collect_snap_targets(const node_t *skip, struct wlr_box *out, size_t cap) {
@@ -766,22 +705,15 @@ void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges)
 			server.tiled_resize.parent_vertical = find_vertical_ancestor(view->node);
 			server.tiled_resize.parent_horizontal = find_horizontal_ancestor(view->node);
 
-			// store initial ratios and split sizes
-			if (server.tiled_resize.parent_vertical) {
-				server.tiled_resize.initial_ratio_v = server.tiled_resize.parent_vertical->split_ratio;
-				server.tiled_resize.initial_width =
-					(double)server.tiled_resize.parent_vertical->rectangle.width;
-			}
+			if (server.tiled_resize.parent_vertical)
+				tiled_begin_axis(server.tiled_resize.parent_vertical, view->node,
+					&server.tiled_resize.initial_ratio_v, &server.tiled_resize.initial_width,
+					&server.tiled_resize.fence_v);
 
-			if (server.tiled_resize.parent_horizontal) {
-				server.tiled_resize.initial_ratio_h = server.tiled_resize.parent_horizontal->split_ratio;
-				server.tiled_resize.initial_height =
-					(double)server.tiled_resize.parent_horizontal->rectangle.height;
-			}
-
-			// remember which edge of every slot stays put for this drag
-			set_resize_anchors(view->node->desktop, server.tiled_resize.parent_vertical,
-				server.tiled_resize.parent_horizontal);
+			if (server.tiled_resize.parent_horizontal)
+				tiled_begin_axis(server.tiled_resize.parent_horizontal, view->node,
+					&server.tiled_resize.initial_ratio_h, &server.tiled_resize.initial_height,
+					&server.tiled_resize.fence_h);
 
 			desktop_t *d = view->node->desktop;
 			if (d != NULL)
