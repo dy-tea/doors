@@ -100,3 +100,6 @@ bind_event_result_t handle_keybind_raw(uint32_t modifiers, uint32_t keycode, boo
 
 void bind_state_reset(void);
 void cancel_bind_repeat(void);
+
+// keys held right now, other than keycode, were used in a combination
+void bind_press_interrupt(uint32_t keycode);

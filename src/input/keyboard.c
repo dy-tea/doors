@@ -287,9 +287,20 @@ typedef struct bind_press_record {
 	xkb_keysym_t keysym;
 	uint32_t modifiers_at_press;
 	char submap_at_press[MAXLEN];
+	bool interrupted; // something else was pressed while this key was held
 } bind_press_record_t;
 
 static bind_press_record_t bind_press_records[MAX_BIND_PRESSES];
+
+void bind_press_interrupt(const uint32_t keycode) {
+	for (int i = 0; i < MAX_BIND_PRESSES; i++)
+		if (bind_press_records[i].used && bind_press_records[i].keycode != keycode)
+			bind_press_records[i].interrupted = true;
+}
+
+static bool is_modifier_sym(const xkb_keysym_t sym) {
+	return sym >= XKB_KEY_Shift_L && sym <= XKB_KEY_Hyper_R;
+}
 
 typedef struct bind_repeat_state {
 	keybind_t kb; // copy, the arrays may be reloaded while repeating
@@ -368,6 +379,7 @@ static void arm_bind_press(const uint32_t keycode, const xkb_keysym_t keysym,
 	}
 
 	slot->used = true;
+	slot->interrupted = false;
 	slot->keycode = keycode;
 	slot->keysym = keysym;
 	slot->modifiers_at_press = modifiers;
@@ -481,6 +493,7 @@ bind_event_result_t handle_keybind_raw(const uint32_t modifiers, const uint32_t 
 	if (pressed) {
 		const char *submap_at_press = current_submap_name();
 
+		bind_press_interrupt(keycode);
 		arm_bind_press(keycode, keysym_for_arming, modifiers, submap_at_press);
 
 		result = dispatch_bind_press(modifiers, XKB_KEY_NoSymbol, keycode, true);
@@ -509,6 +522,7 @@ bind_event_result_t handle_keybind_raw(const uint32_t modifiers, const uint32_t 
 	mods_at_press = r->modifiers_at_press;
 	keysym_at_press = r->keysym;
 	snprintf(submap_at_press, sizeof(submap_at_press), "%s", r->submap_at_press);
+	const bool interrupted = r->interrupted;
 	r->used = false;
 
 	// a long press bind that is released before its timer does not run
@@ -525,7 +539,9 @@ bind_event_result_t handle_keybind_raw(const uint32_t modifiers, const uint32_t 
 		return result;
 	}
 
-	execute_keybind(kb);
+	// a modifier that was used for something else was not tapped
+	if (!(interrupted && is_modifier_sym(keysym_at_press)))
+		execute_keybind(kb);
 	result.consumed = true;
 	result.forward = (kb->flags & BINDF_NON_CONSUMING) != 0;
 	result.bind = kb;

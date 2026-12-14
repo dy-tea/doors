@@ -907,6 +907,10 @@ void cursor_button(struct wl_listener *listener, void *data) {
 
 	const uint32_t modifiers = cursor_modifiers();
 
+	// super+click or super+drag is not a tap of super
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+		bind_press_interrupt(mouse_button_to_keycode((int)event->button - MOUSE_BUTTON_KEYCODE_OFFSET));
+
 	if (global_shortcuts_handle_button(server.seat, modifiers, event->button, event->state,
 			event->time_msec)) {
 		wlr_idle_notifier_v1_notify_activity(server.idle_notifier, server.seat);
