@@ -1,4 +1,6 @@
+#include "backend.h"
 #include "input/keyboard.h"
+#include "input/seat.h"
 #include "macros.h"
 #include "permission.h"
 #include "server.h"
@@ -19,7 +21,11 @@ static void handle_new_virtual_keyboard(struct wl_listener *listener, void *data
 		return;
 	}
 
-	keyboard_create(&virtual_keyboard->keyboard.base);
+	const keyboard_t *keyboard = keyboard_create(&virtual_keyboard->keyboard.base);
+
+	// virtual keyboards do not come through the backend
+	if (keyboard && keyboard->seat)
+		seat_update_capabilities(keyboard->seat);
 }
 
 void virtual_keyboard_init(void) {

@@ -12,6 +12,15 @@
 #include <wlr/backend/multi.h>
 #include <wlr/util/log.h>
 
+void seat_update_capabilities(const seat_t *seat) {
+	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+	if (!wl_list_empty(&server.keyboards))
+		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+	if (server.num_touches > 0)
+		caps |= WL_SEAT_CAPABILITY_TOUCH;
+	wlr_seat_set_capabilities(seat->wlr_seat, caps);
+}
+
 static void handle_new_input(struct wl_listener *listener, void *data) {
 	(void)listener;
 	struct wlr_input_device *device = data;
@@ -53,14 +62,8 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 
 	input_apply_config(device);
 
-	if (seat) {
-		uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
-		if (!wl_list_empty(&server.keyboards))
-			caps |= WL_SEAT_CAPABILITY_KEYBOARD;
-		if (server.num_touches > 0)
-			caps |= WL_SEAT_CAPABILITY_TOUCH;
-		wlr_seat_set_capabilities(seat->wlr_seat, caps);
-	}
+	if (seat)
+		seat_update_capabilities(seat);
 }
 
 static void handle_new_output(struct wl_listener *listener, void *data) {
