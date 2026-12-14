@@ -1,3 +1,4 @@
+#include "input/input.h"
 #include "input/pointer.h"
 #include "input/seat.h"
 #include "server.h"
@@ -13,6 +14,7 @@ static void pointer_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&ptr->destroy.link);
 	wl_list_remove(&ptr->link);
 	free(ptr);
+	input_update_seat_caps();
 }
 
 void pointer_create(struct wlr_input_device *device) {

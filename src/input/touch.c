@@ -1,4 +1,5 @@
 #include "input/cursor.h"
+#include "input/input.h"
 #include "input/touch.h"
 #include "macros.h"
 #include "output/output.h"
@@ -90,6 +91,24 @@ static void handle_touch_frame(struct wl_listener *listener, void *data) {
 	wlr_seat_touch_notify_frame(server.seat);
 }
 
+static void handle_touch_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	touch_t *t = wl_container_of(listener, t, destroy);
+
+	wl_list_remove(&t->down.link);
+	wl_list_remove(&t->up.link);
+	wl_list_remove(&t->motion.link);
+	wl_list_remove(&t->frame.link);
+	wl_list_remove(&t->destroy.link);
+	wl_list_remove(&t->link);
+	free(t);
+
+	if (server.num_touches > 0)
+		server.num_touches--;
+
+	input_update_seat_caps();
+}
+
 touch_t *touch_create(struct wlr_input_device *device) {
 	wlr_cursor_attach_input_device(server.cursor, device);
 	touch_t *t = calloc(1, sizeof(*t));
@@ -112,6 +131,9 @@ touch_t *touch_create(struct wlr_input_device *device) {
 	t->frame.notify = handle_touch_frame;
 	wl_signal_add(&t->wlr_touch->events.frame, &t->frame);
 
+	t->destroy.notify = handle_touch_destroy;
+	wl_signal_add(&device->events.destroy, &t->destroy);
+
 	wl_list_insert(&server.touches, &t->link);
 	server.num_touches++;
 
@@ -126,6 +148,7 @@ void touch_fini(void) {
 		wl_list_remove(&t->up.link);
 		wl_list_remove(&t->motion.link);
 		wl_list_remove(&t->frame.link);
+		wl_list_remove(&t->destroy.link);
 		wl_list_remove(&t->link);
 		free(t);
 	}

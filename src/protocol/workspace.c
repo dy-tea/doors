@@ -9,6 +9,7 @@
 #include "scratchpad.h"
 #include "server.h"
 #include "str.h"
+#include "transaction.h"
 #include "tree.h"
 #include "types.h"
 #include <stdint.h>
@@ -205,7 +206,7 @@ void desktop_init(desktop_t *d, output_t *output, const char *name) {
 	wl_list_insert(output->desk_list.prev, &d->link);
 }
 
-void workspace_remove_desktop(desktop_t *desk) {
+void workspace_handle_destroy(desktop_t *desk) {
 	if (!server.workspace_manager || desk == NULL)
 		return;
 
@@ -216,7 +217,7 @@ void workspace_remove_desktop(desktop_t *desk) {
 	const bool was_active = (workspace->state & EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE) != 0;
 	wlr_ext_workspace_handle_v1_destroy(workspace);
 
-	wlr_log(WLR_DEBUG, "Removed workspace: %s", desk->name);
+	wlr_log(WLR_DEBUG, "Removed workspace handle: %s", desk->name);
 
 	// the desktop that takes over keeps a workspace active in the bar
 	if (!was_active || desk->output == NULL)
@@ -232,6 +233,58 @@ void workspace_remove_desktop(desktop_t *desk) {
 
 	wlr_ext_workspace_handle_v1_set_active(workspace, true);
 	wlr_ext_workspace_handle_v1_set_hidden(workspace, current->special);
+}
+
+static size_t desktop_normal_count(output_t *m) {
+	size_t count = 0;
+
+	desktop_t *d;
+	wl_list_for_each(d, &m->desk_list, link)
+		if (!d->special)
+			count++;
+
+	return count;
+}
+
+bool workspace_delete_desktop(desktop_t *desk) {
+	if (desk == NULL || desk->output == NULL)
+		return false;
+
+	output_t *m = desk->output;
+
+	if (!desk->special && desktop_normal_count(m) <= 1)
+		return false;
+	if (desktop_has_toplevels(desk) || !wl_list_empty(&desk->minimized))
+		return false;
+
+	desktop_t *next = NULL;
+	desktop_t *prev = NULL;
+	if (desk->link.next != &m->desk_list)
+		next = wl_container_of(desk->link.next, next, link);
+	if (desk->link.prev != &m->desk_list)
+		prev = wl_container_of(desk->link.prev, prev, link);
+
+	wl_list_remove(&desk->link);
+
+	if (m->desk == desk) {
+		m->desk = next != NULL ? next : prev;
+		if (desk->special)
+			m->desk_under = NULL;
+		if (m->desk != NULL)
+			focus_node(m, m->desk, m->desk->focus);
+	}
+	if (m->last_desk == desk)
+		m->last_desk = next != NULL ? next : prev;
+	if (m->desk_under == desk)
+		m->desk_under = NULL;
+
+	ipc_put_status(SUB_MASK_DESKTOP_REMOVE, "desktop_remove[%s]\n", desk->name);
+	workspace_handle_destroy(desk);
+	desktop_minimized_clear(desk);
+	layout_states_clear(desk);
+	free(desk);
+	transaction_commit_dirty();
+	return true;
 }
 
 void workspace_create_desktop(const char *name) {
@@ -771,10 +824,17 @@ static void handle_workspace_request(struct wl_listener *listener, void *data) {
 				workspace_switch_to_desktop(request->activate.workspace->name);
 			break;
 		case WLR_EXT_WORKSPACE_V1_REQUEST_DEACTIVATE:
+			if (request->deactivate.workspace != NULL &&
+				(request->deactivate.workspace->state & EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE))
+				workspace_switch_to_last_desktop();
 			break;
 		case WLR_EXT_WORKSPACE_V1_REQUEST_ASSIGN:
+			if (request->assign.workspace != NULL && request->assign.group != NULL)
+				wlr_ext_workspace_handle_v1_set_group(request->assign.workspace, request->assign.group);
 			break;
 		case WLR_EXT_WORKSPACE_V1_REQUEST_REMOVE:
+			if (request->remove.workspace != NULL)
+				workspace_delete_desktop(find_desktop_by_name(request->remove.workspace->name));
 			break;
 		}
 	}
@@ -935,7 +995,7 @@ void desktop_special_close_if_empty(desktop_t *d) {
 		m->last_desk = NULL;
 
 	wl_list_remove(&d->link);
-	workspace_remove_desktop(d);
+	workspace_handle_destroy(d);
 	desktop_minimized_clear(d);
 	layout_states_clear(d);
 	wlr_log(WLR_INFO, "Removed empty special desktop %s", d->name);

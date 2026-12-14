@@ -12,6 +12,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#define IPC_MAX_MESSAGE (1 << 20)
+
 static int ipc_socket_fd = -1;
 static char socket_path[256];
 
@@ -87,21 +89,82 @@ void send_failure(int client_fd, const char *msg) {
 	send_response(client_fd, false, msg);
 }
 
-void ipc_handle_incoming(int client_fd) {
-	char msg[DOORS_BUFSIZ];
-	wlr_log(WLR_DEBUG, "Handling incoming connection");
-	ssize_t n = recv(client_fd, msg, sizeof(msg) - 1, 0);
-	wlr_log(WLR_DEBUG, "Received %zd bytes", n);
+static char *ipc_read_message(int client_fd, size_t *msg_len) {
+	const int fd_status = fcntl(client_fd, F_GETFL);
+	size_t cap = DOORS_BUFSIZ;
+	size_t used = 0;
+	char *buf = malloc(cap);
 
-	if (n <= 0) {
-		wlr_log(WLR_DEBUG, "No data received, closing");
+	if (buf == NULL)
+		return NULL;
+
+	for (; ; ) {
+		// one byte stays free for the terminator
+		if (used + 1 >= cap) {
+			if (cap >= IPC_MAX_MESSAGE) {
+				wlr_log(WLR_ERROR, "IPC message is too long, closing the connection");
+				free(buf);
+				return NULL;
+			}
+
+			char *grown = realloc(buf, cap * 2);
+			if (grown == NULL) {
+				free(buf);
+				return NULL;
+			}
+
+			buf = grown;
+			cap *= 2;
+		}
+
+		ssize_t n = recv(client_fd, buf + used, cap - used - 1, 0);
+
+		if (n > 0) {
+			used += (size_t)n;
+			buf[used] = '\0';
+
+			// later reads must not wait for bytes the peer will not send
+			if (fd_status != -1)
+				fcntl(client_fd, F_SETFL, fd_status | O_NONBLOCK);
+			continue;
+		}
+
+		if (n == 0)
+			break; // the peer closed its write side
+		if (errno == EINTR)
+			continue;
+		if (errno == EAGAIN || errno == EWOULDBLOCK)
+			break; // nothing more is waiting
+
+		free(buf);
+		return NULL;
+	}
+
+	if (fd_status != -1)
+		fcntl(client_fd, F_SETFL, fd_status);
+
+	buf[used] = '\0';
+	*msg_len = used;
+	return buf;
+}
+
+void ipc_handle_incoming(int client_fd) {
+	wlr_log(WLR_DEBUG, "Handling incoming connection");
+
+	size_t len = 0;
+	char *msg = ipc_read_message(client_fd, &len);
+	if (msg == NULL) {
+		wlr_log(WLR_DEBUG, "Failed to read the message, closing");
 		close(client_fd);
 		return;
 	}
 
-	msg[n] = '\0';
-	if (!process_ipc_message(msg, (int)n, client_fd))
+	wlr_log(WLR_DEBUG, "Received %zu bytes", len);
+
+	if (len == 0 || !process_ipc_message(msg, (int)len, client_fd))
 		close(client_fd);
+
+	free(msg);
 }
 
 bool ipc_print_report(int fd) {

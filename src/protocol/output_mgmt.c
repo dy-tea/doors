@@ -30,24 +30,27 @@ static void build_output_state_from_head(struct wlr_output_configuration_head_v1
 	wlr_output_state_set_adaptive_sync_enabled(state, head->state.adaptive_sync_enabled);
 }
 
-static void apply_output_head_config(struct wlr_output_configuration_head_v1 *config_head) {
+static bool apply_output_head_config(struct wlr_output_configuration_head_v1 *config_head) {
 	struct wlr_output *output = config_head->state.output;
 	if (!output)
-		return;
+		return false;
 
 	output_t *out = output_from_wlr_output(output);
 
 	struct wlr_output_state state;
 	build_output_state_from_head(config_head, &state);
 
-	wlr_output_commit_state(output, &state);
+	const bool committed = wlr_output_commit_state(output, &state);
 	wlr_output_state_finish(&state);
 
-	if (config_head->state.x >= 0 && config_head->state.y >= 0)
-		wlr_output_layout_add(server.output_layout, output, config_head->state.x, config_head->state.y);
+	if (!committed)
+		return false;
 
+	wlr_output_layout_add(server.output_layout, output, config_head->state.x, config_head->state.y);
 	if (out)
 		output_update_scale(out, config_head->state.scale);
+
+	return true;
 }
 
 static bool output_permitted(struct wl_client *client) {
@@ -76,13 +79,21 @@ static void handle_output_manager_apply(struct wl_listener *listener, void *data
 		return;
 	}
 
+	bool applied = true;
 	struct wlr_output_configuration_head_v1 *head;
 	wl_list_for_each(head, &config->heads, link) {
-		apply_output_head_config(head);
+		if (!apply_output_head_config(head))
+			applied = false;
+	}
+
+	output_update_manager_config();
+
+	if (!applied) {
+		wlr_output_configuration_v1_send_failed(config);
+		return;
 	}
 
 	wlr_output_configuration_v1_send_succeeded(config);
-	output_update_manager_config();
 }
 
 static void handle_output_manager_test(struct wl_listener *listener, void *data) {

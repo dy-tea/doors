@@ -49,6 +49,10 @@ void add_subscriber(subscriber_t *sb) {
 	int flags = fcntl(sb->client_fd, F_GETFD);
 	fcntl(sb->client_fd, F_SETFD, flags & ~FD_CLOEXEC);
 
+	const int status_flags = fcntl(sb->client_fd, F_GETFL);
+	if (status_flags != -1)
+		fcntl(sb->client_fd, F_SETFL, status_flags | O_NONBLOCK);
+
 	if (sb->mask & SUB_MASK_REPORT) {
 		if (!ipc_print_report(sb->client_fd)) {
 			remove_subscriber(sb);

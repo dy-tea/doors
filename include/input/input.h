@@ -98,6 +98,9 @@ void input_apply_config_all_keyboards(void);
 void input_apply_config_all_pointers(void);
 void input_apply_config_all_touches(void);
 
+// recompute the seat capabilities from the devices in use
+void input_update_seat_caps(void);
+
 bool device_is_touchpad(struct wlr_input_device *device);
 
 extern input_config_t *input_configs[MAX_INPUT_CONFIGS];

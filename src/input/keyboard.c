@@ -264,6 +264,7 @@ void keyboard_destroy(struct wl_listener *listener, void *data) {
 		wl_list_remove(&keyboard->destroy.link);
 
 	free(keyboard);
+	input_update_seat_caps();
 }
 
 void keyboard_detach_seat(const seat_t *seat) {

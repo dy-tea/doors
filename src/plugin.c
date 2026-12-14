@@ -73,6 +73,16 @@ bool plugin_load(const char *path) {
 		return false;
 	}
 
+	plugin_entry_t *entry = calloc(1, sizeof(*entry));
+	char *entry_path = strdup(path);
+	if (entry == NULL || entry_path == NULL) {
+		wlr_log(WLR_ERROR, "failed to allocate plugin entry for \"%s\"", name);
+		free(entry);
+		free(entry_path);
+		dlclose(handle);
+		return false;
+	}
+
 	size_t registered = 0;
 	for (size_t i = 0; plugin->layouts != NULL && plugin->layouts[i] != NULL; i++) {
 		const layout_t id = layout_register(plugin->layouts[i]);
@@ -95,19 +105,14 @@ bool plugin_load(const char *path) {
 
 	if (registered == 0 && registered_decorations == 0) {
 		wlr_log(WLR_ERROR, "plugin \"%s\" registered no layouts and no decorations", name);
-		dlclose(handle);
-		return false;
-	}
-
-	plugin_entry_t *entry = malloc(sizeof(plugin_entry_t));
-	if (entry == NULL) {
-		wlr_log(WLR_ERROR, "failed to allocate plugin entry for \"%s\"", name);
+		free(entry_path);
+		free(entry);
 		dlclose(handle);
 		return false;
 	}
 
 	entry->handle = handle;
-	entry->path = strdup(path);
+	entry->path = entry_path;
 	entry->plugin = plugin;
 	wl_list_insert(plugins.prev, &entry->link);
 

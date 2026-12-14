@@ -250,32 +250,11 @@ static void desk_remove(ipc_args_t *a) {
 		return;
 	}
 
-	desktop_t *next = desk->link.next != &mon->desk_list ? wl_container_of(desk->link.next, desk,
-		link) : NULL;
-	desktop_t *prev = desk->link.prev != &mon->desk_list ? wl_container_of(desk->link.prev, desk,
-		link) : NULL;
-
-	wl_list_remove(&desk->link);
-
-	if (mon->desk == desk) {
-		mon->desk = next ? next : prev;
-		// the desktop under a removed overlay must not stay visible
-		if (desk->special)
-			mon->desk_under = NULL;
-		if (mon->desk)
-			focus_node(mon, mon->desk, mon->desk->focus);
+	if (!workspace_delete_desktop(desk)) {
+		ipc_fail(a, "Desktop \"%s\" cannot be removed\n", desk->name);
+		return;
 	}
-	if (mon->last_desk == desk)
-		mon->last_desk = next ? next : prev;
-	if (mon->desk_under == desk)
-		mon->desk_under = NULL;
 
-	ipc_put_status(SUB_MASK_DESKTOP_REMOVE, "desktop_remove[%s]\n", desk->name);
-	workspace_remove_desktop(desk);
-	desktop_minimized_clear(desk);
-	layout_states_clear(desk);
-	free(desk);
-	transaction_commit_dirty();
 	ipc_ok(a, "removed\n");
 }
 

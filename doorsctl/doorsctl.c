@@ -100,26 +100,51 @@ static int open_socket(bool quiet) {
 	return sock_fd;
 }
 
-static bool send_args(int sock_fd, char **argv, int argc) {
-	char msg[DOORS_BUFSIZ];
-	int msg_len = 0;
+static bool send_all(int sock_fd, const char *data, size_t len) {
+	size_t written = 0;
 
-	for (int offset = 0, rem = sizeof(msg), n = 0; argc > 0 && rem > 0; offset += n, rem -= n, argc--,
-			argv++) {
-		n = snprintf(msg + offset, rem, "%s%c", *argv, 0);
+	while (written < len) {
+		ssize_t n = send(sock_fd, data + written, len - written, 0);
 
-		if (n < 0 || (size_t)n + msg_len == sizeof(msg)) {
-			fprintf(stderr, "Error: Message too long.\n");
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
 			return false;
 		}
 
-		msg_len += n;
+		if (n == 0)
+			return false;
+
+		written += (size_t)n;
 	}
 
-	if (send(sock_fd, msg, msg_len, 0) == -1)
-		return false;
-
 	return true;
+}
+
+static bool send_args(int sock_fd, char **argv, int argc) {
+	size_t msg_len = 0;
+	for (int i = 0; i < argc; i++)
+		msg_len += strlen(argv[i]) + 1;
+
+	if (msg_len == 0)
+		return true;
+
+	char *msg = calloc(1, msg_len);
+	if (msg == NULL) {
+		fprintf(stderr, "Error: Failed to allocate memory.\n");
+		return false;
+	}
+
+	size_t offset = 0;
+	for (int i = 0; i < argc; i++) {
+		const size_t len = strlen(argv[i]);
+		memcpy(msg + offset, argv[i], len);
+		offset += len + 1; // the terminator is already zeroed
+	}
+
+	const bool sent = send_all(sock_fd, msg, msg_len);
+	free(msg);
+	return sent;
 }
 
 static int run_command(int sock_fd, char **argv, int argc) {

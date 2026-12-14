@@ -8,6 +8,7 @@ typedef struct {
 	struct wl_listener up;
 	struct wl_listener motion;
 	struct wl_listener frame;
+	struct wl_listener destroy;
 	struct wl_list link;
 } touch_t;
 

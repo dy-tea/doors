@@ -1,6 +1,7 @@
 #include "input/input.h"
 #include "input/keyboard.h"
 #include "input/pointer.h"
+#include "input/seat.h"
 #include "input/touch.h"
 #include "macros.h"
 #include "output/output.h"
@@ -16,6 +17,7 @@
 #include <wlr/backend/libinput.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_seat.h>
 
 input_config_t *input_configs[MAX_INPUT_CONFIGS];
 size_t num_input_configs = 0;
@@ -663,6 +665,20 @@ void input_apply_config_all_touches(void) {
 	touch_t *touch;
 	wl_list_for_each(touch, &server.touches, link)
 		input_apply_config(&touch->wlr_touch->base);
+}
+
+void input_update_seat_caps(void) {
+	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+	if (!wl_list_empty(&server.keyboards))
+		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+	if (server.num_touches > 0)
+		caps |= WL_SEAT_CAPABILITY_TOUCH;
+
+	seat_t *seat;
+	wl_list_for_each(seat, &server.seats, link) {
+		if (seat->wlr_seat != NULL)
+			wlr_seat_set_capabilities(seat->wlr_seat, caps);
+	}
 }
 
 void input_init(void) {
