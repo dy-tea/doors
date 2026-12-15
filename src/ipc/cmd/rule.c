@@ -340,6 +340,8 @@ static void rule_add(ipc_args_t *a) {
 	}
 
 	add_rule(r);
+	if (r->consequence.has & RULE_TYPE_DECORATE)
+		rule_reapply_decorate_all();
 	ipc_ok(a, "rule added\n");
 }
 

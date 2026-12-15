@@ -86,8 +86,7 @@ static struct wlr_box client_requested_size(const client_t *c, const struct wlr_
 // floating rectangles are frames, so a size that belongs to the client's surface
 // has to be enlarged by the decoration it is wrapped in
 static struct wlr_box client_add_frame(const client_t *c, struct wlr_box size) {
-	// X11 clients are still sized from the rectangle they are given
-	if (c->view != NULL && view_to_xwayland(c->view) == NULL) {
+	if (c->view != NULL) {
 		const decoration_insets_t insets = decoration_insets_for(c->view);
 		size.width += insets.left + insets.right;
 		size.height += insets.top + insets.bottom;
@@ -197,6 +196,27 @@ static void apply_float_rect(node_t *n, struct wlr_box r) {
 	n->pending.rectangle = r;
 
 	node_set_dirty(n);
+}
+
+// keep floating frame sized to client plus current decoration
+void float_node_sync_decoration(node_t *n) {
+	if (n == NULL || n->client == NULL || n->client->view == NULL)
+		return;
+
+	client_t *c = n->client;
+	if (c->state != STATE_FLOATING || client_is_maximized(c))
+		return;
+
+	const struct wlr_box frame = client_add_frame(c, c->view->geometry);
+	if (frame.width < 1 || frame.height < 1)
+		return;
+
+	struct wlr_box rect = c->floating_rectangle;
+	rect.x += (rect.width - frame.width) / 2;
+	rect.y += (rect.height - frame.height) / 2;
+	rect.width = frame.width;
+	rect.height = frame.height;
+	apply_float_rect(n, rect);
 }
 
 // pushes a new floating geometry

@@ -99,6 +99,7 @@ typedef struct {
 	int min_width, min_height; // RULE_TYPE_MIN_SIZE
 	int max_width, max_height; // RULE_TYPE_MAX_SIZE
 	int border_size; // RULE_TYPE_BORDER_SIZE
+	bool decorate_one_shot; // merged decorate came from a one-shot rule
 } rule_consequence_t;
 
 static inline bool rule_flag(const rule_consequence_t *rule, uint64_t flag) {
@@ -136,5 +137,9 @@ rule_consequence_t *find_matching_rule(const rule_query_t *query);
 void rule_apply_consequence(node_t *node, client_t *client, const rule_consequence_t *rule);
 void rule_apply_view_consequence(view_t *view, const rule_consequence_t *rule);
 
+bool rule_should_focus(const rule_consequence_t *rule);
+void view_apply_rule(view_t *view, const rule_consequence_t *rule);
+
 void rule_apply_center(node_t *node);
 bool rule_reapply_client(node_t *node);
+void rule_reapply_decorate_all(void);

@@ -37,6 +37,8 @@ struct xwayland_toplevel_t {
 
 	bool fullscreen_at_map;
 
+	struct wlr_scene_tree *surface_tree;
+
 	struct wl_listener map;
 	struct wl_listener unmap;
 	struct wl_listener destroy;
@@ -46,12 +48,14 @@ struct xwayland_toplevel_t {
 	struct wl_listener request_minimize;
 	struct wl_listener request_maximize;
 	struct wl_listener request_activate;
+	struct wl_listener request_close;
 	struct wl_listener request_move;
 	struct wl_listener request_resize;
 	struct wl_listener set_title;
 	struct wl_listener set_class;
 	struct wl_listener set_hints;
 	struct wl_listener set_window_type;
+	struct wl_listener set_decorations;
 	struct wl_listener set_startup_id;
 	struct wl_listener associate;
 	struct wl_listener dissociate;

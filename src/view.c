@@ -7,6 +7,7 @@
 #include "input/seat.h"
 #include "input/tablet.h"
 #include "ipc/ipc.h"
+#include "layout/layout.h"
 #include "layout/tree.h"
 #include "output/output.h"
 #include "protocol/lock.h"
@@ -15,14 +16,19 @@
 #include "protocol/xwayland.h"
 #include "server.h"
 #include "surface.h"
+#include "swallow.h"
 #include "tabs.h"
+#include "transaction.h"
 #include "tree.h"
+#include "tree_focus.h"
 #include "view.h"
+#include <math.h>
 #include <pixman.h>
 #include <stdlib.h>
 #include <time.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_buffer.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -40,6 +46,24 @@ xwayland_toplevel_t *view_to_xwayland(view_t *view) {
 		return NULL;
 	xwayland_toplevel_t *xwayland;
 	return wl_container_of(view, xwayland, view);
+}
+
+// true when client draws own decorations
+bool view_uses_csd(const view_t *view) {
+	if (view == NULL || view->client == NULL)
+		return settings.decoration_mode == DECORATION_CSD;
+
+	const client_t *client = view->client;
+	if (client->flags.decorate_from_rule)
+		return !client->flags.decorate;
+	if (settings.decoration_mode == DECORATION_CSD)
+		return true;
+
+	xwayland_toplevel_t *xwayland = view_to_xwayland((view_t *)view);
+	if (xwayland != NULL && xwayland->xwayland_surface != NULL)
+		return xwayland->xwayland_surface->decorations != WLR_XWAYLAND_SURFACE_DECORATIONS_ALL;
+
+	return false;
 }
 
 struct wlr_surface *view_wlr_surface(view_t *view) {
@@ -89,6 +113,137 @@ view_t *view_from_wlr_surface(struct wlr_surface *surface) {
 		return view_from_wlr_surface(subsurface->parent);
 
 	return NULL;
+}
+
+node_t *view_attach_client(view_t *view, output_t *output, const pid_t pid, const char *app_id,
+		const char *title, const int min_width, const int min_height) {
+	if (view == NULL)
+		return NULL;
+
+	node_t *n = make_node(0);
+	if (n == NULL) {
+		wlr_log(WLR_ERROR, "Failed to create node for view %p", (void *)view);
+		return NULL;
+	}
+
+	client_t *client = make_client();
+	if (client == NULL) {
+		wlr_log(WLR_ERROR, "Failed to create client for view %p", (void *)view);
+		free_node(n);
+		return NULL;
+	}
+
+	n->client = client;
+	n->output = output;
+	client->pid = pid;
+	client->view = view;
+	view->client = client;
+	view->node = n;
+
+	if (min_width > 0)
+		n->constraints.min_width = (uint16_t)min_width;
+	if (min_height > 0)
+		n->constraints.min_height = (uint16_t)min_height;
+
+	client_set_app_id(client, app_id);
+	client_set_title(client, title);
+	return n;
+}
+
+void view_discard_client(view_t *view) {
+	if (view == NULL)
+		return;
+
+	if (view->client)
+		view->client->view = NULL;
+
+	node_t *n = view->node;
+	view->node = NULL;
+	view->client = NULL;
+	free_node(n);
+}
+
+void view_unmap_node(view_t *view, output_t *output, desktop_t *desktop) {
+	if (view == NULL || desktop == NULL)
+		return;
+
+	node_t *n = view->node;
+	client_t *client = view->client;
+	if (n == NULL)
+		return;
+
+	node_set_dirty(n);
+	view_notify_node_remove(n);
+
+	// let layout drop toplevel before tree changes
+	layout_client_unmapped(output, desktop, client);
+	remove_node(desktop, n);
+	swallow_release(desktop, n);
+
+	n->destroying = true;
+	if (client)
+		client->view = NULL;
+
+	n->ntxnrefs++;
+	if (output)
+		arrange(output, desktop, true);
+
+	view->node = NULL;
+	view->client = NULL;
+
+	// focus handling after removing node
+	if (!layout_focus_after_unmap(output, desktop, n)) {
+		if (desktop->focus == n || !node_focusable(desktop->focus))
+			desktop->focus = desktop_fallback_focus(desktop, n);
+
+		if (output && desktop->focus != NULL)
+			focus_node(output, desktop, desktop->focus);
+	}
+
+	transaction_notify_view_unmapped(n);
+
+	n->ntxnrefs--;
+	if (n->destroying && n->ntxnrefs == 0)
+		free_node(n);
+
+	desktop_special_close_if_empty(desktop);
+}
+
+void view_notify_scale(const view_t *view, const output_t *output) {
+	if (view == NULL || output == NULL || output->wlr_output == NULL)
+		return;
+
+	struct wlr_surface *surface = view_wlr_surface((view_t *)view);
+	if (surface == NULL)
+		return;
+
+	const float scale = output->wlr_output->scale;
+	wlr_fractional_scale_v1_notify_scale(surface, scale);
+	wlr_surface_set_preferred_buffer_scale(surface, ceil(scale));
+}
+
+static void view_destroy_image_capture_surface(view_t *view) {
+	if (view->image_capture_surface == NULL)
+		return;
+
+	wlr_scene_node_destroy(&view->image_capture_surface->buffer->node);
+	view->image_capture_surface = NULL;
+}
+
+void view_update_image_capture(view_t *view) {
+	if (view == NULL || view->image_capture == NULL)
+		return;
+
+	struct wlr_surface *surface = view_wlr_surface(view);
+	const bool capture = view->client != NULL && view->mapped && surface != NULL &&
+		!view->client->flags.block_out_from_screenshare;
+
+	if (capture && view->image_capture_surface == NULL)
+		view->image_capture_surface = wlr_scene_surface_create(&view->image_capture->tree, surface);
+	else if (!capture)
+		view_destroy_image_capture_surface(view);
+
+	view_update_image_capture_block_out(view);
 }
 
 static void handle_foreign_activate_request(struct wl_listener *listener, void *data);
@@ -302,6 +457,26 @@ void view_set_app_id(const view_t *view, const char *app_id) {
 
 	ipc_put_status(SUB_MASK_NODE_CHANGE, "node_change[%s,%s,%u,app_id]\n", app_id ? app_id : "?",
 		c->title[0] ? c->title : "?", view->node ? view->node->id : 0);
+}
+
+void view_notify_node_add(const node_t *node) {
+	if (node == NULL)
+		return;
+
+	const client_t *client = node->client;
+	ipc_put_status(SUB_MASK_NODE_ADD, "node_add[%s,%s,%u]\n",
+		client && client->app_id[0] ? client->app_id : "?",
+		client && client->title[0] ? client->title : "?", node->id);
+}
+
+void view_notify_node_remove(const node_t *node) {
+	if (node == NULL)
+		return;
+
+	const client_t *client = node->client;
+	ipc_put_status(SUB_MASK_NODE_REMOVE, "node_remove[%s,%s,%u]\n",
+		client && client->app_id[0] ? client->app_id : "?",
+		client && client->title[0] ? client->title : "?", node->id);
 }
 
 void view_create_foreign_toplevels(view_t *view, const char *app_id, const char *title) {

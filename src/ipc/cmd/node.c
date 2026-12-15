@@ -851,7 +851,7 @@ static void node_type_split(ipc_args_t *a, output_t *m, node_t *target, long spl
 	for (node_t *leaf = first_extrema(target); leaf != NULL && leaf != target; leaf = next_leaf(leaf,
 			target)) {
 		view_t *view = leaf->client ? leaf->client->view : NULL;
-		if (view)
+		if (view && view->impl && view->impl->set_decorations)
 			view->impl->set_decorations(view);
 	}
 

@@ -91,6 +91,7 @@ typedef struct {
 	uint32_t nearest_neighbor : 1;
 	uint32_t decorate : 1;
 	uint32_t decorate_from_rule : 1;
+	uint32_t decorate_from_one_shot : 1;
 	uint32_t modal : 1;
 } client_flags_t;
 

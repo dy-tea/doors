@@ -1,5 +1,6 @@
 #include "client.h"
 #include "decoration.h"
+#include "layout/floating.h"
 #include "layout/layout.h"
 #include "output/output.h"
 #include "server.h"
@@ -28,7 +29,7 @@ static bool view_is_fullscreen(const view_t *view) {
 }
 
 static bool decoration_suppressed(const view_t *view) {
-	return view_is_fullscreen(view) || settings.decoration_mode == DECORATION_CSD;
+	return view_is_fullscreen(view) || view_uses_csd(view);
 }
 
 void decoration_view_sync(view_t *view) {
@@ -136,6 +137,8 @@ void decoration_reflow_all(void) {
 		wl_list_for_each(view, &server.views, link) {
 			if (view->impl != NULL && view->impl->set_decorations != NULL)
 				view->impl->set_decorations(view);
+			if (view->node != NULL)
+				float_node_sync_decoration(view->node);
 		}
 	}
 

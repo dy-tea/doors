@@ -3,6 +3,7 @@
 #include "output/output.h"
 #include "settings.h"
 #include "types.h"
+#include "view.h"
 
 #include <wlr/util/box.h>
 
@@ -38,6 +39,9 @@ static inline int effective_border_width(const desktop_t *d) {
 }
 
 static inline int node_border_width(const node_t *n) {
+	if (n != NULL && n->client != NULL && n->client->state == STATE_FLOATING &&
+		view_uses_csd(n->client->view))
+		return 0;
 	if (n != NULL && n->client != NULL && n->client->flags.border_size_from_rule)
 		return n->client->state == STATE_FULLSCREEN ? 0 : n->client->border_size;
 	return effective_border_width(n != NULL ? n->desktop : NULL);

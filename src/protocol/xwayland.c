@@ -4,8 +4,10 @@
 #include "input/cursor.h"
 #include "input/input_method.h"
 #include "input/seat.h"
+#include "input/tablet.h"
 #include "ipc/ipc.h"
 #include "launcher.h"
+#include "layout/floating.h"
 #include "layout/layout.h"
 #include "macros.h"
 #include "output/output.h"
@@ -17,13 +19,13 @@
 #include "server.h"
 #include "surface.h"
 #include "swallow.h"
+#include "transaction.h"
 #include "tree.h"
 #include "types.h"
 #include <stdlib.h>
 #include <string.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_cursor.h>
-#include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
@@ -48,6 +50,8 @@ static const char *atom_map[ATOM_LAST] = {
 static void xwayland_toplevel_destroy(xwayland_toplevel_t *xwayland_toplevel);
 static xwayland_toplevel_t *xwayland_toplevel_create(struct wlr_xwayland_surface *xsurface);
 static xwayland_unmanaged_t *xwayland_unmanaged_create(struct wlr_xwayland_surface *xsurface);
+static void handle_map(struct wl_listener *listener, void *data);
+static void handle_associate(struct wl_listener *listener, void *data);
 static void xwayland_relative_to_absolute(struct wlr_xwayland_surface *parent, int child_x,
 		int child_y, int *abs_x, int *abs_y) {
 	if (parent && !parent->override_redirect && parent->data) {
@@ -98,6 +102,17 @@ static void unmanaged_handle_set_geometry(struct wl_listener *listener, void *da
 	wlr_scene_node_set_position(&surface->surface_scene->buffer->node, abs_x, abs_y);
 }
 
+static void unmanaged_focus_surface(seat_t *s, struct wlr_surface *surface) {
+	if (s == NULL || surface == NULL)
+		return;
+
+	wlr_seat_keyboard_notify_enter(s->wlr_seat, surface, NULL, 0, NULL);
+	if (s->input_method_relay)
+		input_method_relay_set_focus(s->input_method_relay, surface);
+
+	tablet_pads_set_focus(s, surface);
+}
+
 static void unmanaged_handle_map(struct wl_listener *listener, void *data) {
 	(void)data;
 	xwayland_unmanaged_t *surface = wl_container_of(listener, surface, map);
@@ -129,50 +144,34 @@ static void unmanaged_handle_map(struct wl_listener *listener, void *data) {
 					: wl_container_of(mon_list.next, mon, link));
 
 				if (mon && mon->desk) {
-					desktop_t *d = mon->desk;
-					node_t *n = d->root;
+					FOR_EACH_LEAF(n, mon->desk->root) {
+						if (n->client == NULL || n->client->view == NULL || n->client->view->type != VIEW_XWAYLAND)
+							continue;
 
-					while (n && !resolved_from_node) {
-						if (n->client && n->client->view && n->client->view->type == VIEW_XWAYLAND) {
-							if (n->rectangle.x > 0 || n->rectangle.y > 0 || n->client->floating_rectangle.x > 0 ||
-									n->client->floating_rectangle.y > 0) {
-								if (n->client->state == STATE_FLOATING) {
-									abs_x = n->client->floating_rectangle.x + xsurface->x;
-									abs_y = n->client->floating_rectangle.y + xsurface->y;
-								} else {
-									abs_x = n->rectangle.x + xsurface->x;
-									abs_y = n->rectangle.y + xsurface->y;
-								}
+						const struct wlr_box *floating = &n->client->floating_rectangle;
+						if (n->rectangle.x <= 0 && n->rectangle.y <= 0 && floating->x <= 0 && floating->y <= 0)
+							continue;
 
-								wlr_log(WLR_INFO, "Using found node position, final: (%d,%d)", abs_x, abs_y);
-								resolved_from_node = true;
-								break;
-							}
-						}
-
-						if (n->first_child) {
-							n = n->first_child;
-						} else if (n->second_child) {
-							n = n->second_child;
+						if (n->client->state == STATE_FLOATING) {
+							abs_x = floating->x + xsurface->x;
+							abs_y = floating->y + xsurface->y;
 						} else {
-							while (n->parent) {
-								if (n == n->parent->first_child && n->parent->second_child) {
-									n = n->parent->second_child;
-									break;
-								}
-								n = n->parent;
-							}
-
-							if (!n->parent)
-								break;
+							abs_x = n->rectangle.x + xsurface->x;
+							abs_y = n->rectangle.y + xsurface->y;
 						}
+
+						wlr_log(WLR_INFO, "Using found node position, final: (%d,%d)", abs_x, abs_y);
+						resolved_from_node = true;
+						break;
 					}
 				}
 			}
 
 			if (!resolved_from_node && focused_view && focused_view->mapped && focused_view->client) {
-				xwayland_relative_to_absolute(view_to_xwayland(focused_view)->xwayland_surface, xsurface->x,
-					xsurface->y, &abs_x, &abs_y);
+				xwayland_toplevel_t *focused = view_to_xwayland(focused_view);
+				if (focused && focused->xwayland_surface)
+					xwayland_relative_to_absolute(focused->xwayland_surface, xsurface->x, xsurface->y, &abs_x,
+						&abs_y);
 			}
 		}
 
@@ -189,20 +188,39 @@ static void unmanaged_handle_map(struct wl_listener *listener, void *data) {
 		if (!s)
 			return;
 		wlr_xwayland_set_seat(xwayland, s->wlr_seat);
-		wlr_seat_keyboard_notify_enter(s->wlr_seat, xsurface->surface, NULL, 0, NULL);
-		if (s->input_method_relay)
-			input_method_relay_set_focus(s->input_method_relay, xsurface->surface);
+		unmanaged_focus_surface(s, xsurface->surface);
 	}
 }
 
 static void unmanaged_handle_unmap(struct wl_listener *listener, void *data) {
 	(void)data;
 	xwayland_unmanaged_t *surface = wl_container_of(listener, surface, unmap);
+	struct wlr_xwayland_surface *xsurface = surface->xwayland_surface;
 
 	if (surface->surface_scene) {
 		wl_list_remove(&surface->set_geometry.link);
 		wlr_scene_node_destroy(&surface->surface_scene->buffer->node);
 		surface->surface_scene = NULL;
+	}
+
+	seat_t *s = seat_default();
+	if (s == NULL || s->wlr_seat->keyboard_state.focused_surface != xsurface->surface)
+		return;
+
+	if (xsurface->parent && xsurface->parent->surface &&
+			wlr_xwayland_surface_override_redirect_wants_focus(xsurface->parent)) {
+		unmanaged_focus_surface(s, xsurface->parent->surface);
+		return;
+	}
+
+	output_t *m = output_focused();
+	desktop_t *d = m != NULL ? m->desk : NULL;
+	if (d != NULL && d->focus != NULL) {
+		focus_node(m, d, d->focus);
+	} else {
+		wlr_seat_keyboard_notify_clear_focus(s->wlr_seat);
+		if (s->input_method_relay)
+			input_method_relay_set_focus(s->input_method_relay, NULL);
 	}
 }
 
@@ -215,12 +233,15 @@ static void unmanaged_handle_request_activate(struct wl_listener *listener, void
 		return;
 
 	if (!session_lock_active() && wlr_xwayland_surface_override_redirect_wants_focus(xsurface)) {
+		output_t *m = output_focused();
+		node_t *focus = m != NULL && m->desk != NULL ? m->desk->focus : NULL;
+		if (focus != NULL && focus->client != NULL && focus->client->pid != xsurface->pid)
+			return;
+
 		seat_t *s = seat_default();
 		if (!s)
 			return;
-		wlr_seat_keyboard_notify_enter(s->wlr_seat, xsurface->surface, NULL, 0, NULL);
-		if (s->input_method_relay)
-			input_method_relay_set_focus(s->input_method_relay, xsurface->surface);
+		unmanaged_focus_surface(s, xsurface->surface);
 	}
 }
 
@@ -272,7 +293,13 @@ static void unmanaged_handle_override_redirect(struct wl_listener *listener, voi
 	unmanaged_handle_destroy(&surface->destroy, NULL);
 	xsurface->data = NULL;
 
-	xwayland_toplevel_create(xsurface);
+	xwayland_toplevel_t *toplevel = xwayland_toplevel_create(xsurface);
+	if (toplevel == NULL)
+		return;
+	if (associated)
+		handle_associate(&toplevel->associate, NULL);
+	if (mapped)
+		handle_map(&toplevel->map, NULL);
 }
 
 static struct xwayland_unmanaged_t *xwayland_unmanaged_create(struct wlr_xwayland_surface *xsurface)
@@ -302,7 +329,7 @@ static struct xwayland_unmanaged_t *xwayland_unmanaged_create(struct wlr_xwaylan
 static bool xwayland_toplevel_wants_floating(struct xwayland_toplevel_t *xwayland_toplevel) {
 	struct wlr_xwayland_surface *surface = xwayland_toplevel->xwayland_surface;
 
-	if (surface->modal)
+	if (surface->modal || surface->parent)
 		return true;
 
 	xwayland_t *xwayland = &server.xwayland;
@@ -393,10 +420,6 @@ static void xwayland_toplevel_close(xwayland_toplevel_t *xwayland_toplevel) {
 	wlr_xwayland_surface_close(surface);
 }
 
-static void xwayland_view_impl_set_decorations(view_t *view) {
-	(void)view;
-}
-
 static void xwayland_view_impl_close(view_t *view) {
 	xwayland_toplevel_close(view_to_xwayland(view));
 }
@@ -415,7 +438,6 @@ static void xwayland_view_impl_configure(view_t *view, struct wlr_box rect) {
 static const view_impl_t xwayland_view_impl = {
 	.set_activated = xwayland_view_impl_set_activated,
 	.close = xwayland_view_impl_close,
-	.set_decorations = xwayland_view_impl_set_decorations,
 	.configure = xwayland_view_impl_configure,
 };
 
@@ -432,13 +454,17 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 	if (xwayland_toplevel->view.geometry.width != new_geo.width ||
 			xwayland_toplevel->view.geometry.height != new_geo.height) {
 		xwayland_toplevel->view.geometry = new_geo;
-		if (xwayland_toplevel->view.client && xwayland_toplevel->view.client->state == STATE_FLOATING) {
-			xwayland_toplevel->view.client->floating_rectangle.width = new_geo.width;
-			xwayland_toplevel->view.client->floating_rectangle.height = new_geo.height;
-		}
+		const bool floating = xwayland_toplevel->view.client != NULL &&
+			xwayland_toplevel->view.client->state == STATE_FLOATING && xwayland_toplevel->view.node != NULL;
+		if (floating)
+			float_node_sync_decoration(xwayland_toplevel->view.node);
 
-		if (xwayland_toplevel->view.node && !animation_is_resizing(xwayland_toplevel->view.node))
-			view_center_and_clip_surface(&xwayland_toplevel->view);
+		if (xwayland_toplevel->view.node && !animation_is_resizing(xwayland_toplevel->view.node)) {
+			if (floating)
+				transaction_commit_dirty();
+			else
+				view_center_and_clip_surface(&xwayland_toplevel->view);
+		}
 	}
 
 	// update opacity
@@ -455,10 +481,6 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	xwayland_toplevel_t *xwayland_toplevel = wl_container_of(listener, xwayland_toplevel, map);
 	struct wlr_xwayland_surface *xsurface = xwayland_toplevel->xwayland_surface;
 
-	xwayland_toplevel->view.mapped = true;
-	xwayland_toplevel->view.configured = false;
-	xwayland_toplevel->fullscreen_at_map = false;
-
 	if (!xsurface->surface) {
 		wlr_log(WLR_ERROR, "XWayland surface %u has no wlr_surface at map time", xsurface->window_id);
 		return;
@@ -468,11 +490,6 @@ static void handle_map(struct wl_listener *listener, void *data) {
 		"override_redirect=%d mapped=%d", xsurface->window_id,
 			xsurface->class ? xsurface->class : "(null)", xsurface->title ? xsurface->title : "(null)",
 			xsurface->override_redirect, xsurface->surface->mapped);
-
-	wlr_scene_subsurface_tree_create(xwayland_toplevel->view.content_tree, xsurface->surface);
-
-	wl_signal_add(&xsurface->surface->events.commit, &xwayland_toplevel->commit);
-	xwayland_toplevel->commit.notify = handle_commit;
 
 	bool wants_float = xwayland_toplevel_wants_floating(xwayland_toplevel);
 
@@ -492,42 +509,16 @@ static void handle_map(struct wl_listener *listener, void *data) {
 		return;
 	}
 
-	node_t *node = make_node(next_node_id++);
-	if (!node) {
-		wlr_log(WLR_ERROR, "Failed to create node for xwayland view %p", (void *)xsurface);
-		return;
-	}
-
-	client_t *client = make_client();
-	if (!client) {
-		wlr_log(WLR_ERROR, "Failed to create client for xwayland view %p", (void *)xsurface);
-		free_node(node);
-		return;
-	}
-
-	node->client = client;
-	client->pid = xsurface->pid;
-
-	client->view = &xwayland_toplevel->view;
-	xwayland_toplevel->view.client = client;
-	xwayland_toplevel->view.node = node;
-	node->output = mon;
-
-	// populate constraints from xwayland size hints
-	xcb_size_hints_t *size_hints = xsurface->size_hints;
-	if (size_hints != NULL) {
-		if (size_hints->min_width > 0)
-			node->constraints.min_width = size_hints->min_width;
-		if (size_hints->min_height > 0)
-			node->constraints.min_height = size_hints->min_height;
-	}
-
 	const char *app_id = xsurface->class;
 	const char *title = xsurface->title;
 
-	client_set_app_id(client, app_id);
-	client_set_title(client, title);
+	xcb_size_hints_t *size_hints = xsurface->size_hints;
 
+	node_t *node = view_attach_client(&xwayland_toplevel->view, mon, xsurface->pid, app_id, title,
+		size_hints ? size_hints->min_width : 0, size_hints ? size_hints->min_height : 0);
+	if (node == NULL)
+		return;
+	client_t *client = node->client;
 	client->flags.modal = xsurface->modal;
 
 	rule_query_t query;
@@ -539,17 +530,28 @@ static void handle_map(struct wl_listener *listener, void *data) {
 
 	if (rule && rule->has & RULE_TYPE_MANAGE && !rule_flag(rule, RULE_TYPE_MANAGE)) {
 		wlr_log(WLR_INFO, "XWayland window %s ignored by rule (manage=off)", app_id ? app_id : "?");
-		xwayland_toplevel->view.node = NULL;
-		xwayland_toplevel->view.client = NULL;
-		free_node(node);
+		view_discard_client(&xwayland_toplevel->view);
 		return;
 	}
 
-	bool should_focus = true;
-	if (rule && rule->has & RULE_TYPE_FOCUS && !rule_flag(rule, RULE_TYPE_FOCUS))
-		should_focus = false;
-	if (rule && rule->has & RULE_TYPE_NO_INITIAL_FOCUS && rule_flag(rule, RULE_TYPE_NO_INITIAL_FOCUS))
-		should_focus = false;
+	xwayland_toplevel->surface_tree =
+		wlr_scene_subsurface_tree_create(xwayland_toplevel->view.content_tree, xsurface->surface);
+	if (xwayland_toplevel->surface_tree == NULL) {
+		wlr_log(WLR_ERROR, "Failed to create subsurface scene tree for XWayland surface %u",
+			xsurface->window_id);
+		view_discard_client(&xwayland_toplevel->view);
+		return;
+	}
+
+	xwayland_toplevel->view.mapped = true;
+	xwayland_toplevel->view.configured = false;
+	xwayland_toplevel->fullscreen_at_map = false;
+	wlr_scene_node_set_enabled(&xwayland_toplevel->view.content_tree->node, true);
+
+	wl_signal_add(&xsurface->surface->events.commit, &xwayland_toplevel->commit);
+	xwayland_toplevel->commit.notify = handle_commit;
+
+	const bool should_focus = rule_should_focus(rule);
 
 	desktop_t *target_desktop = d;
 	if (rule && rule->has & RULE_TYPE_DESKTOP) {
@@ -563,8 +565,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	output_t *target_monitor = target_desktop->output ? target_desktop->output : mon;
 	node->output = target_monitor;
 
-	rule_apply_consequence(node, client, rule);
-	rule_apply_view_consequence(&xwayland_toplevel->view, rule);
+	view_apply_rule(&xwayland_toplevel->view, rule);
 
 	if (xwayland_toplevel->view.border_tree == NULL && node_border_width(node) > 0)
 		create_borders(xwayland_toplevel->view.scene_tree, &xwayland_toplevel->view.border_tree,
@@ -587,6 +588,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 		client->floating_rectangle.height = xsurface->height;
 		client->state = STATE_FLOATING;
 		client->last_state = STATE_TILED;
+		float_node_sync_decoration(node);
 
 		wlr_scene_node_set_position(&xwayland_toplevel->view.scene_tree->node,
 			client->floating_rectangle.x, client->floating_rectangle.y);
@@ -605,10 +607,8 @@ static void handle_map(struct wl_listener *listener, void *data) {
 		node->rectangle.width = xsurface->width;
 		node->rectangle.height = xsurface->height;
 		// a rule can ask for the toplevel to start out minimized
-		if (!client->flags.minimized) {
+		if (!client->flags.minimized)
 			client_set_visible(client, true);
-			wlr_scene_node_set_enabled(&xwayland_toplevel->view.content_tree->node, true);
-		}
 
 		wlr_log(WLR_DEBUG, "XWayland window will be tiled, scene_tree=%p enabled=%d",
 			(void *)xwayland_toplevel->view.scene_tree, xwayland_toplevel->view.scene_tree->node.enabled);
@@ -661,30 +661,19 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	}
 
 	// notify client of scale
-	if (target_monitor && target_monitor->wlr_output && xsurface->surface) {
-		float scale = target_monitor->wlr_output->scale;
-		wlr_fractional_scale_v1_notify_scale(xsurface->surface, scale);
-		wlr_surface_set_preferred_buffer_scale(xsurface->surface, ceil(scale));
-	}
+	view_notify_scale(&xwayland_toplevel->view, target_monitor);
 
 	if (client->flags.minimized)
 		desktop_minimized_push(target_desktop, node);
 
 	arrange(target_monitor, target_desktop, true);
 
-	ipc_put_status(SUB_MASK_NODE_ADD, "node_add[%s,%s,%u]\n",
-		client && client->app_id[0] ? client->app_id : "?",
-		client && client->title[0] ? client->title : "?", node->id);
+	view_notify_node_add(node);
 
 	view_set_activated(&xwayland_toplevel->view, true);
 	server.last_focused_xwayland_view = &xwayland_toplevel->view;
 
-	if (!client->flags.block_out_from_screenshare) {
-		xwayland_toplevel->view.image_capture_surface =
-			wlr_scene_surface_create(&xwayland_toplevel->view.image_capture->tree, xsurface->surface);
-	}
-	view_update_image_capture_block_out(&xwayland_toplevel->view);
-
+	view_update_image_capture(&xwayland_toplevel->view);
 	client_update_foreign_toplevel_state(client);
 
 	wlr_log(WLR_DEBUG, "XWayland window map complete: scene_tree enabled=%d shown=%d",
@@ -695,6 +684,9 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
 	(void)data;
 	xwayland_toplevel_t *xwayland_toplevel = wl_container_of(listener, xwayland_toplevel, unmap);
 
+	if (!xwayland_toplevel->view.mapped)
+		return;
+
 	xwayland_toplevel->view.mapped = false;
 	xwayland_toplevel->view.configured = false;
 	if (xwayland_toplevel->view.node)
@@ -702,20 +694,23 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
 
 	wl_list_remove(&xwayland_toplevel->commit.link);
 
-	xwayland_toplevel->view.image_capture_surface = NULL;
+	if (xwayland_toplevel->surface_tree) {
+		wlr_scene_node_destroy(&xwayland_toplevel->surface_tree->node);
+		xwayland_toplevel->surface_tree = NULL;
+	}
 
+	view_update_image_capture(&xwayland_toplevel->view);
 	view_destroy_foreign_toplevels(&xwayland_toplevel->view);
 
 	if (xwayland_toplevel->view.scene_tree) {
 		wlr_scene_node_set_enabled(&xwayland_toplevel->view.scene_tree->node, false);
 		wlr_scene_node_set_enabled(&xwayland_toplevel->view.content_tree->node, false);
 	}
-	if (xwayland_toplevel->view.node) {
-		output_t *mon = xwayland_toplevel->view.node->output;
-		desktop_t *desk = desktop_for_node(xwayland_toplevel->view.node);
 
-		if (xwayland_toplevel->view.client)
-			xwayland_toplevel->view.client->view = NULL;
+	if (xwayland_toplevel->view.node) {
+		node_t *node = xwayland_toplevel->view.node;
+		output_t *mon = node->output;
+		desktop_t *desk = desktop_for_node(node);
 
 		if (desk) {
 			if (xwayland_toplevel->view.client &&
@@ -723,36 +718,14 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
 				desk->fullscreen_recreate_pending_window_id = xwayland_toplevel->xwayland_surface->window_id;
 				desk->fullscreen_recreate_pending_pid = xwayland_toplevel->xwayland_surface->pid;
 			}
-			ipc_put_status(SUB_MASK_NODE_REMOVE, "node_remove[%s,%s,%u]\n",
-				xwayland_toplevel->view.client &&
-				xwayland_toplevel->view.client->app_id[0] ? xwayland_toplevel->view.client->app_id : "?",
-				xwayland_toplevel->view.client &&
-				xwayland_toplevel->view.client->title[0] ? xwayland_toplevel->view.client->title : "?",
-				xwayland_toplevel->view.node->id);
-			// let the layout drop the toplevel before the tree changes
-			layout_client_unmapped(mon, desk, xwayland_toplevel->view.client);
-
-			remove_node(desk, xwayland_toplevel->view.node);
-			swallow_release(desk, xwayland_toplevel->view.node);
-			if (mon && desk) {
-				arrange(mon, desk, true);
-
-				// the closed toplevel was the last one standing, unless the layout chose the focus
-				if (!layout_focus_after_unmap(mon, desk,
-					xwayland_toplevel->view.node) && (desk->focus == xwayland_toplevel->view.node ||
-					!node_focusable(desk->focus)))
-					desk->focus = desktop_fallback_focus(desk, xwayland_toplevel->view.node);
-
-				if (desk->focus != NULL)
-					focus_node(mon, desk, desk->focus);
-			}
+			view_unmap_node(&xwayland_toplevel->view, mon, desk);
+		} else {
+			if (xwayland_toplevel->view.client)
+				xwayland_toplevel->view.client->view = NULL;
+			node->destroying = true;
+			xwayland_toplevel->view.node = NULL;
+			xwayland_toplevel->view.client = NULL;
 		}
-
-		xwayland_toplevel->view.node->destroying = true;
-		xwayland_toplevel->view.node = NULL;
-		xwayland_toplevel->view.client = NULL;
-
-		desktop_special_close_if_empty(desk);
 	}
 }
 
@@ -778,10 +751,12 @@ static void handle_request_configure(struct wl_listener *listener, void *data) {
 			!client_is_maximized(xwayland_toplevel->view.client)) {
 		xwayland_toplevel_configure(xwayland_toplevel, ev->x, ev->y, ev->width, ev->height);
 		if (xwayland_toplevel->view.node) {
-			xwayland_toplevel->view.client->floating_rectangle.x = ev->x;
-			xwayland_toplevel->view.client->floating_rectangle.y = ev->y;
-			xwayland_toplevel->view.client->floating_rectangle.width = ev->width;
-			xwayland_toplevel->view.client->floating_rectangle.height = ev->height;
+			const decoration_insets_t insets = decoration_insets_for(&xwayland_toplevel->view);
+			client_t *client = xwayland_toplevel->view.client;
+			client->floating_rectangle.x = ev->x;
+			client->floating_rectangle.y = ev->y;
+			client->floating_rectangle.width = ev->width + insets.left + insets.right;
+			client->floating_rectangle.height = ev->height + insets.top + insets.bottom;
 		}
 	} else {
 		xwayland_sync_configure(xwayland_toplevel);
@@ -887,18 +862,22 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 
 	if (xwayland_toplevel->view.node) {
 		output_t *mon = xwayland_toplevel->view.node->output;
-		if (mon) {
-			desktop_t *d;
-			wl_list_for_each(d, &mon->desk_list, link) {
-				node_t *n = d->root;
-				if (n == xwayland_toplevel->view.node || (n && (n->first_child == xwayland_toplevel->view.node ||
-						n->second_child == xwayland_toplevel->view.node))) {
-					activate_node(mon, d, xwayland_toplevel->view.node);
-					break;
-				}
-			}
-		}
+		desktop_t *d = desktop_for_node(xwayland_toplevel->view.node);
+		if (mon && d)
+			activate_node(mon, d, xwayland_toplevel->view.node);
 	}
+}
+
+static void handle_request_close(struct wl_listener *listener, void *data) {
+	(void)data;
+	xwayland_toplevel_t *xwayland_toplevel = wl_container_of(listener, xwayland_toplevel,
+		request_close);
+	struct wlr_xwayland_surface *xsurface = xwayland_toplevel->xwayland_surface;
+
+	if (xsurface == NULL || xsurface->surface == NULL || !xsurface->surface->mapped)
+		return;
+
+	view_close(&xwayland_toplevel->view);
 }
 
 static void handle_request_move(struct wl_listener *listener, void *data) {
@@ -957,6 +936,21 @@ static void handle_set_hints(struct wl_listener *listener, void *data) {
 			xwayland_toplevel->view.client->title[0] ? xwayland_toplevel->view.client->title : "?",
 			xwayland_toplevel->view.node->id, xwayland_toplevel->view.client->flags.urgent ? 'U' : 'u');
 	}
+}
+
+static void handle_set_decorations(struct wl_listener *listener, void *data) {
+	(void)data;
+	xwayland_toplevel_t *xwayland_toplevel = wl_container_of(listener, xwayland_toplevel,
+		set_decorations);
+	view_t *view = &xwayland_toplevel->view;
+	if (view->client == NULL || !view->mapped || view->node == NULL)
+		return;
+
+	float_node_sync_decoration(view->node);
+	output_t *m = view->node->output;
+	desktop_t *d = desktop_for_node(view->node);
+	if (m != NULL && d != NULL)
+		arrange(m, d, true);
 }
 
 static void handle_set_startup_id(struct wl_listener *listener, void *data) {
@@ -1078,6 +1072,9 @@ static xwayland_toplevel_t *xwayland_toplevel_create(struct wlr_xwayland_surface
 	wl_signal_add(&xsurface->events.request_activate, &xwayland_toplevel->request_activate);
 	xwayland_toplevel->request_activate.notify = handle_request_activate;
 
+	wl_signal_add(&xsurface->events.request_close, &xwayland_toplevel->request_close);
+	xwayland_toplevel->request_close.notify = handle_request_close;
+
 	wl_signal_add(&xsurface->events.request_move, &xwayland_toplevel->request_move);
 	xwayland_toplevel->request_move.notify = handle_request_move;
 
@@ -1095,6 +1092,9 @@ static xwayland_toplevel_t *xwayland_toplevel_create(struct wlr_xwayland_surface
 
 	wl_signal_add(&xsurface->events.set_window_type, &xwayland_toplevel->set_window_type);
 	xwayland_toplevel->set_window_type.notify = handle_set_window_type;
+
+	wl_signal_add(&xsurface->events.set_decorations, &xwayland_toplevel->set_decorations);
+	xwayland_toplevel->set_decorations.notify = handle_set_decorations;
 
 	wl_signal_add(&xsurface->events.set_startup_id, &xwayland_toplevel->set_startup_id);
 	xwayland_toplevel->set_startup_id.notify = handle_set_startup_id;
@@ -1136,12 +1136,14 @@ static void xwayland_toplevel_destroy(xwayland_toplevel_t *xwayland_toplevel) {
 	wl_list_remove(&xwayland_toplevel->request_minimize.link);
 	wl_list_remove(&xwayland_toplevel->request_maximize.link);
 	wl_list_remove(&xwayland_toplevel->request_activate.link);
+	wl_list_remove(&xwayland_toplevel->request_close.link);
 	wl_list_remove(&xwayland_toplevel->request_move.link);
 	wl_list_remove(&xwayland_toplevel->request_resize.link);
 	wl_list_remove(&xwayland_toplevel->set_title.link);
 	wl_list_remove(&xwayland_toplevel->set_class.link);
 	wl_list_remove(&xwayland_toplevel->set_hints.link);
 	wl_list_remove(&xwayland_toplevel->set_window_type.link);
+	wl_list_remove(&xwayland_toplevel->set_decorations.link);
 	wl_list_remove(&xwayland_toplevel->set_startup_id.link);
 	wl_list_remove(&xwayland_toplevel->associate.link);
 	wl_list_remove(&xwayland_toplevel->dissociate.link);

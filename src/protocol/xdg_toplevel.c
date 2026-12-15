@@ -1,7 +1,6 @@
 #include "animation.h"
 #include "client.h"
 #include "decoration.h"
-#include "dim.h"
 #include "effects/effects.h"
 #include "input/cursor.h"
 #include "input/input_method.h"
@@ -22,13 +21,11 @@
 #include "transaction.h"
 #include "tree.h"
 #include "types.h"
-#include <math.h>
 #include <pixman.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_ext_background_effect_v1.h>
-#include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
@@ -84,7 +81,7 @@ static bool xdg_toplevel_should_use_server_decorations(xdg_toplevel_t *tl) {
 	if (tl->view.client != NULL && tl->view.client->flags.decorate_from_rule)
 		return tl->view.client->flags.decorate;
 
-	if (settings.decoration_mode == DECORATION_CSD)
+	if (view_uses_csd(&tl->view))
 		return false;
 
 	// a selected frame is drawn by the compositor
@@ -224,46 +221,26 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 		}
 	}
 
-	node_t *n = make_node(0);
-	if (n == NULL) {
-		wlr_log(WLR_ERROR, "Failed to create node for toplevel %p", (void *)toplevel);
-		return;
-	}
+	// set initial app_id and title
+	const char *app_id = toplevel->xdg_toplevel->app_id;
+	const char *title = toplevel->xdg_toplevel->title;
 
-	n->client = make_client();
-	if (n->client != NULL && toplevel->xdg_toplevel->base->resource != NULL) {
-		pid_t pid = 0;
+	pid_t pid = 0;
+	if (toplevel->xdg_toplevel->base->resource != NULL) {
 		uid_t uid;
 		gid_t gid;
 		struct wl_client *wc = wl_resource_get_client(toplevel->xdg_toplevel->base->resource);
 		if (wc != NULL)
 			wl_client_get_credentials(wc, &pid, &uid, &gid);
-		n->client->pid = pid;
 	}
-	if (n->client == NULL) {
-		wlr_log(WLR_ERROR, "Failed to create client for toplevel %p", (void *)toplevel);
-		free_node(n);
-		return;
-	}
-
-	// link client and view
-	n->client->view = &toplevel->view;
-	toplevel->view.client = n->client;
-	toplevel->view.node = n;
 
 	// populate constraints from xdg_toplevel protocol state
 	struct wlr_xdg_toplevel_state *toplevel_state = &toplevel->xdg_toplevel->current;
-	if (toplevel_state->min_width > 0)
-		n->constraints.min_width = toplevel_state->min_width;
-	if (toplevel_state->min_height > 0)
-		n->constraints.min_height = toplevel_state->min_height;
+	node_t *n = view_attach_client(&toplevel->view, NULL, pid, app_id, title, toplevel_state->min_width,
+		toplevel_state->min_height);
+	if (n == NULL)
+		return;
 
-	// set initial app_id and title
-	const char *app_id = toplevel->xdg_toplevel->app_id;
-	const char *title = toplevel->xdg_toplevel->title;
-
-	client_set_app_id(n->client, app_id);
-	client_set_title(n->client, title);
 	if (toplevel->tag != NULL)
 		snprintf(n->client->tag, sizeof(n->client->tag), "%s", toplevel->tag);
 
@@ -276,20 +253,11 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 
 	if (rule && rule->has & RULE_TYPE_MANAGE && !rule_flag(rule, RULE_TYPE_MANAGE)) {
 		wlr_log(WLR_INFO, "Window %s ignored by rule (manage=off)", app_id ? app_id : "?");
-		n->client->view = NULL;
-		toplevel->view.client = NULL;
-		toplevel->view.node = NULL;
-		free_node(n);
+		view_discard_client(&toplevel->view);
 		return;
 	}
 
-	bool should_focus = true;
-	if (rule) {
-		if (rule->has & RULE_TYPE_FOCUS && !rule_flag(rule, RULE_TYPE_FOCUS))
-			should_focus = false;
-		if (rule->has & RULE_TYPE_NO_INITIAL_FOCUS && rule_flag(rule, RULE_TYPE_NO_INITIAL_FOCUS))
-			should_focus = false;
-	}
+	const bool should_focus = rule_should_focus(rule);
 
 	session_placement_t placement;
 	session_mgmt_get_placement(toplevel->xdg_toplevel, &placement);
@@ -324,7 +292,7 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 		target_output = output_get_valid();
 		if (!target_output) {
 			wlr_log(WLR_ERROR, "No valid output available for toplevel %p", (void *)toplevel);
-			free_node(n);
+			view_discard_client(&toplevel->view);
 			return;
 		}
 	}
@@ -358,10 +326,7 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 	wlr_log(WLR_DEBUG, "  Final target desktop: %s (changed=%d)", target_desktop->name,
 		desktop_changed);
 
-	rule_apply_consequence(n, n->client, rule);
-	rule_apply_view_consequence(&toplevel->view, rule);
-	dim_update_view(&toplevel->view);
-
+	view_apply_rule(&toplevel->view, rule);
 	view_create_foreign_toplevels(&toplevel->view, app_id, title);
 
 	// center to output if floating, also ensure it does not tile
@@ -411,15 +376,11 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 		}
 	}
 
-	// let the layout adopt the new toplevel
+	// let layout adopt the new toplevel
 	layout_client_mapped(target_output, target_desktop, n->client, should_focus);
 
 	// notify client of scale
-	if (target_output && target_output->wlr_output) {
-		float scale = target_output->wlr_output->scale;
-		wlr_fractional_scale_v1_notify_scale(toplevel->xdg_toplevel->base->surface, scale);
-		wlr_surface_set_preferred_buffer_scale(toplevel->xdg_toplevel->base->surface, ceil(scale));
-	}
+	view_notify_scale(&toplevel->view, target_output);
 
 	// hide window if target desktop is not the focused desktop
 	bool target_desktop_is_focused = (target_desktop == (target_output ? target_output->desk : NULL));
@@ -449,20 +410,12 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 	toplevel->view.wants_fade = true;
 	arrange(target_output, target_desktop, true);
 
-	ipc_put_status(SUB_MASK_NODE_ADD, "node_add[%s,%s,%u]\n",
-		n->client && n->client->app_id[0] ? n->client->app_id : "?",
-		n->client && n->client->title[0] ? n->client->title : "?", n->id);
+	view_notify_node_add(n);
 
 	// apply the configured xdg-decoration policy
 	xdg_toplevel_apply_decoration_mode(toplevel);
 
-	if (!n->client->flags.block_out_from_screenshare) {
-		toplevel->view.image_capture_surface =
-			wlr_scene_surface_create(&toplevel->view.image_capture->tree,
-			toplevel->xdg_toplevel->base->surface);
-	}
-	view_update_image_capture_block_out(&toplevel->view);
-
+	view_update_image_capture(&toplevel->view);
 	client_update_foreign_toplevel_state(toplevel->view.client);
 
 	render_unfocused_client_update(n->client);
@@ -482,7 +435,7 @@ void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 	toplevel->view.mapped = false;
 	toplevel->view.configured = false;
 
-	toplevel->view.image_capture_surface = NULL;
+	view_update_image_capture(&toplevel->view);
 
 	session_mgmt_handle_state_changed(toplevel->xdg_toplevel);
 
@@ -505,7 +458,6 @@ void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 	node_t *n = toplevel->view.node;
 	output_t *m = n->output ? n->output : output_focused();
 	desktop_t *d = desktop_for_node(n);
-	bool node_held = false;
 
 	if (d == NULL) {
 		wlr_log(WLR_ERROR, "Could not find desktop for node %u, using current desktop", n->id);
@@ -514,63 +466,15 @@ void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 		m = d->output;
 	}
 
-	// freeze sibling buffers before modifying layout tree so current visual
-	// state is captured
+	// freeze sibling buffers before modifying layout tree
 	view_freeze_sibling_buffers(d, n);
 
 	if (m && d) {
-		if (n) {
-			node_set_dirty(n);
-			ipc_put_status(SUB_MASK_NODE_REMOVE, "node_remove[%s,%s,%u]\n",
-				n->client && n->client->app_id[0] ? n->client->app_id : "?",
-				n->client && n->client->title[0] ? n->client->title : "?", n->id);
-		}
-		// let the layout drop the toplevel before the tree changes
-		layout_client_unmapped(m, d, n->client);
-
-		remove_node(d, n);
-		swallow_release(d, n);
-
-		if (n)
-			n->destroying = true;
-		if (n && n->client) {
-			n->client->view = NULL;
-		}
-
-		// arrange() can commit the transaction right away, which frees a destroying node that
-		// nothing waits for any more, hold a reference until the view is reported as unmapped
-		if (n) {
-			n->ntxnrefs++;
-			node_held = true;
-		}
-		arrange(m, d, true);
-
-		toplevel->view.node = NULL;
-		toplevel->view.client = NULL;
-
-		// focus handling after removing node, unless the layout picked the focus itself
-		if (!layout_focus_after_unmap(m, d, n)) {
-			// the closed toplevel was the last one standing (floating layouts never put
-			// anything in the tree), hand the focus to the topmost toplevel left
-			if (d->focus == n || !node_focusable(d->focus)) {
-				node_t *next = desktop_fallback_focus(d, n);
-				d->focus = next;
-			}
-
-			if (d->focus != NULL)
-				focus_node(d->output ? d->output : m, d, d->focus);
-		}
+		view_unmap_node(&toplevel->view, m, d);
+	} else {
+		transaction_notify_view_unmapped(n);
+		desktop_special_close_if_empty(d);
 	}
-
-	transaction_notify_view_unmapped(n);
-
-	if (node_held) {
-		n->ntxnrefs--;
-		if (n->destroying && n->ntxnrefs == 0)
-			free_node(n);
-	}
-
-	desktop_special_close_if_empty(d);
 }
 
 void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
@@ -634,15 +538,7 @@ void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 
 				if (c->state == STATE_FLOATING) {
 					if (!stale && c->floating_rectangle.width > 0) {
-						const decoration_insets_t insets = decoration_insets_for(&toplevel->view);
-						const int frame_w = toplevel->view.geometry.width + insets.left + insets.right;
-						const int frame_h = toplevel->view.geometry.height + insets.top + insets.bottom;
-						int old_w = c->floating_rectangle.width;
-						int old_h = c->floating_rectangle.height;
-						c->floating_rectangle.width = frame_w;
-						c->floating_rectangle.height = frame_h;
-						c->floating_rectangle.x += (old_w - frame_w) / 2;
-						c->floating_rectangle.y += (old_h - frame_h) / 2;
+						float_node_sync_decoration(toplevel->view.node);
 						wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, toplevel->view.geometry.width,
 							toplevel->view.geometry.height);
 						toplevel->view.last_requested.width = toplevel->view.geometry.width;
@@ -878,15 +774,12 @@ xdg_toplevel_t *xdg_toplevel_create(struct wlr_xdg_toplevel *xdg_toplevel) {
 		return NULL;
 	}
 
-	toplevel->unmap.notify = xdg_toplevel_unmap;
-	wl_signal_add(&xdg_toplevel->base->surface->events.unmap, &toplevel->unmap);
-
 	// create surface scene within the content tree
 	struct wlr_scene_tree *xdg_tree = wlr_scene_xdg_surface_create(toplevel->view.content_tree,
 		xdg_toplevel->base);
 	if (!xdg_tree) {
 		wlr_log(WLR_ERROR, "Failed to create XDG surface scene for toplevel");
-		wlr_scene_node_destroy(&toplevel->view.scene_tree->node);
+		view_destroy(&toplevel->view);
 		free(toplevel);
 		return NULL;
 	}
@@ -897,6 +790,9 @@ xdg_toplevel_t *xdg_toplevel_create(struct wlr_xdg_toplevel *xdg_toplevel) {
 	wlr_scene_node_set_enabled(&toplevel->view.scene_tree->node, false);
 
 	// register event listeners
+	toplevel->unmap.notify = xdg_toplevel_unmap;
+	wl_signal_add(&xdg_toplevel->base->surface->events.unmap, &toplevel->unmap);
+
 	toplevel->map.notify = xdg_toplevel_map;
 	wl_signal_add(&xdg_toplevel->base->surface->events.map, &toplevel->map);
 

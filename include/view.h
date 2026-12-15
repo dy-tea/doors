@@ -101,6 +101,8 @@ typedef struct view_impl_t {
 xdg_toplevel_t *view_to_xdg(view_t *view);
 xwayland_toplevel_t *view_to_xwayland(view_t *view);
 
+bool view_uses_csd(const view_t *view);
+
 struct wlr_surface *view_wlr_surface(view_t *view);
 bool view_is_ready(view_t *view);
 
@@ -136,6 +138,15 @@ void view_configure(view_t *view, struct wlr_box rect);
 
 void view_set_title(const view_t *view, const char *title);
 void view_set_app_id(const view_t *view, const char *app_id);
+
+node_t *view_attach_client(view_t *view, output_t *output, pid_t pid, const char *app_id,
+	const char *title, int min_width, int min_height);
+void view_discard_client(view_t *view);
+void view_unmap_node(view_t *view, output_t *output, desktop_t *desktop);
+void view_notify_scale(const view_t *view, const output_t *output);
+void view_update_image_capture(view_t *view);
+void view_notify_node_add(const node_t *node);
+void view_notify_node_remove(const node_t *node);
 
 void view_create_foreign_toplevels(view_t *view, const char *app_id, const char *title);
 void view_destroy_foreign_toplevels(view_t *view);
