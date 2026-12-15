@@ -18,6 +18,13 @@ typedef enum {
 	VIEW_XWAYLAND,
 } view_type_t;
 
+typedef struct saved_surface_buffer_t {
+	struct wlr_scene_buffer *buffer;
+	int x, y;
+	int dst_width, dst_height;
+	struct wlr_fbox src_box;
+} saved_surface_buffer_t;
+
 struct view_t {
 	view_type_t type;
 	const struct view_impl_t *impl;
@@ -27,6 +34,8 @@ struct view_t {
 	struct wlr_scene_tree *scene_tree; // Parent container
 	struct wlr_scene_tree *content_tree; // Client content
 	struct wlr_scene_tree *saved_surface_tree; // Saved buffer snapshot
+	saved_surface_buffer_t *saved_buffers;
+	size_t saved_buffer_count;
 	struct wlr_scene_buffer *output_handler; // For tracking output enter/leave events
 
 	surface_blur_t *blur;
@@ -103,6 +112,10 @@ void view_resolve_content_layout(const view_t *view, struct wlr_box container,
 void view_resolve_tiled_layout(const view_t *view, struct wlr_box container,
 	struct wlr_box *content_offset, struct wlr_box *border_size, struct wlr_box *border_offset);
 
+int view_anchor_offset(int anchor, int container, int content);
+struct wlr_box view_tiled_content_clip(const view_t *view, struct wlr_box content_rect,
+	struct wlr_box raw_offset, struct wlr_box surface_size);
+
 typedef struct {
 	struct wlr_box content; // surface box, relative to the tile
 	struct wlr_box frame; // box the decoration and the border wrap
@@ -128,6 +141,7 @@ void view_create_foreign_toplevels(view_t *view, const char *app_id, const char 
 void view_destroy_foreign_toplevels(view_t *view);
 
 void view_save_buffer(view_t *view);
+bool view_saved_buffer_bounds(const view_t *view, struct wlr_box *bounds);
 void view_crop_saved_buffer(view_t *view, struct wlr_box box, struct wlr_box *visible);
 void view_remove_saved_buffer(view_t *view);
 void view_send_frame_done(view_t *view);

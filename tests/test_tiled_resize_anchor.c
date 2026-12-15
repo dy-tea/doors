@@ -1,3 +1,4 @@
+#include "client.h"
 #include "test.h"
 #include "view.h"
 
@@ -65,6 +66,43 @@ int main(void) {
 	r = resolve(&view, 490, 800);
 	CHECK(r.content.x == 0);
 	CHECK(r.border_offset.x == 0 && r.border_size.width == 490);
+
+	// layout keeps surface pinned to end edge and frame in the tile
+	view.content_anchor_x = 1;
+	view.geometry.width = 495;
+	view.geometry.height = 800;
+	client_t client = {0};
+	client.state = STATE_TILED;
+	view.client = &client;
+	view_layout_t layout = {0};
+	view_resolve_layout(&view, (struct wlr_box){
+		.width = 490,
+		.height = 800
+	}, (decoration_insets_t){0}, &layout);
+	CHECK(layout.content.x == -5 && layout.content.width == 490);
+	CHECK(layout.frame.x == 0 && layout.frame.width == 490);
+
+	CHECK(view_anchor_offset(1, 500, 495) == 5);
+	CHECK(view_anchor_offset(1, 500, 520) == -20);
+	CHECK(view_anchor_offset(-1, 500, 495) == 0);
+	CHECK(view_anchor_offset(0, 500, 400) == 50);
+	CHECK(view_anchor_offset(0, 500, 600) == 0);
+
+	// decoration insets stay around visible content while end edge is pinned
+	view.geometry.width = 305;
+	view.geometry.height = 100;
+	view.content_anchor_x = 1;
+	view.content_anchor_y = 0;
+	view_resolve_layout(&view, (struct wlr_box){
+		.width = 300,
+		.height = 200
+	}, (decoration_insets_t){
+		.top = 20,
+	}, &layout);
+	CHECK(layout.content.x == -5 && layout.content.y == 60);
+	CHECK(layout.content.width == 300 && layout.content.height == 100);
+	CHECK(layout.frame.x == 0 && layout.frame.y == 40);
+	CHECK(layout.frame.width == 300 && layout.frame.height == 120);
 
 	if (test_failures) {
 		fprintf(stderr, "%d of %d checks failed\n", test_failures, test_checks);

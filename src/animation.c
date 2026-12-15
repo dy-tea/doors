@@ -7,6 +7,7 @@
 #include "spring.h"
 #include "str.h"
 #include "surface.h"
+#include "transaction.h"
 #include "tree.h"
 #include "types.h"
 #include "view.h"
@@ -794,67 +795,91 @@ static void update_resize_entry(animation_entry_t *entry) {
 	struct wlr_box content_offset = {0};
 	struct wlr_box border_size = box;
 	struct wlr_box surface_size = {0};
+	int content_x = 0, content_y = 0;
 
 	if (frozen) {
-		// the snapshot keeps the coordinates of the content tree it was copied
-		// from, so the frame starts an inset above and to the left of it
+		// snapshot keeps coordinates of content tree it was copied from
 		struct wlr_box full = {0};
-		view_crop_saved_buffer(entry->view, (struct wlr_box){
-			.x = -100000,
-			.y = -100000,
-			.width = 200000,
-			.height = 200000
-		}, &full);
+		if (view_saved_buffer_bounds(entry->view, &full)) {
+			const int ax = view_anchor_offset(entry->view->content_anchor_x, content_area.width, full.width);
+			const int ay = view_anchor_offset(entry->view->content_anchor_y, content_area.height,
+				full.height);
 
-		if (full.width > 0 && full.height > 0) {
-			content_offset = (struct wlr_box){
-				.x = full.x - inset_l,
-				.y = full.y - inset_t,
-			};
-			if (content_offset.x < 0)
-				content_offset.x = 0;
-			if (content_offset.y < 0)
-				content_offset.y = 0;
-
-			// the snapshot can be larger than the animated frame, so size the
-			// border around what of it actually shows
-			struct wlr_box visible = {0};
-			view_crop_saved_buffer(entry->view, (struct wlr_box){
-				.x = full.x,
-				.y = full.y,
+			// so crop to inside the animated content area
+			struct wlr_box crop = {0};
+			if (wlr_box_intersection(&crop, &full, &(struct wlr_box){
+				.x = full.x - ax,
+				.y = full.y - ay,
 				.width = content_area.width,
-				.height = content_area.height
-			}, &visible);
+				.height = content_area.height,
+			})) {
+				struct wlr_box visible = {0};
+				view_crop_saved_buffer(entry->view, crop, &visible);
 
-			if (visible.width > 0 && visible.height > 0) {
-				border_size.width = visible.width + inset_l + inset_r;
-				border_size.height = visible.height + inset_t + inset_b;
+				if (visible.width > 0 && visible.height > 0) {
+					// keep snapshot on same edge of animated frame
+					wlr_scene_node_set_position(&entry->view->saved_surface_tree->node, inset_l + ax - full.x,
+						inset_t + ay - full.y);
+
+					content_offset.x = ax > 0 ? ax : 0;
+					content_offset.y = ay > 0 ? ay : 0;
+					border_size.width = visible.width + inset_l + inset_r;
+					border_size.height = visible.height + inset_t + inset_b;
+				}
 			}
 		}
 	} else {
-		const struct wlr_box target_content = view_frame_to_content((struct wlr_box){
-			.width = entry->to.width,
-			.height = entry->to.height
-		}, insets);
-		struct wlr_box target_offset = {0};
-		view_resolve_content_layout(entry->view, target_content, &target_offset, NULL);
-		view_resolve_content_layout(entry->view, content_area, NULL, &surface_size);
+		const client_t *c = entry->node ? entry->node->client : NULL;
+		const int geo_w = (int)entry->view->geometry.width;
+		const int geo_h = (int)entry->view->geometry.height;
 
-		border_size.width = surface_size.width + inset_l + inset_r;
-		border_size.height = surface_size.height + inset_t + inset_b;
+		if (c != NULL && IS_TILED(c)) {
+			struct wlr_box raw_offset = {0};
+			struct wlr_box border_offset = {0};
 
-		content_offset.x = resize_surface_offset(x, content_area.width, entry->to.x, target_content.width,
-			(int)entry->view->geometry.width, target_offset.x);
-		content_offset.y = resize_surface_offset(y, content_area.height, entry->to.y,
-			target_content.height, (int)entry->view->geometry.height, target_offset.y);
+			view_resolve_tiled_layout(entry->view, (struct wlr_box){
+				.width = content_area.width,
+				.height = content_area.height,
+			}, &raw_offset, &surface_size, &border_offset);
 
-		struct wlr_box clip = {
-			.x = entry->view->geometry.x,
-			.y = entry->view->geometry.y,
-			.width = surface_size.width,
-			.height = surface_size.height,
-		};
-		wlr_scene_subsurface_tree_set_clip(&entry->view->content_tree->node, &clip);
+			border_size.width = surface_size.width + inset_l + inset_r;
+			border_size.height = surface_size.height + inset_t + inset_b;
+			content_offset = border_offset;
+
+			content_x = raw_offset.x + inset_l;
+			content_y = raw_offset.y + inset_t;
+
+			struct wlr_box clip = view_tiled_content_clip(entry->view, content_area, raw_offset,
+				surface_size);
+			wlr_scene_subsurface_tree_set_clip(&entry->view->content_tree->node, &clip);
+		} else {
+			const struct wlr_box target_content = view_frame_to_content((struct wlr_box){
+				.width = entry->to.width,
+				.height = entry->to.height
+			}, insets);
+			struct wlr_box target_offset = {0};
+			view_resolve_content_layout(entry->view, target_content, &target_offset, NULL);
+			view_resolve_content_layout(entry->view, content_area, NULL, &surface_size);
+
+			border_size.width = surface_size.width + inset_l + inset_r;
+			border_size.height = surface_size.height + inset_t + inset_b;
+
+			content_offset.x = resize_surface_offset(x, content_area.width, entry->to.x, target_content.width,
+				geo_w, target_offset.x);
+			content_offset.y = resize_surface_offset(y, content_area.height, entry->to.y,
+				target_content.height, geo_h, target_offset.y);
+
+			content_x = content_offset.x + inset_l;
+			content_y = content_offset.y + inset_t;
+
+			struct wlr_box clip = {
+				.x = entry->view->geometry.x,
+				.y = entry->view->geometry.y,
+				.width = surface_size.width,
+				.height = surface_size.height,
+			};
+			wlr_scene_subsurface_tree_set_clip(&entry->view->content_tree->node, &clip);
+		}
 	}
 
 	entry->border_offset = content_offset;
@@ -863,8 +888,7 @@ static void update_resize_entry(animation_entry_t *entry) {
 	if (!frozen && entry->node && entry->node->client) {
 		const client_t *c = entry->node->client;
 		if (IS_TILED(c) || c->state == STATE_FLOATING || c->state == STATE_FULLSCREEN)
-			wlr_scene_node_set_position(&entry->view->content_tree->node, content_offset.x + inset_l,
-				content_offset.y + inset_t);
+			wlr_scene_node_set_position(&entry->view->content_tree->node, content_x, content_y);
 	}
 
 	// update borders to follow the animated size
@@ -1241,7 +1265,8 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 
 			if (is_entry_done(entry)) {
 				wlr_scene_node_set_position(&entry->scene_tree->node, entry->to.x, entry->to.y);
-				if (entry->view) {
+				// newer layouts may still need frozen snapshot to stay on screen
+				if (entry->view && !transaction_layout_pending(entry->node)) {
 					view_center_and_clip_surface(entry->view);
 					view_remove_saved_buffer(entry->view);
 				}

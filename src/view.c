@@ -483,30 +483,22 @@ void view_resolve_content_layout(const view_t *view, const struct wlr_box contai
 		};
 }
 
+int view_anchor_offset(const int anchor, const int container, const int content) {
+	if (container <= 0 || content <= 0 || anchor < 0)
+		return 0;
+	if (anchor > 0)
+		return container - content;
+	return content < container ? (container - content) / 2 : 0;
+}
+
 void view_resolve_tiled_layout(const view_t *view, const struct wlr_box container,
 		struct wlr_box *content_offset, struct wlr_box *border_size, struct wlr_box *border_offset) {
 	const int cw = container.width > 0 ? container.width : 0;
 	const int ch = container.height > 0 ? container.height : 0;
 	const int gw = view->geometry.width > 0 ? view->geometry.width : 0;
 	const int gh = view->geometry.height > 0 ? view->geometry.height : 0;
-	int ox = 0, oy = 0;
-
-	if (gw > 0 && cw > 0) {
-		if (view->content_anchor_x < 0)
-			ox = 0;
-		else if (view->content_anchor_x > 0)
-			ox = cw - gw;
-		else if (gw < cw)
-			ox = (cw - gw) / 2;
-	}
-	if (gh > 0 && ch > 0) {
-		if (view->content_anchor_y < 0)
-			oy = 0;
-		else if (view->content_anchor_y > 0)
-			oy = ch - gh;
-		else if (gh < ch)
-			oy = (ch - gh) / 2;
-	}
+	const int ox = view_anchor_offset(view->content_anchor_x, cw, gw);
+	const int oy = view_anchor_offset(view->content_anchor_y, ch, gh);
 
 	if (content_offset)
 		*content_offset = (struct wlr_box){
@@ -527,6 +519,31 @@ void view_resolve_tiled_layout(const view_t *view, const struct wlr_box containe
 		};
 }
 
+struct wlr_box view_tiled_content_clip(const view_t *view, const struct wlr_box content_rect,
+		const struct wlr_box raw_offset, const struct wlr_box surface_size) {
+	struct wlr_box clip = {
+		.x = view->geometry.x,
+		.y = view->geometry.y,
+		.width = content_rect.width,
+		.height = content_rect.height,
+	};
+
+	if (view->geometry.width > 0) {
+		if (raw_offset.x < 0)
+			clip.x -= raw_offset.x;
+		else
+			clip.width = surface_size.width;
+	}
+	if (view->geometry.height > 0) {
+		if (raw_offset.y < 0)
+			clip.y -= raw_offset.y;
+		else
+			clip.height = surface_size.height;
+	}
+
+	return clip;
+}
+
 void view_resolve_layout(const view_t *view, const struct wlr_box container,
 		const decoration_insets_t insets, view_layout_t *out) {
 	if (out == NULL)
@@ -541,33 +558,28 @@ void view_resolve_layout(const view_t *view, const struct wlr_box container,
 	const struct wlr_box content_rect = view_frame_to_content(container, in);
 
 	struct wlr_box content_offset = {0};
-	struct wlr_box surface_size = {0};
-	struct wlr_box surface_offset = {0};
+	struct wlr_box border_size = {0};
+	struct wlr_box border_offset = {0};
 
 	if (view != NULL && view->client != NULL && IS_TILED(view->client)) {
-		view_resolve_tiled_layout(view, content_rect, &content_offset, &surface_size, &surface_offset);
+		view_resolve_tiled_layout(view, content_rect, &content_offset, &border_size, &border_offset);
 	} else {
-		view_resolve_content_layout(view, content_rect, &content_offset, &surface_size);
-		surface_offset = content_offset;
+		view_resolve_content_layout(view, content_rect, &content_offset, &border_size);
+		border_offset = content_offset;
 	}
 
 	out->content = (struct wlr_box){
-		.x = surface_offset.x + in.left,
-		.y = surface_offset.y + in.top,
-		.width = surface_size.width,
-		.height = surface_size.height,
+		.x = content_offset.x + in.left,
+		.y = content_offset.y + in.top,
+		.width = border_size.width,
+		.height = border_size.height,
 	};
 
-	if (in.top == 0 && in.right == 0 && in.bottom == 0 && in.left == 0) {
-		out->frame = out->content;
-		return;
-	}
-
 	out->frame = (struct wlr_box){
-		.x = surface_offset.x,
-		.y = surface_offset.y,
-		.width = surface_size.width + in.left + in.right,
-		.height = surface_size.height + in.top + in.bottom,
+		.x = border_offset.x,
+		.y = border_offset.y,
+		.width = border_size.width + in.left + in.right,
+		.height = border_size.height + in.top + in.bottom,
 	};
 }
 
@@ -660,32 +672,21 @@ void view_center_and_clip_surface(view_t *view) {
 	}
 
 	if (!wl_list_empty(&view->content_tree->children) && container_rect) {
-		int clip_x = view->geometry.x;
-		int clip_y = view->geometry.y;
-		int clip_w = content_rect.width;
-		int clip_h = content_rect.height;
-		if (tiled && view->geometry.width > 0 && view->geometry.height > 0) {
-			if (x < 0) {
-				clip_x -= x;
-				clip_w = content_rect.width;
-			} else {
-				clip_w = view->geometry.width < content_rect.width ? view->geometry.width : content_rect.width;
-			}
-			if (y < 0) {
-				clip_y -= y;
-				clip_h = content_rect.height;
-			} else {
-				clip_h = view->geometry.height < content_rect.height ? view->geometry.height :
-					content_rect.height;
-			}
-		}
-
-		const struct wlr_box clip = {
-			.x = clip_x,
-			.y = clip_y,
-			.width = clip_w,
-			.height = clip_h
+		struct wlr_box clip = {
+			.x = view->geometry.x,
+			.y = view->geometry.y,
+			.width = content_rect.width,
+			.height = content_rect.height,
 		};
+		if (tiled && view->geometry.width > 0 && view->geometry.height > 0) {
+			clip = view_tiled_content_clip(view, content_rect, (struct wlr_box){
+				.x = x - insets.left,
+				.y = y - insets.top,
+			}, (struct wlr_box){
+				.width = layout.content.width,
+				.height = layout.content.height,
+			});
+		}
 
 		wlr_scene_subsurface_tree_set_clip(&view->content_tree->node, clip_to_geometry ? &clip : NULL);
 	}
@@ -802,7 +803,8 @@ static int buffer_copy_count = 0;
 
 static void save_buffer_iterator(struct wlr_scene_buffer *buffer, const int sx, const int sy,
 		void *data) {
-	struct wlr_scene_tree *tree = data;
+	view_t *view = data;
+	struct wlr_scene_tree *tree = view->saved_surface_tree;
 
 	buffer_copy_count++;
 	wlr_log(WLR_DEBUG, "Buffer save: buffer=%p, sx=%d, sy=%d", (void *)buffer, sx, sy);
@@ -827,6 +829,22 @@ static void save_buffer_iterator(struct wlr_scene_buffer *buffer, const int sx, 
 	wlr_scene_buffer_set_transform(sbuf, buffer->transform);
 	wlr_scene_buffer_set_buffer(sbuf, buffer->buffer);
 
+	saved_surface_buffer_t *states = realloc(view->saved_buffers,
+		(view->saved_buffer_count + 1) * sizeof(*states));
+	if (states == NULL) {
+		wlr_scene_node_destroy(&sbuf->node);
+		return;
+	}
+	view->saved_buffers = states;
+	states[view->saved_buffer_count++] = (saved_surface_buffer_t){
+		.buffer = sbuf,
+		.x = sx,
+		.y = sy,
+		.dst_width = buffer->dst_width,
+		.dst_height = buffer->dst_height,
+		.src_box = src_box,
+	};
+
 	wlr_log(WLR_DEBUG, "Successfully copied buffer %dx%d at (%d,%d)", buffer->dst_width,
 		buffer->dst_height, sx, sy);
 }
@@ -835,11 +853,15 @@ void view_save_buffer(view_t *view) {
 	if (!view || !view->scene_tree || !view->content_tree)
 		return;
 
-	// removed saved buffer
-	if (view->saved_surface_tree) {
-		wlr_log(WLR_DEBUG, "Removing existing saved buffer before saving new one");
-		view_remove_saved_buffer(view);
+	if (view->saved_surface_tree && animation_is_resizing(view->node)) {
+		wlr_log(WLR_DEBUG, "Keeping saved buffer for active resize");
+		return;
 	}
+
+	// removed saved buffer
+	if (view->saved_surface_tree)
+		wlr_log(WLR_DEBUG, "Removing existing saved buffer before saving new one");
+	view_remove_saved_buffer(view);
 
 	view->saved_surface_tree = wlr_scene_tree_create(view->scene_tree);
 	if (!view->saved_surface_tree) {
@@ -853,8 +875,7 @@ void view_save_buffer(view_t *view) {
 	buffer_copy_count = 0;
 	wlr_log(WLR_DEBUG, "Starting buffer iteration for content_tree=%p", (void *)view->content_tree);
 
-	wlr_scene_node_for_each_buffer(&view->content_tree->node, save_buffer_iterator,
-		view->saved_surface_tree);
+	wlr_scene_node_for_each_buffer(&view->content_tree->node, save_buffer_iterator, view);
 
 	wlr_log(WLR_DEBUG, "Buffer iteration complete, copied %d buffers", buffer_copy_count);
 
@@ -865,6 +886,9 @@ void view_save_buffer(view_t *view) {
 		// cleanup
 		wlr_scene_node_destroy(&view->saved_surface_tree->node);
 		view->saved_surface_tree = NULL;
+		free(view->saved_buffers);
+		view->saved_buffers = NULL;
+		view->saved_buffer_count = 0;
 		wlr_log(WLR_DEBUG, "No buffers to save for toplevel - destroyed saved tree");
 	} else {
 		wlr_scene_node_set_enabled(&view->content_tree->node, false);
@@ -872,11 +896,6 @@ void view_save_buffer(view_t *view) {
 		wlr_log(WLR_DEBUG, "Saved buffer for toplevel - swapped content_tree for saved_surface_tree");
 	}
 }
-
-typedef struct {
-	struct wlr_box box;
-	struct wlr_box visible;
-} saved_crop_t;
 
 static void saved_crop_union(struct wlr_box *box, int x, int y, int width, int height) {
 	if (width < 1 || height < 1)
@@ -904,49 +923,60 @@ static void saved_crop_union(struct wlr_box *box, int x, int y, int width, int h
 	box->height = y2 - box->y;
 }
 
-static void crop_saved_buffer(struct wlr_scene_buffer *buffer, const int sx, const int sy,
-		void *data) {
-	saved_crop_t *crop = data;
-	const struct wlr_box *box = &crop->box;
-	const int bx = box->x, by = box->y;
+static void crop_saved_buffer(saved_surface_buffer_t *state, const struct wlr_box *box,
+		struct wlr_box *visible) {
+	const int sx = state->x, sy = state->y;
 	const int bw = box->width, bh = box->height;
-	const int vx = sx > bx ? sx : bx, vy = sy > by ? sy : by;
-	int vx2 = sx + buffer->dst_width;
-	int vy2 = sy + buffer->dst_height;
-	if (vx2 > bx + bw)
-		vx2 = bx + bw;
-	if (vy2 > by + bh)
-		vy2 = by + bh;
+	const int vx = sx > box->x ? sx : box->x;
+	const int vy = sy > box->y ? sy : box->y;
+	int vx2 = sx + state->dst_width;
+	int vy2 = sy + state->dst_height;
+	if (vx2 > box->x + bw)
+		vx2 = box->x + bw;
+	if (vy2 > box->y + bh)
+		vy2 = box->y + bh;
 
 	if (vx2 <= vx || vy2 <= vy) {
-		wlr_scene_node_set_enabled(&buffer->node, false);
+		wlr_scene_node_set_enabled(&state->buffer->node, false);
 		return;
 	}
 
-	wlr_scene_node_set_enabled(&buffer->node, true);
+	wlr_scene_node_set_enabled(&state->buffer->node, true);
 
-	const double kx = buffer->dst_width > 0 ? (double)buffer->src_box.width / buffer->dst_width : 1.0;
-	const double ky = buffer->dst_height > 0 ? (double)buffer->src_box.height / buffer->dst_height :
-		1.0;
+	const double kx = state->dst_width > 0 ? (double)state->src_box.width / state->dst_width : 1.0;
+	const double ky = state->dst_height > 0 ? (double)state->src_box.height / state->dst_height : 1.0;
 
 	const struct wlr_fbox src = {
-		.x = buffer->src_box.x + (vx - sx) * kx,
-		.y = buffer->src_box.y + (vy - sy) * ky,
+		.x = state->src_box.x + (vx - sx) * kx,
+		.y = state->src_box.y + (vy - sy) * ky,
 		.width = (vx2 - vx) * kx,
 		.height = (vy2 - vy) * ky,
 	};
 
-	wlr_scene_node_set_position(&buffer->node, vx, vy);
-	wlr_scene_buffer_set_source_box(buffer, &src);
-	wlr_scene_buffer_set_dest_size(buffer, vx2 - vx, vy2 - vy);
+	wlr_scene_node_set_position(&state->buffer->node, vx, vy);
+	wlr_scene_buffer_set_source_box(state->buffer, &src);
+	wlr_scene_buffer_set_dest_size(state->buffer, vx2 - vx, vy2 - vy);
 
-	saved_crop_union(&crop->visible, vx, vy, vx2 - vx, vy2 - vy);
+	saved_crop_union(visible, vx, vy, vx2 - vx, vy2 - vy);
+}
+
+bool view_saved_buffer_bounds(const view_t *view, struct wlr_box *bounds) {
+	struct wlr_box box = {0};
+
+	if (view != NULL && view->saved_surface_tree != NULL) {
+		for (size_t i = 0; i < view->saved_buffer_count; i++) {
+			const saved_surface_buffer_t *state = &view->saved_buffers[i];
+			saved_crop_union(&box, state->x, state->y, state->dst_width, state->dst_height);
+		}
+	}
+
+	if (bounds != NULL)
+		*bounds = box;
+	return box.width > 0 && box.height > 0;
 }
 
 void view_crop_saved_buffer(view_t *view, struct wlr_box box, struct wlr_box *visible) {
-	saved_crop_t crop = {
-		.box = box
-	};
+	struct wlr_box union_box = {0};
 
 	if (visible)
 		*visible = (struct wlr_box){0};
@@ -954,14 +984,23 @@ void view_crop_saved_buffer(view_t *view, struct wlr_box box, struct wlr_box *vi
 	if (!view || !view->saved_surface_tree)
 		return;
 
-	wlr_scene_node_for_each_buffer(&view->saved_surface_tree->node, crop_saved_buffer, &crop);
+	// states keep starting snapshot, so cropping is repeatable
+	for (size_t i = 0; i < view->saved_buffer_count; i++)
+		crop_saved_buffer(&view->saved_buffers[i], &box, &union_box);
 
 	if (visible)
-		*visible = crop.visible;
+		*visible = union_box;
 }
 
 void view_remove_saved_buffer(view_t *view) {
-	if (!view || !view->saved_surface_tree)
+	if (!view)
+		return;
+
+	free(view->saved_buffers);
+	view->saved_buffers = NULL;
+	view->saved_buffer_count = 0;
+
+	if (!view->saved_surface_tree)
 		return;
 	wlr_log(WLR_DEBUG, "Removing saved buffer for toplevel");
 
