@@ -70,7 +70,7 @@ struct view_t {
 
 	// interactive resize of floating window
 	struct {
-		bool active;
+		bool active, settling;
 		uint32_t edges;
 		struct wlr_box target, applied;
 	} drag_resize;

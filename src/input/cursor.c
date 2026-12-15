@@ -65,6 +65,9 @@ static uint32_t get_time_ms(void) {
 }
 
 static void reset_cursor_mode(void) {
+	if (server.cursor_mode == CURSOR_RESIZE && server.grabbed_view != NULL)
+		view_drag_resize_release(server.grabbed_view);
+
 	if (server.tiled_resize.node) {
 		const node_t *node = server.tiled_resize.node;
 		output_t *m = node->output;
@@ -417,16 +420,59 @@ static void apply_floating_frame(view_t *view, const struct wlr_box frame) {
 	view_center_and_clip_surface(view);
 }
 
-void view_drag_resize_commit(view_t *view, const bool settled) {
-	if (!view->drag_resize.active)
+void view_drag_resize_cancel(view_t *view) {
+	if (view == NULL)
 		return;
+
+	view->drag_resize.active = false;
+	view->drag_resize.settling = false;
+	view->drag_resize.edges = 0;
+	view->drag_resize.target = (struct wlr_box){0};
+	view->drag_resize.applied = (struct wlr_box){0};
+}
+
+static bool drag_resize_reached_target(const view_t *view, const decoration_insets_t insets) {
+	const struct wlr_box target = view->drag_resize.target;
+	const int width = target.width - insets.left - insets.right;
+	const int height = target.height - insets.top - insets.bottom;
+	return width > 0 && height > 0 && view->geometry.width == width && view->geometry.height == height;
+}
+
+void view_drag_resize_release(view_t *view) {
+	if (view == NULL || !view->drag_resize.active)
+		return;
+
+	view->drag_resize.active = false;
+	client_t *c = view->node ? view->node->client : NULL;
+	if (!c || c->state != STATE_FLOATING || !wlr_box_equal(&c->floating_rectangle,
+			&view->drag_resize.applied)) {
+		view_drag_resize_cancel(view);
+		return;
+	}
+
+	const decoration_insets_t insets = decoration_insets_for(view);
+	if (drag_resize_reached_target(view, insets)) {
+		view_drag_resize_cancel(view);
+		return;
+	}
+
+	view->drag_resize.settling = true;
+}
+
+bool view_drag_resize_commit(view_t *view) {
+	if (view == NULL)
+		return false;
+
+	const bool pointer_drag = server.cursor_mode == CURSOR_RESIZE && server.grabbed_view == view;
+	if (!view->drag_resize.active && !view->drag_resize.settling)
+		return pointer_drag;
 
 	client_t *c = view->node ? view->node->client : NULL;
 	const struct wlr_box applied = view->drag_resize.applied;
-	// something else moved or resized the window since, so the drag is history
+
 	if (!c || c->state != STATE_FLOATING || !wlr_box_equal(&c->floating_rectangle, &applied)) {
-		view->drag_resize.active = false;
-		return;
+		view_drag_resize_cancel(view);
+		return false;
 	}
 
 	const decoration_insets_t insets = decoration_insets_for(view);
@@ -447,8 +493,29 @@ void view_drag_resize_commit(view_t *view, const bool settled) {
 		apply_floating_frame(view, frame);
 	view->drag_resize.applied = frame;
 
-	if (settled && !(server.cursor_mode == CURSOR_RESIZE && server.grabbed_view == view))
-		view->drag_resize.active = false;
+	if (view->drag_resize.settling && drag_resize_reached_target(view, insets))
+		view_drag_resize_cancel(view);
+
+	return true;
+}
+
+bool view_drag_resize_keep_target(view_t *view) {
+	if (view == NULL || server.cursor_mode != CURSOR_RESIZE || server.grabbed_view != view)
+		return false;
+
+	client_t *c = view->node ? view->node->client : NULL;
+	if (c == NULL)
+		return true;
+
+	struct wlr_box frame = view->drag_resize.active ? view->drag_resize.target : c->floating_rectangle;
+	if (frame.width <= 0 || frame.height <= 0)
+		return true;
+
+	struct wlr_box content = view_content_rectangle(view, frame);
+	content.x = frame.x;
+	content.y = frame.y;
+	view_configure(view, content);
+	return true;
 }
 
 static void process_cursor_resize(void) {
@@ -524,8 +591,10 @@ static void process_cursor_resize(void) {
 
 	// frame, shadow and blur must not run ahead of client draw
 	if (view->impl->resize_on_commit) {
-		if (!view->drag_resize.active)
+		if (!view->drag_resize.active) {
 			view->drag_resize.applied = c->floating_rectangle;
+			view->drag_resize.settling = false;
+		}
 		view->drag_resize.active = true;
 		view->drag_resize.edges = server.resize_edges;
 		view->drag_resize.target = frame;
@@ -684,7 +753,7 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges) {
 	server.grabbed_view = view;
 	server.cursor_mode = mode;
-	view->drag_resize.active = false;
+	view_drag_resize_cancel(view);
 
 	// clear tiled resize state
 	server.tiled_resize.node = NULL;

@@ -1,6 +1,5 @@
 #include "animation.h"
 #include "client.h"
-#include "effects/backend.h"
 #include "input/cursor.h"
 #include "input/input_method.h"
 #include "input/seat.h"
@@ -439,11 +438,13 @@ static const view_impl_t xwayland_view_impl = {
 	.set_activated = xwayland_view_impl_set_activated,
 	.close = xwayland_view_impl_close,
 	.configure = xwayland_view_impl_configure,
+	.resize_on_commit = true,
 };
 
 static void handle_commit(struct wl_listener *listener, void *data) {
 	(void)data;
 	xwayland_toplevel_t *xwayland_toplevel = wl_container_of(listener, xwayland_toplevel, commit);
+	view_t *view = &xwayland_toplevel->view;
 	struct wlr_xwayland_surface *xsurface = xwayland_toplevel->xwayland_surface;
 	struct wlr_surface_state *state = &xsurface->surface->current;
 
@@ -451,19 +452,23 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 	new_geo.width = state->width;
 	new_geo.height = state->height;
 
-	if (xwayland_toplevel->view.geometry.width != new_geo.width ||
-			xwayland_toplevel->view.geometry.height != new_geo.height) {
-		xwayland_toplevel->view.geometry = new_geo;
-		const bool floating = xwayland_toplevel->view.client != NULL &&
-			xwayland_toplevel->view.client->state == STATE_FLOATING && xwayland_toplevel->view.node != NULL;
-		if (floating)
-			float_node_sync_decoration(xwayland_toplevel->view.node);
+	const bool size_changed = view->geometry.width != new_geo.width ||
+		view->geometry.height != new_geo.height;
+	if (size_changed)
+		view->geometry = new_geo;
 
-		if (xwayland_toplevel->view.node && !animation_is_resizing(xwayland_toplevel->view.node)) {
-			if (floating)
+	const bool floating = view->client != NULL && view->client->state == STATE_FLOATING &&
+		view->node != NULL;
+	const bool resizing = view_drag_resize_commit(view);
+
+	if (size_changed && view->node && !animation_is_resizing(view->node)) {
+		if (floating) {
+			if (!resizing) {
+				float_node_sync_decoration(view->node);
 				transaction_commit_dirty();
-			else
-				view_center_and_clip_surface(&xwayland_toplevel->view);
+			}
+		} else {
+			view_center_and_clip_surface(view);
 		}
 	}
 
@@ -746,17 +751,35 @@ static void handle_request_configure(struct wl_listener *listener, void *data) {
 		return;
 	}
 
+	view_t *view = &xwayland_toplevel->view;
+	client_t *client = view->client;
+
 	// honor floating window request
-	if (xwayland_toplevel->view.client && xwayland_toplevel->view.client->state == STATE_FLOATING &&
-			!client_is_maximized(xwayland_toplevel->view.client)) {
-		xwayland_toplevel_configure(xwayland_toplevel, ev->x, ev->y, ev->width, ev->height);
-		if (xwayland_toplevel->view.node) {
-			const decoration_insets_t insets = decoration_insets_for(&xwayland_toplevel->view);
-			client_t *client = xwayland_toplevel->view.client;
-			client->floating_rectangle.x = ev->x;
-			client->floating_rectangle.y = ev->y;
-			client->floating_rectangle.width = ev->width + insets.left + insets.right;
-			client->floating_rectangle.height = ev->height + insets.top + insets.bottom;
+	if (client && client->state == STATE_FLOATING && !client_is_maximized(client)) {
+		if (view_drag_resize_keep_target(view))
+			return;
+		view_drag_resize_cancel(view);
+
+		if (view->node != NULL) {
+			const decoration_insets_t insets = decoration_insets_for(view);
+			struct wlr_box frame = {
+				.x = ev->x,
+				.y = ev->y,
+				.width = ev->width + insets.left + insets.right,
+				.height = ev->height + insets.top + insets.bottom,
+			};
+			frame = float_frame_apply_limits(view->node, frame);
+
+			struct wlr_box content = view_content_rectangle(view, frame);
+			content.x = frame.x;
+			content.y = frame.y;
+			view_configure(view, content);
+
+			view->geometry.width = content.width;
+			view->geometry.height = content.height;
+			float_node_set_rect(view->node, frame);
+		} else {
+			xwayland_toplevel_configure(xwayland_toplevel, ev->x, ev->y, ev->width, ev->height);
 		}
 	} else {
 		xwayland_sync_configure(xwayland_toplevel);

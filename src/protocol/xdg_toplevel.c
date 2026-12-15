@@ -4,7 +4,6 @@
 #include "effects/effects.h"
 #include "input/cursor.h"
 #include "input/input_method.h"
-#include "ipc/ipc.h"
 #include "layout/floating.h"
 #include "layout/layout.h"
 #include "output/output.h"
@@ -527,14 +526,11 @@ void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 		if (new_size) {
 			// update stored geometry
 			memcpy(&toplevel->view.geometry, new_geo, sizeof(struct wlr_box));
-			view_drag_resize_commit(&toplevel->view, wl_list_empty(&xdg_surface->configure_list));
+			const bool resizing = view_drag_resize_commit(&toplevel->view);
+			const bool stale = !wl_list_empty(&xdg_surface->configure_list) || resizing;
 
 			if (toplevel->view.client) {
 				client_t *c = toplevel->view.client;
-
-				const bool stale = !wl_list_empty(&xdg_surface->configure_list) ||
-					toplevel->view.drag_resize.active || (server.cursor_mode == CURSOR_RESIZE &&
-					server.grabbed_view == &toplevel->view);
 
 				if (c->state == STATE_FLOATING) {
 					if (!stale && c->floating_rectangle.width > 0) {
