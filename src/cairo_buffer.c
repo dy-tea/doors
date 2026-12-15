@@ -21,6 +21,7 @@ void cairo_buffer_destroy(cairo_buffer_t *buffer) {
 
 static void cairo_buffer_impl_destroy(struct wlr_buffer *wlr_buffer) {
 	cairo_buffer_t *buffer = wl_container_of(wlr_buffer, buffer, base);
+	wlr_buffer_finish(wlr_buffer);
 	cairo_buffer_destroy(buffer);
 }
 

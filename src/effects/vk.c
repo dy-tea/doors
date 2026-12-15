@@ -1809,6 +1809,7 @@ static void vk_flush_pending_sb_destroys(void) {
 
 static void vk_shared_destroy(struct wlr_buffer *wlr_buf) {
 	struct vk_shared_buffer *sb = wl_container_of(wlr_buf, sb, base);
+	wlr_buffer_finish(wlr_buf);
 	wl_list_remove(&sb->pending_link);
 	wl_list_init(&sb->pending_link);
 	if (!vk) {
