@@ -133,6 +133,7 @@ void view_update_image_capture_block_out(view_t *view);
 
 void view_set_activated(view_t *view, bool activated);
 void view_set_suspended(view_t *view, bool suspended);
+void view_sync_tiled_state(view_t *view);
 void view_close(view_t *view);
 void view_configure(view_t *view, struct wlr_box rect);
 

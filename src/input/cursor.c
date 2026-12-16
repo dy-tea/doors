@@ -750,6 +750,38 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 		output_schedule_frame(m);
 }
 
+void cursor_view_unmapped(view_t *view) {
+	if (view == NULL)
+		return;
+
+	node_t *node = view->node;
+
+	if (server.grabbed_view == view) {
+		view_drag_resize_cancel(view);
+		server.grabbed_view = NULL;
+		if (server.cursor_mode == CURSOR_MOVE || server.cursor_mode == CURSOR_RESIZE)
+			server.cursor_mode = CURSOR_PASSTHROUGH;
+	}
+
+	if (node == NULL)
+		return;
+
+	const node_t *parent = node->parent;
+	if (server.tiled_resize.node == node || server.tiled_resize.parent_vertical == node ||
+			server.tiled_resize.parent_horizontal == node || (parent != NULL &&
+			(server.tiled_resize.parent_vertical == parent ||
+			server.tiled_resize.parent_horizontal == parent))) {
+		server.tiled_resize.node = NULL;
+		server.tiled_resize.parent_vertical = NULL;
+		server.tiled_resize.parent_horizontal = NULL;
+		if (server.cursor_mode == CURSOR_RESIZE)
+			server.cursor_mode = CURSOR_PASSTHROUGH;
+	}
+
+	if (server.tiling_drag.node == node || server.tiling_drag.target_node == node)
+		tiling_drag_abort();
+}
+
 void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges) {
 	server.grabbed_view = view;
 	server.cursor_mode = mode;

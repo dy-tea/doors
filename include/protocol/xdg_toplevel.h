@@ -33,6 +33,7 @@ struct xdg_toplevel_t {
 
 // helper functions
 void xdg_toplevel_apply_decoration_mode(xdg_toplevel_t *tl);
+void xdg_toplevel_apply_tiled_state(xdg_toplevel_t *tl);
 
 // re-send the wm capabilities to every mapped xdg toplevel
 void xdg_toplevel_refresh_capabilities(void);

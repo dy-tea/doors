@@ -12,6 +12,7 @@
 #include "tree.h"
 #include "tree_focus.h"
 #include "types.h"
+#include "view.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_scene.h>
@@ -213,6 +214,7 @@ static void scratchpad_park(node_t *n, scratchpad_entry_t *entry) {
 	n->output = out;
 	n->desktop = scratch;
 	n->scratchpad = true;
+	view_sync_tiled_state(n->client->view);
 
 	struct wlr_scene_tree *st = client_get_scene_tree(n->client);
 	if (st != NULL) {
@@ -323,6 +325,7 @@ void scratchpad_show(node_t *n) {
 		n->client->last_state = STATE_FLOATING;
 		n->client->flags.maximized = false;
 		n->client->floating_rectangle = saved_floating;
+		view_sync_tiled_state(n->client->view);
 
 		if (st) {
 			client_apply_layer(n->client);
@@ -342,6 +345,7 @@ void scratchpad_show(node_t *n) {
 		n->client->state = saved_state == STATE_FULLSCREEN ? STATE_TILED : saved_state;
 		n->client->last_state = n->client->state;
 		n->client->flags.maximized = saved_maximized;
+		view_sync_tiled_state(n->client->view);
 
 		if (st != NULL)
 			client_apply_layer(n->client);

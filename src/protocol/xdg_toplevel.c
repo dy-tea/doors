@@ -29,6 +29,7 @@
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/util/edges.h>
 #include <wlr/util/log.h>
 
 static void xdg_toplevel_handle_maximize(xdg_toplevel_t *toplevel, bool requested_maximized);
@@ -110,6 +111,29 @@ void xdg_toplevel_apply_decoration_mode(xdg_toplevel_t *tl) {
 		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE : WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
 
 	wlr_xdg_toplevel_decoration_v1_set_mode(tl->xdg_decoration, mode);
+}
+
+void xdg_toplevel_apply_tiled_state(xdg_toplevel_t *tl) {
+	if (!tl || !tl->xdg_toplevel || !tl->xdg_toplevel->base)
+		return;
+
+	if (!tl->xdg_toplevel->base->initialized)
+		return;
+
+	const client_t *client = tl->view.client;
+	if (client == NULL)
+		return;
+
+	const client_state_t state = client->state == STATE_FULLSCREEN ? client->last_state :
+		client->state;
+	const bool tiled = state == STATE_TILED || state == STATE_PSEUDO_TILED;
+	const uint32_t edges = tiled ? (uint32_t)(WLR_EDGE_LEFT | WLR_EDGE_RIGHT | WLR_EDGE_TOP |
+		WLR_EDGE_BOTTOM) : (uint32_t)WLR_EDGE_NONE;
+
+	if (tl->xdg_toplevel->scheduled.tiled == edges)
+		return;
+
+	wlr_xdg_toplevel_set_tiled(tl->xdg_toplevel, edges);
 }
 
 static void xdg_view_impl_set_activated(view_t *view, bool activated) {
@@ -405,6 +429,8 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 		desktop_minimized_push(target_desktop, n);
 
 	rule_apply_center(n);
+
+	xdg_toplevel_apply_tiled_state(toplevel);
 
 	toplevel->view.wants_fade = true;
 	arrange(target_output, target_desktop, true);

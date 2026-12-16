@@ -27,6 +27,9 @@ bool cursor_interactive_move(void);
 bool cursor_interactive_resize(void);
 bool cursor_tiling_drag(void);
 
+// drop pointer drag state of a given view
+void cursor_view_unmapped(view_t *view);
+
 void cursor_rebase(void);
 void *desktop_type_at(double lx, double ly, struct wlr_surface **surface, double *sx, double *sy);
 bool cursor_set_size(uint32_t size);

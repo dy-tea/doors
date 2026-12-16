@@ -359,6 +359,7 @@ static void float_node_impl(output_t *m, desktop_t *d, node_t *n, const struct w
 	} else {
 		c->last_state = c->state;
 		c->state = STATE_FLOATING;
+		view_sync_tiled_state(c->view);
 		node_set_dirty(n);
 	}
 
@@ -395,6 +396,7 @@ void tile_node(output_t *m, desktop_t *d, node_t *n) {
 
 		c->last_state = c->state;
 		c->state = STATE_TILED;
+		view_sync_tiled_state(c->view);
 		client_apply_layer(c);
 
 		node_t *ref = d->focus != n ? d->focus : NULL;

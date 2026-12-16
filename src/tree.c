@@ -809,6 +809,9 @@ bool set_state(output_t *m, desktop_t *d, node_t *n, client_state_t s) {
 
 	n->client->last_state = old;
 	n->client->state = s;
+	if (n->client->view != NULL)
+		view_sync_tiled_state(n->client->view);
+
 	// a pin only applies to a floating window
 	if (s != STATE_FLOATING)
 		n->sticky = false;

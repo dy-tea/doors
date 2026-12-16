@@ -3,6 +3,7 @@
 #include "client.h"
 #include "dim.h"
 #include "effects/effects.h"
+#include "input/cursor.h"
 #include "input/input_method.h"
 #include "input/seat.h"
 #include "input/tablet.h"
@@ -171,6 +172,8 @@ void view_unmap_node(view_t *view, output_t *output, desktop_t *desktop) {
 	client_t *client = view->client;
 	if (n == NULL)
 		return;
+
+	cursor_view_unmapped(view);
 
 	node_set_dirty(n);
 	view_notify_node_remove(n);
@@ -413,6 +416,15 @@ void view_configure(view_t *view, const struct wlr_box rect) {
 		return;
 
 	view->impl->configure(view, rect);
+}
+
+void view_sync_tiled_state(view_t *view) {
+	if (view == NULL)
+		return;
+
+	xdg_toplevel_t *xdg = view_to_xdg(view);
+	if (xdg != NULL)
+		xdg_toplevel_apply_tiled_state(xdg);
 }
 
 void view_set_title(const view_t *view, const char *title) {
@@ -1282,6 +1294,8 @@ void view_destroy(view_t *view) {
 		return;
 
 	decoration_view_destroyed(view);
+
+	cursor_view_unmapped(view);
 
 	// stop any playing animation and detach the client
 	animation_cancel_view(view);
