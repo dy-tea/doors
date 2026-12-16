@@ -21,14 +21,14 @@ jobs:
   arch:
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: archlinux:base-devel
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: |
           pacman -Syu --noconfirm
-          pacman -S --noconfirm base-devel git perl meson ninja wayland-protocols \
-            cairo libevdev libinput pixman libxcb libxkbcommon linux-api-headers \
+          pacman -S --noconfirm git perl meson ninja wayland-protocols cairo \
+            libevdev libinput pixman libxcb libxkbcommon linux-api-headers \
             pango shaderc vulkan-headers xcb-util-wm xorg-xwayland libliftoff \
             lcms2 xcb-util-errors xcb-util-renderutil seatd vulkan-icd-loader \
             libdisplay-info pcre2
@@ -62,7 +62,7 @@ jobs:
   alpine:
     runs-on: ubuntu-latest
     container:
-      image: alpine:edge
+      image: alpine:latest
     steps:
       - uses: actions/checkout@v4
       - name: Install build dependencies
