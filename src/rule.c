@@ -1111,6 +1111,9 @@ static void rule_ensure_borders(node_t *node) {
 }
 
 void rule_reapply_all(void) {
+	if (server.views.next == NULL)
+		return;
+
 	view_t *view;
 	wl_list_for_each(view, &server.views, link) {
 		node_t *node = view->node;
