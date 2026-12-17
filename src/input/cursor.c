@@ -268,23 +268,25 @@ static void process_cursor_tiled_resize(void) {
 	if (!d)
 		return;
 
-	// let the layout own the drag when it resizes something other than the split tree
-	if (layout_pointer_resize_update(node->output, d, node, server.cursor->x - server.grab_x)) {
+	const bool horiz = (server.resize_edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+	const bool vert = (server.resize_edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) != 0;
+	const double dx = server.cursor->x - server.grab_x;
+	const double dy = server.cursor->y - server.grab_y;
+
+	const double layout_delta = horiz ? dx : dy;
+	if (layout_pointer_resize_update(node->output, d, node, layout_delta)) {
 		arrange(node->output, d, true);
 		return;
 	}
 
-	const bool horiz = (server.resize_edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
-	const bool vert = (server.resize_edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) != 0;
-
 	bool moved = false;
 	if (horiz && tiled_move_split(server.tiled_resize.parent_vertical,
-		server.tiled_resize.initial_ratio_v, server.tiled_resize.initial_width,
-		server.cursor->x - server.grab_x, &server.tiled_resize.fence_v))
+		server.tiled_resize.initial_ratio_v, server.tiled_resize.initial_width, dx,
+		&server.tiled_resize.fence_v))
 		moved = true;
 	if (vert && tiled_move_split(server.tiled_resize.parent_horizontal,
-		server.tiled_resize.initial_ratio_h, server.tiled_resize.initial_height,
-		server.cursor->y - server.grab_y, &server.tiled_resize.fence_h))
+		server.tiled_resize.initial_ratio_h, server.tiled_resize.initial_height, dy,
+		&server.tiled_resize.fence_h))
 		moved = true;
 
 	if (!moved)
@@ -818,7 +820,7 @@ void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges)
 
 			desktop_t *d = view->node->desktop;
 			if (d != NULL)
-				layout_pointer_resize_begin(view->node->output, d, view->node,
+				layout_pointer_resize_begin(view->node->output, d, view->node, edges,
 					&server.tiled_resize.initial_width);
 
 			// store grab position

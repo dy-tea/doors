@@ -35,6 +35,7 @@ typedef struct scroller_state_t {
 	double gap;
 	bool activate_prev_column_on_removal;
 	scroller_size_t default_column_width;
+	int drag_col;
 	double drag_initial_width;
 } scroller_state_t;
 
@@ -58,8 +59,10 @@ static void scroller_state_destroy(void *data) {
 // creates the desktop's scroller state with defaults
 static scroller_state_t *scroller_state_create(desktop_t *d) {
 	scroller_state_t *s = layout_state_get(d, LAYOUT_SCROLLER, sizeof(*s), scroller_state_destroy);
-	if (s != NULL)
+	if (s != NULL) {
 		s->default_column_width = scroller_config.default_column_width;
+		s->drag_col = -1;
+	}
 	return s;
 }
 
@@ -325,6 +328,28 @@ double scroller_column_width(const desktop_t *d, const client_t *c) {
 	return s->columns[col].width.value;
 }
 
+static bool scroller_drag_column(scroller_state_t *s, const int col, const double delta_x,
+		const double initial_width_hint) {
+	if (s == NULL || col < 0 || col >= s->column_count)
+		return false;
+
+	const double area_w = MAX(1.0, (double)s->working_area.width);
+	const double gap = s->gap > 0.0 ? s->gap : 0.0;
+
+	// resolve against width of drag started from
+	double initial_width = initial_width_hint;
+	if (!(initial_width > 0.0))
+		initial_width = resolve_size(s->columns[col].width, gap, area_w);
+
+	const double usable = MAX(1.0, area_w - gap);
+	double prop = (initial_width + delta_x + gap) / usable;
+	prop = CLAMP(prop, 0.1, 1.0);
+
+	s->columns[col].width.type = SCROLLER_SIZE_PROPORTION;
+	s->columns[col].width.value = prop;
+	return true;
+}
+
 bool scroller_resize_column_drag(desktop_t *d, const client_t *c, const double delta_x,
 		const double initial_width_hint) {
 	scroller_state_t *s = scroller_state(d);
@@ -335,19 +360,7 @@ bool scroller_resize_column_drag(desktop_t *d, const client_t *c, const double d
 	if (!find_tile(s, c, &col, NULL))
 		return false;
 
-	// resolve against the width the drag started from instead of
-	// adding every motion delta again
-	double initial_width = initial_width_hint;
-	if (!(initial_width > 0.0))
-		initial_width = s->columns[col].width.value;
-
-	const double area_w = (double)s->working_area.width > 1.0 ? (double)s->working_area.width : 1.0;
-	double prop = initial_width + delta_x / area_w;
-	prop = CLAMP(prop, 0.1, 1.0);
-
-	s->columns[col].width.type = SCROLLER_SIZE_PROPORTION;
-	s->columns[col].width.value = prop;
-	return true;
+	return scroller_drag_column(s, col, delta_x, initial_width_hint);
 }
 
 void scroller_set_default_column_width(const desktop_t *d, const scroller_size_t size) {
@@ -666,6 +679,23 @@ static bool scroller_layout_column(scroller_column_t *col, const int gap, const 
 	return true;
 }
 
+// keep edge of every tile that stays fixed while its column or slot resizes
+static void scroller_set_anchors(desktop_t *d) {
+	if (d == NULL || d->root == NULL)
+		return;
+
+	FOR_EACH_LEAF(n, d->root) {
+		client_t *c = n->client;
+		if (c == NULL || c->view == NULL || !IS_TILED(c))
+			continue;
+
+		// pseudo tiles keep their own size and stay centered
+		const bool pin = c->state != STATE_PSEUDO_TILED;
+		c->view->content_anchor_x = pin ? -1 : 0;
+		c->view->content_anchor_y = pin ? -1 : 0;
+	}
+}
+
 // world-space x of every column, plus the trailing edge
 static bool scroller_layout_columns(scroller_state_t *s, const int gap, double *col_xs) {
 	double *layout_widths = malloc((size_t)s->column_count * sizeof(*layout_widths));
@@ -773,6 +803,8 @@ static void scroller_apply_rects(scroller_state_t *s, output_t *m, const struct 
 void scroller_arrange(struct output_t *m, desktop_t *d, struct wlr_box available) {
 	if (!d)
 		return;
+
+	scroller_set_anchors(d);
 
 	// lazily create scroller state
 	scroller_state_t *s = scroller_state_ensure(d);
@@ -1462,7 +1494,14 @@ bool scroller_resize_width(const desktop_t *d, const float delta) {
 		return false;
 
 	const int col = CLAMP(s->active_column_idx, 0, s->column_count - 1);
-	double prop = s->columns[col].width.value + (double)delta;
+	double current = s->columns[col].width.value;
+	if (s->columns[col].width.type != SCROLLER_SIZE_PROPORTION) {
+		const double area_w = MAX(1.0, (double)s->working_area.width);
+		const double gap = s->gap > 0.0 ? s->gap : 0.0;
+		const double resolved = resolve_size(s->columns[col].width, gap, area_w);
+		current = (resolved + gap) / MAX(1.0, area_w - gap);
+	}
+	double prop = current + (double)delta;
 	prop = CLAMP(prop, 0.1, 1.0);
 
 	s->columns[col].width.type = SCROLLER_SIZE_PROPORTION;
@@ -1751,24 +1790,6 @@ static bool scroller_focus_after_unmap(output_t *m, desktop_t *d, node_t *remove
 	return true;
 }
 
-// a column only grows or shrinks on its trailing edge
-static void scroller_pointer_anchors(const desktop_t *d) {
-	if (d == NULL || d->root == NULL)
-		return;
-
-	FOR_EACH_LEAF(n, d->root) {
-		if (n->client == NULL || n->client->view == NULL || !IS_TILED(n->client))
-			continue;
-
-		client_t *c = n->client;
-		const bool fills_x = c->view->geometry.width <= 0 ||
-			c->view->geometry.width + 2 >= c->arranged_rectangle.width;
-
-		c->view->content_anchor_x = fills_x ? -1 : 0;
-		c->view->content_anchor_y = 0;
-	}
-}
-
 static bool scroller_resize(output_t *m, desktop_t *d, const direction_t dir, const double delta) {
 	const bool horizontal = dir == DIR_WEST || dir == DIR_EAST;
 	const bool resized = horizontal ? scroller_resize_width(d, delta) : scroller_resize_stack(d,
@@ -1784,38 +1805,57 @@ static bool scroller_resize_edges(const desktop_t *d, const node_t *n, uint32_t 
 	(void)d;
 	(void)n;
 
-	// a column only resizes horizontally
+	// a column resizes horizontally
 	*edges = WLR_EDGE_LEFT | WLR_EDGE_RIGHT;
 	return true;
 }
 
-static bool scroller_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n, double *initial) {
+static bool scroller_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n, const uint32_t edges,
+		double *initial) {
 	(void)m;
 	if (d == NULL || n == NULL || n->client == NULL)
 		return false;
-
-	scroller_pointer_anchors(d);
 
 	scroller_state_t *s = scroller_state(d);
 	if (s == NULL)
 		return false;
 
-	s->drag_initial_width = scroller_column_width(d, n->client);
-	*initial = s->drag_initial_width;
+	int col;
+	if (!find_tile(s, n->client, &col, NULL))
+		return false;
+
+	s->drag_col = (edges & WLR_EDGE_LEFT) != 0 ? col - 1 : col;
+	while (s->drag_col >= 0 && !scroller_column_shown(&s->columns[s->drag_col]))
+		s->drag_col--;
+	if (s->drag_col < 0 || s->drag_col >= s->column_count) {
+		s->drag_col = -1;
+		if (initial != NULL)
+			*initial = 0.0;
+		return true;
+	}
+
+	const double area_w = MAX(1.0, (double)s->working_area.width);
+	const double gap = s->gap > 0.0 ? s->gap : 0.0;
+	s->drag_initial_width = resolve_size(s->columns[s->drag_col].width, gap, area_w);
+	if (initial != NULL)
+		*initial = s->drag_initial_width;
 	return true;
 }
 
 static bool scroller_pointer_resize_update(output_t *m, desktop_t *d, node_t *n,
 		const double delta) {
 	(void)m;
-	if (d == NULL || n == NULL || n->client == NULL)
+	(void)n;
+	if (d == NULL)
 		return false;
 
 	scroller_state_t *s = scroller_state(d);
 	if (s == NULL)
 		return false;
 
-	scroller_resize_column_drag(d, n->client, delta, s->drag_initial_width);
+	if (s->drag_col >= 0)
+		scroller_drag_column(s, s->drag_col, delta, s->drag_initial_width);
+
 	return true;
 }
 

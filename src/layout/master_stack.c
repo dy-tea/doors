@@ -3,9 +3,11 @@
 #include "layout/master_stack.h"
 #include "output/output.h"
 #include "tree.h"
+#include "view.h"
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <wlr/util/edges.h>
 #include <wlr/util/log.h>
 
 // per-desktop master-stack configuration
@@ -14,6 +16,8 @@ typedef struct {
 	master_area_orientation_t orientation;
 	stack_layout_t stack_layout;
 	int count;
+	double drag_initial_ratio, drag_extent;
+	int drag_sign;
 } master_stack_state_t;
 
 // the desktop's master-stack state, created with defaults on first use
@@ -48,6 +52,12 @@ static master_area_orientation_t ms_orientation(desktop_t *d) {
 static stack_layout_t ms_stack_layout(desktop_t *d) {
 	const master_stack_state_t *s = ms_state(d);
 	return s != NULL ? s->stack_layout : STACK_VERTICAL;
+}
+
+// center needs two stack columns, otherwise it behaves like a left split
+static master_area_orientation_t ms_effective_orientation(desktop_t *d, const int sc) {
+	const master_area_orientation_t orientation = ms_orientation(d);
+	return orientation == MASTER_CENTER && sc < 2 ? MASTER_LEFT : orientation;
 }
 
 static int ms_count(desktop_t *d) {
@@ -336,6 +346,71 @@ static bool arrange_center(output_t *m, desktop_t *d, node_t **nodes, const int 
 	return true;
 }
 
+// keep edge of each slot that stays fixed while the master ratio changes
+static void master_stack_set_anchors(node_t **nodes, const int count, const int mc,
+		const master_area_orientation_t orientation) {
+	for (int i = 0; i < count; i++) {
+		client_t *c = nodes[i] != NULL ? nodes[i]->client : NULL;
+		if (c == NULL || c->view == NULL || !IS_TILED(c))
+			continue;
+
+		const bool pin = c->state != STATE_PSEUDO_TILED;
+		int ax = 0, ay = 0;
+
+		if (pin) {
+			const bool master = i < mc;
+
+			if (mc <= 0 || mc >= count) {
+				ax = -1;
+				ay = -1;
+			} else {
+				switch (orientation) {
+				case MASTER_LEFT:
+					ax = master ? -1 : 1;
+					ay = -1;
+					break;
+				case MASTER_RIGHT:
+					ax = master ? 1 : -1;
+					ay = -1;
+					break;
+				case MASTER_TOP:
+					ax = -1;
+					ay = master ? -1 : 1;
+					break;
+				case MASTER_BOTTOM:
+					ax = -1;
+					ay = master ? 1 : -1;
+					break;
+				case MASTER_CENTER:
+					if (master) {
+						ax = 0;
+						ay = -1;
+					} else {
+						ax = ((i - mc) % 2) == 0 ? -1 : 1;
+						ay = -1;
+					}
+					break;
+				}
+			}
+		}
+
+		c->view->content_anchor_x = ax;
+		c->view->content_anchor_y = ay;
+	}
+}
+
+static struct wlr_box master_stack_inner_rect(struct wlr_box available, const int gap) {
+	available.x += gap;
+	available.y += gap;
+	available.width -= 2 * gap;
+	available.height -= 2 * gap;
+	if (available.width < 1)
+		available.width = 1;
+	if (available.height < 1)
+		available.height = 1;
+	return available;
+}
+
 void master_stack_arrange(output_t *m, desktop_t *d, struct wlr_box available) {
 	if (!d || !d->root)
 		return;
@@ -346,15 +421,7 @@ void master_stack_arrange(output_t *m, desktop_t *d, struct wlr_box available) {
 		return;
 
 	const int gap = compute_window_gap(d);
-	struct wlr_box rect = available;
-	rect.x += gap;
-	rect.y += gap;
-	rect.width -= 2 * gap;
-	rect.height -= 2 * gap;
-	if (rect.width < 1)
-		rect.width = 1;
-	if (rect.height < 1)
-		rect.height = 1;
+	struct wlr_box rect = master_stack_inner_rect(available, gap);
 
 	struct wlr_box *geoms = calloc((size_t)count, sizeof(*geoms));
 	if (!geoms) {
@@ -384,16 +451,15 @@ void master_stack_arrange(output_t *m, desktop_t *d, struct wlr_box available) {
 	int mc = master_count_clamped(d, count);
 	int sc = count - mc;
 
+	master_area_orientation_t orientation = ms_effective_orientation(d, sc);
+	master_stack_set_anchors(nodes, count, mc, orientation);
+
 	if (mc == 0) {
 		apply_group(m, d, nodes, count, rect, gap, ms_stack_layout(d) == STACK_VERTICAL, geoms);
 		free(geoms);
 		free(nodes);
 		return;
 	}
-
-	master_area_orientation_t orientation = ms_orientation(d);
-	if (orientation == MASTER_CENTER && sc < 2)
-		orientation = MASTER_LEFT;
 
 	if (orientation == MASTER_CENTER) {
 		arrange_center(m, d, nodes, mc, sc, rect, gap, geoms);
@@ -818,6 +884,124 @@ static bool master_stack_resize(output_t *m, desktop_t *d, const direction_t dir
 	return true;
 }
 
+static int master_stack_node_index(desktop_t *d, const node_t *n, int *out_count, int *out_mc) {
+	node_t **nodes = NULL;
+	const int count = collect_tiled_nodes(d, &nodes);
+	const int index = find_node_index(nodes, count, n);
+	free(nodes);
+
+	if (out_count != NULL)
+		*out_count = count;
+	if (out_mc != NULL)
+		*out_mc = master_count_clamped(d, count);
+	return index;
+}
+
+static bool master_stack_resize_edges(const desktop_t *d, const node_t *n, uint32_t *edges) {
+	if (edges == NULL)
+		return false;
+
+	*edges = 0;
+	if (d == NULL || n == NULL || n->client == NULL || !IS_TILED(n->client))
+		return true;
+
+	int count = 0, mc = 0;
+	const int index = master_stack_node_index((desktop_t *)d, n, &count, &mc);
+	const int sc = count - mc;
+	if (index < 0 || mc <= 0 || sc <= 0)
+		return true;
+
+	const master_area_orientation_t orientation = ms_effective_orientation((desktop_t *)d, sc);
+	const bool master = index < mc;
+	switch (orientation) {
+	case MASTER_LEFT:
+		*edges = master ? WLR_EDGE_RIGHT : WLR_EDGE_LEFT;
+		break;
+	case MASTER_RIGHT:
+		*edges = master ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT;
+		break;
+	case MASTER_TOP:
+		*edges = master ? WLR_EDGE_BOTTOM : WLR_EDGE_TOP;
+		break;
+	case MASTER_BOTTOM:
+		*edges = master ? WLR_EDGE_TOP : WLR_EDGE_BOTTOM;
+		break;
+	case MASTER_CENTER:
+		if (master) {
+			*edges = WLR_EDGE_LEFT | WLR_EDGE_RIGHT;
+		} else {
+			*edges = ((index - mc) % 2) == 0 ? WLR_EDGE_RIGHT : WLR_EDGE_LEFT;
+		}
+		break;
+	}
+
+	return true;
+}
+
+static bool master_stack_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n,
+		const uint32_t edges, double *initial) {
+	if (d == NULL || n == NULL || n->client == NULL || !IS_TILED(n->client) || edges == 0)
+		return false;
+
+	master_stack_state_t *s = ms_state(d);
+	if (s == NULL)
+		return false;
+
+	s->drag_extent = 0.0;
+
+	int count = 0, mc = 0;
+	const int index = master_stack_node_index(d, n, &count, &mc);
+	const int sc = count - mc;
+	if (index < 0 || mc <= 0 || sc <= 0)
+		return false;
+
+	const master_area_orientation_t orientation = ms_effective_orientation(d, sc);
+	const bool master = index < mc;
+	int sign = (orientation == MASTER_RIGHT || orientation == MASTER_BOTTOM) ? -1 : 1;
+	if (orientation == MASTER_CENTER) {
+		if (master)
+			sign = (edges & WLR_EDGE_RIGHT) != 0 ? 2 : -2;
+		else
+			sign = ((index - mc) % 2) == 0 ? -2 : 2;
+	}
+
+	const int gap = compute_window_gap(d);
+	const output_t *out = n->output != NULL ? n->output : m;
+	const struct wlr_box rect = master_stack_inner_rect(out != NULL ? out->usable_area : (struct
+		wlr_box){0}, gap);
+	const int gap_count = orientation == MASTER_CENTER ? 2 : 1;
+	const double span = (orientation != MASTER_TOP &&
+		orientation != MASTER_BOTTOM) ? (double)rect.width : (double)rect.height;
+	double extent = span - (double)gap * gap_count;
+	if (extent < 1.0)
+		extent = 1.0;
+
+	s->drag_initial_ratio = ms_ratio(d);
+	s->drag_extent = extent;
+	s->drag_sign = sign;
+
+	if (initial != NULL)
+		*initial = s->drag_initial_ratio;
+	return true;
+}
+
+static bool master_stack_pointer_resize_update(output_t *m, desktop_t *d, node_t *n,
+		const double delta) {
+	(void)m;
+	(void)n;
+	if (d == NULL)
+		return false;
+
+	master_stack_state_t *s = ms_state(d);
+	if (s == NULL || s->drag_extent <= 0.0)
+		return false;
+
+	double ratio = s->drag_initial_ratio + (double)s->drag_sign * delta / s->drag_extent;
+	ratio = CLAMP(ratio, 0.1, 0.9);
+	s->ratio = (float)ratio;
+	return true;
+}
+
 static const str_pair_t orientation_values[] = {
 	{"left", MASTER_LEFT},
 	{"right", MASTER_RIGHT},
@@ -988,9 +1172,9 @@ const layout_impl_t master_stack_impl = {
 	.borderless = NULL,
 	.reports_maximized = NULL,
 	.window_gap = NULL,
-	.resize_edges = NULL,
-	.pointer_resize_begin = NULL,
-	.pointer_resize_update = NULL,
+	.resize_edges = master_stack_resize_edges,
+	.pointer_resize_begin = master_stack_pointer_resize_begin,
+	.pointer_resize_update = master_stack_pointer_resize_update,
 	.focus_scroll_distance = NULL,
 	.pan_fingers = NULL,
 	.pan_update = NULL,

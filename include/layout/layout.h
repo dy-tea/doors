@@ -43,60 +43,60 @@ typedef struct layout_impl_t {
 	// called before a client is removed from the desktop
 	void (*client_unmapped)(output_t *m, desktop_t *d, client_t *c);
 
-	// called after a client was removed from the desktop and the desktop was rearranged; return
-	// true when the layout picked the next focus itself
+	// called after a client was removed from the desktop and the desktop was rearranged (returns
+	// true when layout picked next focus)
 	bool (*focus_after_unmap)(output_t *m, desktop_t *d, node_t *removed);
 
 	// called after a client changes state (fullscreen, maximized, minimized, tiled/floating)
 	// and before the desktop is rearranged
 	void (*on_client_state)(output_t *m, desktop_t *d, node_t *n, client_state_t old_state);
 
-	// called after the core applied a rule's consequences to a new client, so the layout can read
-	// the rule fields
+	// called after a rule's consequences were applied to a new client, so the layout can read
+	// rule fields
 	void (*apply_rules)(client_t *c, const rule_consequence_t *rule);
 
-	// called when the resize bind is executed; return true if the layout resized the focused
-	// toplevel itself, false to resize the split tree
+	// called when resize bind is executed (returns true if layout resized focused toplevel,
+	// false to resize the split tree)
 	bool (*resize)(output_t *m, desktop_t *d, direction_t dir, double delta);
 
-	// true when this layout places floating clients itself, so a floating client that gets
-	// maximized stays floating instead of being pulled into the split tree
+	// true when this layout places floating clients itself, which then ignores split tree
 	bool (*places_floating)(desktop_t *d, client_t *c);
 
-	// true when the layout wants node `n` shown while its desktop is visible (NULL shows every
-	// node)
+	// true when the layout wants a node shown while its desktop is visible (NULL for every node)
 	bool (*wants_visible)(const desktop_t *d, const node_t *n);
 
-	// true when `c` should be drawn without a border
+	// true when client should be drawn without a border
 	bool (*borderless)(const desktop_t *d, const client_t *c);
 
-	// true when `c` counts as maximized even though the client does not report it
+	// true when client counts as maximized in spite of not reporting it
 	bool (*reports_maximized)(const desktop_t *d, const client_t *c);
 
-	// window gap around the layout's tiled leaves; NULL uses the global window gap
+	// window gap around the layout's tiled leaves (NULL uses global window gap)
 	int (*window_gap)(const desktop_t *d);
 
-	// allowed edges for a pointer resize of `n`; return false to use the split tree's edges
+	// allowed edges for a pointer resize of a given node (return false to use split tree's edges)
 	bool (*resize_edges)(const desktop_t *d, const node_t *n, uint32_t *edges);
 
-	// called when a pointer resize of `n` starts; return true when the layout owns the drag and
-	// write the size the drag starts from to `initial`
-	bool (*pointer_resize_begin)(output_t *m, desktop_t *d, node_t *n, double *initial);
+	// called when pointer resize of node starts with the grabbed edges (returns true when the
+	// layout owns the drag and has written the size the drag starts from to `initial`)
+	bool (*pointer_resize_begin)(output_t *m, desktop_t *d, node_t *n, uint32_t edges,
+		double *initial);
 
-	// called with the pointer delta since the grab started; return true when the layout handled it
+	// called on pointer resizes updates, with the pointer delta since the grab started
+	// (returns true when handled by layout)
 	bool (*pointer_resize_update)(output_t *m, desktop_t *d, node_t *n, double delta);
 
-	// fraction of the viewport that has to be scrolled to bring `n` into view, so focus follows
-	// mouse does not jump to a toplevel that is still off screen
+	// fraction of viewport that has to be scrolled to bring node into view, used by
+	// focus follows mouse to not jump to toplevels that are off-screen
 	double (*focus_scroll_distance)(const desktop_t *d, const node_t *n);
 
-	// number of fingers the layout consumes for panning its view, 0 when it does not pan
+	// number of fingers consumed by layout for panning its vie (0 for no panning)
 	uint32_t (*pan_fingers)(const desktop_t *d);
 
-	// pan the layout's view by `delta`; return true when the layout handled it
+	// pan layout's view by delta (returns true when handled by layout)
 	bool (*pan_update)(output_t *m, desktop_t *d, double delta);
 
-	// finish a pan, snapping the layout's view; return true when the layout handled it
+	// end pan (returns true when handled by layout)
 	bool (*pan_end)(output_t *m, desktop_t *d);
 
 	// settings this layout exposes through `doorsctl layout <name> <setting>`
@@ -244,7 +244,8 @@ bool layout_single_visible(const desktop_t *d);
 bool layout_resize_edges(const desktop_t *d, const node_t *n, uint32_t *edges);
 
 // pointer resize hooks
-bool layout_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n, double *initial);
+bool layout_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n, uint32_t edges,
+	double *initial);
 bool layout_pointer_resize_update(output_t *m, desktop_t *d, node_t *n, double delta);
 
 // scroll distance to bring `n` into view, used by focus follows mouse

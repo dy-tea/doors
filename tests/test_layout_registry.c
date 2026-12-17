@@ -87,7 +87,7 @@ static void test_layout_queries(void) {
 	CHECK(!layout_reports_maximized(&d, &c));
 	CHECK(!layout_single_visible(&d));
 	CHECK(!layout_resize_edges(&d, &n, &edges));
-	CHECK(!layout_pointer_resize_begin(NULL, &d, &n, &initial));
+	CHECK(!layout_pointer_resize_begin(NULL, &d, &n, 0, &initial));
 	CHECK(!layout_pointer_resize_update(NULL, &d, &n, 1.0));
 	CHECK(layout_pan_fingers(&d) == 0);
 	CHECK(layout_focus_scroll_distance(&d, &n) == 0.0);
