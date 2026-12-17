@@ -1,4 +1,3 @@
-#include "client.h"
 #include "decoration.h"
 #include "layout/floating.h"
 #include "layout/layout.h"
@@ -36,7 +35,10 @@ void decoration_view_sync(view_t *view) {
 	if (view == NULL)
 		return;
 
-	const decoration_t want = decoration_active_id();
+	decoration_t want = decoration_active_id();
+	const desktop_t *d = view->node != NULL ? view->node->desktop : NULL;
+	if (d != NULL && d->decoration_from_rule)
+		want = d->decoration;
 	if (view->decoration == want)
 		return;
 

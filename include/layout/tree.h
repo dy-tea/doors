@@ -35,6 +35,10 @@ int visible_tiled_count(const desktop_t *d);
 static inline int effective_border_width(const desktop_t *d) {
 	if (settings.smart_borders && d && visible_tiled_count(d) <= 1)
 		return 0;
+
+	if (d != NULL && d->border_size_from_rule)
+		return d->border_size;
+
 	return settings.border_width;
 }
 
@@ -44,6 +48,8 @@ static inline int node_border_width(const node_t *n) {
 		return 0;
 	if (n != NULL && n->client != NULL && n->client->flags.border_size_from_rule)
 		return n->client->state == STATE_FULLSCREEN ? 0 : n->client->border_size;
+	if (n != NULL && n->desktop != NULL && n->desktop->border_size_from_rule)
+		return n->client != NULL && n->client->state == STATE_FULLSCREEN ? 0 : n->desktop->border_size;
 	return effective_border_width(n != NULL ? n->desktop : NULL);
 }
 

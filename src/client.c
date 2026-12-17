@@ -56,12 +56,18 @@ float client_effective_opacity(const client_t *client) {
 	float opacity = client->opacity;
 
 	if (client->state == STATE_FULLSCREEN)
-		opacity *= settings.fullscreen_opacity;
+		opacity *= client->flags.fullscreen_opacity_from_rule ? client->rule_fullscreen_opacity :
+			settings.fullscreen_opacity;
 
 	const node_t *n = client->view ? client->view->node : NULL;
 	const bool focused = n && n->desktop && n->output && n->output->desk == n->desktop &&
 		n->desktop->focus == n;
-	opacity *= focused ? settings.active_opacity : settings.inactive_opacity;
+	if (focused)
+		opacity *= client->flags.active_opacity_from_rule ? client->rule_active_opacity :
+			settings.active_opacity;
+	else
+		opacity *= client->flags.inactive_opacity_from_rule ? client->rule_inactive_opacity :
+			settings.inactive_opacity;
 
 	if (opacity < 0.0f)
 		opacity = 0.0f;

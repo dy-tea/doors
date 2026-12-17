@@ -39,6 +39,15 @@ static const struct {
 	{"regex", RULE_MATCH_REGEX},
 };
 
+static void format_color_hex(const float rgba[4], char *out, size_t outsz) {
+	int c[4];
+	for (int i = 0; i < 4; i++) {
+		float v = CLAMP(rgba[i], 0.0, 1.0);
+		c[i] = (int)(v * 255.0f + 0.5f);
+	}
+	snprintf(out, outsz, "%02x%02x%02x%02x", c[0], c[1], c[2], c[3]);
+}
+
 static const struct {
 	uint64_t bit;
 	const char *name;
@@ -98,10 +107,8 @@ bool remove_rule_by_index(const int idx) {
 	rule_t *r, *tmp;
 	wl_list_for_each_safe(r, tmp, &rule_list, link) {
 		if (i == idx) {
-			const bool decorate = r->consequence.has & RULE_TYPE_DECORATE;
 			remove_rule(r);
-			if (decorate)
-				rule_reapply_decorate_all();
+			rule_reapply_all();
 			return true;
 		}
 		i++;
@@ -239,6 +246,28 @@ bool list_rules(char *buf, size_t buf_size) {
 			ipc_buff(&b, "render_unfocused_fps=%d ", r->consequence.render_unfocused_fps);
 		if (r->consequence.has & RULE_TYPE_OPACITY)
 			ipc_buff(&b, "opacity=%.1f ", r->consequence.opacity);
+		if (r->consequence.has & RULE_TYPE_MOVE)
+			ipc_buff(&b, "move=%d,%d ", r->consequence.move_x, r->consequence.move_y);
+		if (r->consequence.has & RULE_TYPE_SIZE)
+			ipc_buff(&b, "size=%dx%d ", r->consequence.size_width, r->consequence.size_height);
+		if (r->consequence.has & RULE_TYPE_ACTIVE_OPACITY)
+			ipc_buff(&b, "active_opacity=%.2f ", r->consequence.active_opacity);
+		if (r->consequence.has & RULE_TYPE_INACTIVE_OPACITY)
+			ipc_buff(&b, "inactive_opacity=%.2f ", r->consequence.inactive_opacity);
+		if (r->consequence.has & RULE_TYPE_FULLSCREEN_OPACITY)
+			ipc_buff(&b, "fullscreen_opacity=%.2f ", r->consequence.fullscreen_opacity);
+		if (r->consequence.has & RULE_TYPE_NO_MAX_SIZE)
+			ipc_buff(&b, "no_max_size=%s ", r->consequence.flags & RULE_TYPE_NO_MAX_SIZE ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_BORDER_COLOR) {
+			char hex[16];
+			format_color_hex(r->consequence.border_color, hex, sizeof(hex));
+			ipc_buff(&b, "border_color=%s ", hex);
+		}
+		if (r->consequence.has & RULE_TYPE_BORDER_COLOR_INACTIVE) {
+			char hex[16];
+			format_color_hex(r->consequence.border_color_inactive, hex, sizeof(hex));
+			ipc_buff(&b, "border_color_inactive=%s ", hex);
+		}
 		if (r->consequence.has & RULE_TYPE_SWALLOW)
 			ipc_buff(&b, "swallow=%s ", r->consequence.flags & RULE_TYPE_SWALLOW ? "on" : "off");
 		if (r->consequence.has & RULE_TYPE_GROUP)
@@ -511,6 +540,25 @@ static void rule_merge(rule_consequence_t *dst, const rule_consequence_t *src) {
 	}
 	if (bits & RULE_TYPE_BORDER_SIZE)
 		dst->border_size = src->border_size;
+	if (bits & RULE_TYPE_MOVE) {
+		dst->move_x = src->move_x;
+		dst->move_y = src->move_y;
+	}
+	if (bits & RULE_TYPE_SIZE) {
+		dst->size_width = src->size_width;
+		dst->size_height = src->size_height;
+	}
+	if (bits & RULE_TYPE_ACTIVE_OPACITY)
+		dst->active_opacity = src->active_opacity;
+	if (bits & RULE_TYPE_INACTIVE_OPACITY)
+		dst->inactive_opacity = src->inactive_opacity;
+	if (bits & RULE_TYPE_FULLSCREEN_OPACITY)
+		dst->fullscreen_opacity = src->fullscreen_opacity;
+	if (bits & RULE_TYPE_BORDER_COLOR)
+		memcpy(dst->border_color, src->border_color, sizeof(dst->border_color));
+	if (bits & RULE_TYPE_BORDER_COLOR_INACTIVE)
+		memcpy(dst->border_color_inactive, src->border_color_inactive,
+			sizeof(dst->border_color_inactive));
 }
 
 void rule_query_init(rule_query_t *query, const char *app_id, const char *title, const char *tag) {
@@ -635,6 +683,43 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 	if (rule->has & RULE_TYPE_OPACITY)
 		client->opacity = rule->opacity;
 
+	if (rule->has & RULE_TYPE_ACTIVE_OPACITY) {
+		client->rule_active_opacity = rule->active_opacity;
+		client->flags.active_opacity_from_rule = true;
+	}
+	if (rule->has & RULE_TYPE_INACTIVE_OPACITY) {
+		client->rule_inactive_opacity = rule->inactive_opacity;
+		client->flags.inactive_opacity_from_rule = true;
+	}
+	if (rule->has & RULE_TYPE_FULLSCREEN_OPACITY) {
+		client->rule_fullscreen_opacity = rule->fullscreen_opacity;
+		client->flags.fullscreen_opacity_from_rule = true;
+	}
+
+	if (rule->has & RULE_TYPE_MOVE) {
+		client->rule_move_x = rule->move_x;
+		client->rule_move_y = rule->move_y;
+		client->flags.move_from_rule = true;
+	}
+	if (rule->has & RULE_TYPE_SIZE) {
+		client->rule_size_width = rule->size_width;
+		client->rule_size_height = rule->size_height;
+		client->flags.size_from_rule = true;
+	}
+
+	if (rule->has & RULE_TYPE_NO_MAX_SIZE)
+		client->flags.no_max_size = rule_flag(rule, RULE_TYPE_NO_MAX_SIZE);
+
+	if (rule->has & RULE_TYPE_BORDER_COLOR) {
+		memcpy(client->rule_border_color, rule->border_color, sizeof(client->rule_border_color));
+		client->flags.border_color_from_rule = true;
+	}
+	if (rule->has & RULE_TYPE_BORDER_COLOR_INACTIVE) {
+		memcpy(client->rule_border_color_inactive, rule->border_color_inactive,
+			sizeof(client->rule_border_color_inactive));
+		client->flags.border_color_inactive_from_rule = true;
+	}
+
 	if (rule->has & RULE_TYPE_ANIM_DISABLE)
 		client->flags.anim_disabled = rule_flag(rule, RULE_TYPE_ANIM_DISABLE);
 
@@ -711,8 +796,11 @@ void rule_apply_view_consequence(view_t *view, const rule_consequence_t *rule) {
 		surface_client_set_shadow(view->client, rule_flag(rule, RULE_TYPE_SHADOW));
 	if (rule->has & RULE_TYPE_GLOW)
 		surface_client_set_glow(view->client, rule_flag(rule, RULE_TYPE_GLOW));
-	if (rule->has & RULE_TYPE_OPACITY)
+	if (rule->has & (RULE_TYPE_OPACITY | RULE_TYPE_ACTIVE_OPACITY | RULE_TYPE_INACTIVE_OPACITY |
+		RULE_TYPE_FULLSCREEN_OPACITY))
 		surface_set_opacity(&view->scene_tree->node, client_effective_opacity(view->client));
+	if (rule->has & (RULE_TYPE_BORDER_COLOR | RULE_TYPE_BORDER_COLOR_INACTIVE))
+		update_border_colors(view->client);
 	if (rule->has & RULE_TYPE_NEAREST_NEIGHBOR)
 		view_set_nearest_neighbor(view, rule_flag(rule, RULE_TYPE_NEAREST_NEIGHBOR));
 	if ((rule->has & RULE_TYPE_DECORATE) && view->impl != NULL && view->impl->set_decorations != NULL)
@@ -770,6 +858,50 @@ void rule_apply_center(node_t *node) {
 	node_set_dirty(node);
 }
 
+void rule_apply_geometry(node_t *node) {
+	if (node == NULL || node->client == NULL)
+		return;
+
+	client_t *c = node->client;
+	if (c->state != STATE_FLOATING || client_is_maximized(c))
+		return;
+	if (!c->flags.move_from_rule && !c->flags.size_from_rule)
+		return;
+
+	struct wlr_box r = c->floating_rectangle;
+	if (c->flags.size_from_rule) {
+		const struct wlr_box frame = float_frame_add_decoration(c, (struct wlr_box){
+			.width = c->rule_size_width,
+			.height = c->rule_size_height,
+		});
+		const int cx = r.x + r.width / 2;
+		const int cy = r.y + r.height / 2;
+		r.width = frame.width;
+		r.height = frame.height;
+		if (!c->flags.move_from_rule) {
+			r.x = cx - frame.width / 2;
+			r.y = cy - frame.height / 2;
+		}
+	}
+	if (c->flags.move_from_rule) {
+		r.x = c->rule_move_x;
+		r.y = c->rule_move_y;
+	}
+
+	r = float_frame_apply_limits(node, r);
+	c->floating_rectangle = r;
+	c->arranged_rectangle = r;
+	node->pending.rectangle = r;
+
+	if (c->view != NULL && c->view->scene_tree != NULL)
+		wlr_scene_node_set_position(&c->view->scene_tree->node, r.x, r.y);
+
+	if (c->view != NULL)
+		view_center_and_clip_surface(c->view);
+
+	node_set_dirty(node);
+}
+
 static void view_set_nearest_neighbor(view_t *view, bool nearest) {
 	if (view == NULL || view->content_tree == NULL)
 		return;
@@ -801,7 +933,184 @@ static void rule_query_for_node(node_t *node, rule_query_t *query) {
 		| (client->flags.modal ? RULE_MATCH_MODAL : 0);
 }
 
-void rule_reapply_decorate_all(void) {
+static bool rule_reconcile_opacity(client_t *client, const rule_consequence_t *rule) {
+	bool changed = false;
+
+	const bool has_active = rule != NULL && (rule->has & RULE_TYPE_ACTIVE_OPACITY);
+	if (has_active) {
+		if (!client->flags.active_opacity_from_rule ||
+				client->rule_active_opacity != rule->active_opacity) {
+			client->rule_active_opacity = rule->active_opacity;
+			client->flags.active_opacity_from_rule = true;
+			changed = true;
+		}
+	} else if (client->flags.active_opacity_from_rule) {
+		client->flags.active_opacity_from_rule = false;
+		changed = true;
+	}
+
+	const bool has_inactive = rule != NULL && (rule->has & RULE_TYPE_INACTIVE_OPACITY);
+	if (has_inactive) {
+		if (!client->flags.inactive_opacity_from_rule ||
+				client->rule_inactive_opacity != rule->inactive_opacity) {
+			client->rule_inactive_opacity = rule->inactive_opacity;
+			client->flags.inactive_opacity_from_rule = true;
+			changed = true;
+		}
+	} else if (client->flags.inactive_opacity_from_rule) {
+		client->flags.inactive_opacity_from_rule = false;
+		changed = true;
+	}
+
+	const bool has_fullscreen = rule != NULL && (rule->has & RULE_TYPE_FULLSCREEN_OPACITY);
+	if (has_fullscreen) {
+		if (!client->flags.fullscreen_opacity_from_rule ||
+				client->rule_fullscreen_opacity != rule->fullscreen_opacity) {
+			client->rule_fullscreen_opacity = rule->fullscreen_opacity;
+			client->flags.fullscreen_opacity_from_rule = true;
+			changed = true;
+		}
+	} else if (client->flags.fullscreen_opacity_from_rule) {
+		client->flags.fullscreen_opacity_from_rule = false;
+		changed = true;
+	}
+
+	if (changed && client->view != NULL && client->view->scene_tree != NULL)
+		surface_set_opacity(&client->view->scene_tree->node, client_effective_opacity(client));
+
+	return changed;
+}
+
+static bool rule_reconcile_border_colors(client_t *client, const rule_consequence_t *rule) {
+	bool changed = false;
+
+	const bool has_color = rule != NULL && (rule->has & RULE_TYPE_BORDER_COLOR);
+	if (has_color) {
+		if (!client->flags.border_color_from_rule || memcmp(client->rule_border_color, rule->border_color,
+				sizeof(client->rule_border_color)) != 0) {
+			memcpy(client->rule_border_color, rule->border_color, sizeof(client->rule_border_color));
+			client->flags.border_color_from_rule = true;
+			changed = true;
+		}
+	} else if (client->flags.border_color_from_rule) {
+		client->flags.border_color_from_rule = false;
+		changed = true;
+	}
+
+	const bool has_inactive = rule != NULL && (rule->has & RULE_TYPE_BORDER_COLOR_INACTIVE);
+	if (has_inactive) {
+		if (!client->flags.border_color_inactive_from_rule || memcmp(client->rule_border_color_inactive,
+				rule->border_color_inactive, sizeof(client->rule_border_color_inactive)) != 0) {
+			memcpy(client->rule_border_color_inactive, rule->border_color_inactive,
+				sizeof(client->rule_border_color_inactive));
+			client->flags.border_color_inactive_from_rule = true;
+			changed = true;
+		}
+	} else if (client->flags.border_color_inactive_from_rule) {
+		client->flags.border_color_inactive_from_rule = false;
+		changed = true;
+	}
+
+	if (changed)
+		update_border_colors(client);
+
+	return changed;
+}
+
+static bool rule_reconcile_border_size(client_t *client, const rule_consequence_t *rule) {
+	const bool has = rule != NULL && (rule->has & RULE_TYPE_BORDER_SIZE);
+	if (has) {
+		if (!client->flags.border_size_from_rule || client->border_size != rule->border_size) {
+			client->border_size = rule->border_size;
+			client->flags.border_size_from_rule = true;
+			return true;
+		}
+	} else if (client->flags.border_size_from_rule) {
+		client->flags.border_size_from_rule = false;
+		return true;
+	}
+	return false;
+}
+
+static bool rule_reconcile_no_max_size(client_t *client, const rule_consequence_t *rule) {
+	const bool has = rule != NULL && (rule->has & RULE_TYPE_NO_MAX_SIZE);
+	if (has) {
+		const bool enabled = rule_flag(rule, RULE_TYPE_NO_MAX_SIZE);
+		if (client->flags.no_max_size != enabled) {
+			client->flags.no_max_size = enabled;
+			return true;
+		}
+	} else if (client->flags.no_max_size) {
+		client->flags.no_max_size = false;
+		return true;
+	}
+	return false;
+}
+
+static bool rule_reconcile_geometry(node_t *node, const rule_consequence_t *rule) {
+	client_t *client = node->client;
+	bool changed = false;
+
+	const bool has_move = rule != NULL && (rule->has & RULE_TYPE_MOVE);
+	if (has_move) {
+		if (!client->flags.move_from_rule || client->rule_move_x != rule->move_x ||
+				client->rule_move_y != rule->move_y) {
+			client->rule_move_x = rule->move_x;
+			client->rule_move_y = rule->move_y;
+			client->flags.move_from_rule = true;
+			changed = true;
+		}
+	} else if (client->flags.move_from_rule) {
+		client->flags.move_from_rule = false;
+		changed = true;
+	}
+
+	const bool has_size = rule != NULL && (rule->has & RULE_TYPE_SIZE);
+	if (has_size) {
+		if (!client->flags.size_from_rule || client->rule_size_width != rule->size_width ||
+				client->rule_size_height != rule->size_height) {
+			client->rule_size_width = rule->size_width;
+			client->rule_size_height = rule->size_height;
+			client->flags.size_from_rule = true;
+			changed = true;
+		}
+	} else if (client->flags.size_from_rule) {
+		client->flags.size_from_rule = false;
+		changed = true;
+	}
+
+	if (changed)
+		rule_apply_geometry(node);
+
+	return changed;
+}
+
+static bool rule_reconcile_effects(node_t *node, const rule_consequence_t *rule) {
+	client_t *client = node->client;
+	if (client == NULL)
+		return false;
+
+	bool changed = false;
+	changed |= rule_reconcile_opacity(client, rule);
+	changed |= rule_reconcile_border_colors(client, rule);
+	changed |= rule_reconcile_border_size(client, rule);
+	changed |= rule_reconcile_no_max_size(client, rule);
+	changed |= rule_reconcile_geometry(node, rule);
+	return changed;
+}
+
+static void rule_ensure_borders(node_t *node) {
+	client_t *client = node->client;
+	if (client == NULL || client->view == NULL || client->view->border_tree != NULL)
+		return;
+
+	const int width = node_border_width(node);
+	if (width > 0)
+		create_borders(client->view->scene_tree, &client->view->border_tree, client->view->border_rects,
+			width);
+}
+
+void rule_reapply_all(void) {
 	view_t *view;
 	wl_list_for_each(view, &server.views, link) {
 		node_t *node = view->node;
@@ -812,24 +1121,31 @@ void rule_reapply_decorate_all(void) {
 		rule_query_t query;
 		rule_query_for_node(node, &query);
 		rule_consequence_t *rule = find_matching_rule_impl(&query, false);
-		const bool has_decorate = rule != NULL && (rule->has & RULE_TYPE_DECORATE);
+		bool changed = rule_reconcile_effects(node, rule);
 
+		const bool has_decorate = rule != NULL && (rule->has & RULE_TYPE_DECORATE);
 		if (!has_decorate) {
-			if (!client->flags.decorate_from_rule || client->flags.decorate_from_one_shot)
-				continue;
-			rule_clear_decorate(node);
+			if (client->flags.decorate_from_rule && !client->flags.decorate_from_one_shot) {
+				rule_clear_decorate(node);
+				changed = true;
+			}
 		} else {
 			const bool decorate = rule_flag(rule, RULE_TYPE_DECORATE);
-			if (client->flags.decorate_from_rule && !client->flags.decorate_from_one_shot &&
-				client->flags.decorate == decorate)
-				continue;
-			client->flags.decorate = decorate;
-			client->flags.decorate_from_rule = true;
-			client->flags.decorate_from_one_shot = false;
-			if (view->impl != NULL && view->impl->set_decorations != NULL)
-				view->impl->set_decorations(view);
+			if (!client->flags.decorate_from_rule || client->flags.decorate_from_one_shot ||
+					client->flags.decorate != decorate) {
+				client->flags.decorate = decorate;
+				client->flags.decorate_from_rule = true;
+				client->flags.decorate_from_one_shot = false;
+				if (view->impl != NULL && view->impl->set_decorations != NULL)
+					view->impl->set_decorations(view);
+				changed = true;
+			}
 		}
 
+		if (!changed)
+			continue;
+
+		rule_ensure_borders(node);
 		if (IS_FLOATING(client))
 			float_node_sync_decoration(node);
 		if (node->output != NULL && node->desktop != NULL)
@@ -847,27 +1163,36 @@ bool rule_reapply_client(node_t *node) {
 	rule_query_t query;
 	rule_query_for_node(node, &query);
 	rule_consequence_t *rule = find_matching_rule(&query);
-	if (rule == NULL) {
-		if (!client->flags.decorate_from_rule || client->flags.decorate_from_one_shot)
-			return false;
-		rule_clear_decorate(node);
-	} else {
+
+	rule_consequence_t live;
+	const rule_consequence_t *live_rule = NULL;
+	if (rule != NULL) {
 		// skip consequences that only make sense while a window opens
-		rule_consequence_t live = *rule;
+		live = *rule;
 		live.has &= ~(RULE_TYPE_STATE | RULE_TYPE_MINIMIZED | RULE_TYPE_MAXIMIZED);
+		live_rule = &live;
+	}
 
-		if (!(live.has & RULE_TYPE_DECORATE))
+	bool changed = rule_reconcile_effects(node, live_rule);
+
+	if (live_rule == NULL || !(live.has & RULE_TYPE_DECORATE)) {
+		if (client->flags.decorate_from_rule && !client->flags.decorate_from_one_shot) {
 			rule_clear_decorate(node);
+			changed = true;
+		}
+	}
 
+	if (live_rule != NULL) {
 		rule_apply_consequence(node, client, &live);
 		rule_apply_view_consequence(client->view, &live);
 		rule_apply_center(node);
-
-		if (client->view != NULL && client->view->border_tree == NULL && node_border_width(node) > 0)
-			create_borders(client->view->scene_tree, &client->view->border_tree, client->view->border_rects,
-				node_border_width(node));
+		changed = true;
 	}
 
+	if (!changed)
+		return false;
+
+	rule_ensure_borders(node);
 	if (client->view != NULL && IS_FLOATING(client))
 		float_node_sync_decoration(node);
 

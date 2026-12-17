@@ -635,6 +635,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 		}
 	}
 
+	rule_apply_geometry(node);
 	rule_apply_center(node);
 
 	// let the layout adopt the new toplevel

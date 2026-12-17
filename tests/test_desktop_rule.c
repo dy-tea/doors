@@ -127,6 +127,56 @@ static void test_apply(void) {
 	CHECK(!desktop_rule_apply(&d, false));
 }
 
+static void test_apply_rule_effects(void) {
+	desktop_rule_t *r = add_test_rule("effect-desk",
+		DESKTOP_RULE_BORDER_SIZE | DESKTOP_RULE_DECORATION | DESKTOP_RULE_DECORATE, LAYOUT_TILED, 0);
+	CHECK(r != NULL);
+	if (r == NULL)
+		return;
+	r->consequence.border_size = 5;
+	r->consequence.decoration = 42;
+	r->consequence.flags = DESKTOP_RULE_DECORATE;
+
+	output_t m = {0};
+	snprintf(m.name, sizeof(m.name), "HEADLESS-1");
+	wl_list_init(&m.desk_list);
+
+	desktop_t d = {0};
+	snprintf(d.name, sizeof(d.name), "effect-desk");
+	d.window_gap = 10;
+	d.output = &m;
+	wl_list_init(&d.minimized);
+	wl_list_init(&d.layout_states);
+	d.layout = LAYOUT_TILED;
+
+	CHECK(desktop_rule_apply(&d, false));
+	CHECK(d.border_size_from_rule && d.border_size == 5);
+	CHECK(d.decoration_from_rule && d.decoration == 42);
+	CHECK(d.decorate_from_rule && d.decorate);
+	CHECK(!desktop_rule_apply(&d, false));
+
+	// later matching rules overrides only fields it sets
+	desktop_rule_t *r2 = add_test_rule("effect-desk", DESKTOP_RULE_BORDER_SIZE, LAYOUT_TILED, 0);
+	CHECK(r2 != NULL);
+	if (r2 == NULL)
+		return;
+	r2->consequence.border_size = 2;
+	CHECK(desktop_rule_apply(&d, false));
+	CHECK(d.border_size_from_rule && d.border_size == 2);
+	CHECK(d.decoration_from_rule && d.decoration == 42);
+	CHECK(d.decorate_from_rule && d.decorate);
+
+	// desktop with no matching rule drops rule effects
+	snprintf(d.name, sizeof(d.name), "other-desk");
+	CHECK(desktop_rule_apply(&d, false));
+	CHECK(!d.border_size_from_rule);
+	CHECK(!d.decoration_from_rule);
+	CHECK(!d.decorate_from_rule);
+	CHECK(!d.decorate);
+	CHECK(d.layout == LAYOUT_TILED);
+	CHECK(d.window_gap == 10);
+}
+
 static void run_tests(void) {
 	desktop_rule_init();
 	layout_init();
@@ -136,6 +186,7 @@ static void run_tests(void) {
 	test_merge_layout_and_gap();
 	test_apply();
 	test_list_and_remove();
+	test_apply_rule_effects();
 
 	desktop_rule_fini();
 }

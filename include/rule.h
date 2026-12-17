@@ -46,6 +46,14 @@
 #define RULE_TYPE_KEEP_ASPECT_RATIO (1ull << 36)
 #define RULE_TYPE_NEAREST_NEIGHBOR (1ull << 37)
 #define RULE_TYPE_DECORATE (1ull << 38)
+#define RULE_TYPE_MOVE (1ull << 39)
+#define RULE_TYPE_SIZE (1ull << 40)
+#define RULE_TYPE_ACTIVE_OPACITY (1ull << 41)
+#define RULE_TYPE_INACTIVE_OPACITY (1ull << 42)
+#define RULE_TYPE_FULLSCREEN_OPACITY (1ull << 43)
+#define RULE_TYPE_NO_MAX_SIZE (1ull << 44)
+#define RULE_TYPE_BORDER_COLOR (1ull << 45)
+#define RULE_TYPE_BORDER_COLOR_INACTIVE (1ull << 46)
 
 // match kinds
 #define RULE_MATCH_XWAYLAND (1ull << 0)
@@ -99,6 +107,10 @@ typedef struct {
 	int min_width, min_height; // RULE_TYPE_MIN_SIZE
 	int max_width, max_height; // RULE_TYPE_MAX_SIZE
 	int border_size; // RULE_TYPE_BORDER_SIZE
+	int move_x, move_y; // RULE_TYPE_MOVE
+	int size_width, size_height; // RULE_TYPE_SIZE
+	float active_opacity, inactive_opacity, fullscreen_opacity; // per-state opacity rules
+	float border_color[4], border_color_inactive[4]; // RULE_TYPE_BORDER_COLOR*
 	bool decorate_one_shot; // merged decorate came from a one-shot rule
 } rule_consequence_t;
 
@@ -141,5 +153,6 @@ bool rule_should_focus(const rule_consequence_t *rule);
 void view_apply_rule(view_t *view, const rule_consequence_t *rule);
 
 void rule_apply_center(node_t *node);
+void rule_apply_geometry(node_t *node);
 bool rule_reapply_client(node_t *node);
-void rule_reapply_decorate_all(void);
+void rule_reapply_all(void);

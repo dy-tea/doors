@@ -1,8 +1,11 @@
+#include "decoration.h"
 #include "desktop_rule.h"
 #include "ipc/args.h"
 #include "layout/layout.h"
 #include "macros.h"
 #include "output/output.h"
+#include "protocol/workspace.h"
+#include "server.h"
 #include "tree_focus.h"
 #include <stdlib.h>
 #include <string.h>
@@ -77,6 +80,14 @@ bool list_desktop_rules(char *buf, const size_t buf_size) {
 			ipc_buff(&b, "layout=%s ", layout_name(r->consequence.layout));
 		if (r->consequence.has & DESKTOP_RULE_WINDOW_GAP)
 			ipc_buff(&b, "window_gap=%d ", r->consequence.window_gap);
+		if (r->consequence.has & DESKTOP_RULE_MONITOR)
+			ipc_buff(&b, "monitor=%s ", r->consequence.monitor);
+		if (r->consequence.has & DESKTOP_RULE_BORDER_SIZE)
+			ipc_buff(&b, "border_size=%d ", r->consequence.border_size);
+		if (r->consequence.has & DESKTOP_RULE_DECORATION)
+			ipc_buff(&b, "decoration=%s ", decoration_name(r->consequence.decoration));
+		if (r->consequence.has & DESKTOP_RULE_DECORATE)
+			ipc_buff(&b, "decorate=%s ", r->consequence.flags & DESKTOP_RULE_DECORATE ? "on" : "off");
 
 		ipc_buff(&b, "\n");
 		idx++;
@@ -101,11 +112,18 @@ desktop_rule_consequence_t *find_matching_desktop_rule(const char *name) {
 
 		const uint32_t bits = r->consequence.has;
 		merged.has |= bits;
+		merged.flags = (merged.flags & ~bits) | (r->consequence.flags & bits);
 
 		if (bits & DESKTOP_RULE_LAYOUT)
 			merged.layout = r->consequence.layout;
 		if (bits & DESKTOP_RULE_WINDOW_GAP)
 			merged.window_gap = r->consequence.window_gap;
+		if (bits & DESKTOP_RULE_MONITOR)
+			strncpy(merged.monitor, r->consequence.monitor, SMALEN);
+		if (bits & DESKTOP_RULE_BORDER_SIZE)
+			merged.border_size = r->consequence.border_size;
+		if (bits & DESKTOP_RULE_DECORATION)
+			merged.decoration = r->consequence.decoration;
 	}
 
 	return merged.has ? &merged : NULL;
@@ -121,25 +139,86 @@ bool desktop_rule_window_gap(const char *name, int *out) {
 	return true;
 }
 
+bool desktop_rule_monitor(const char *name, char *out, const size_t outsz) {
+	const desktop_rule_consequence_t *rule = find_matching_desktop_rule(name);
+	if (rule == NULL || !(rule->has & DESKTOP_RULE_MONITOR))
+		return false;
+
+	if (out != NULL && outsz > 0)
+		snprintf(out, outsz, "%s", rule->monitor);
+
+	return true;
+}
+
 bool desktop_rule_apply(desktop_t *d, const bool arrange_now) {
 	if (d == NULL)
 		return false;
 
 	const desktop_rule_consequence_t *rule = find_matching_desktop_rule(d->name);
-	if (rule == NULL)
-		return false;
+	bool changed = false, reflow = false;
 
-	bool changed = false;
-
-	if ((rule->has & DESKTOP_RULE_LAYOUT) && d->layout != rule->layout) {
+	if (rule != NULL && (rule->has & DESKTOP_RULE_LAYOUT) && d->layout != rule->layout) {
 		layout_set(d, rule->layout);
 		changed = true;
 	}
 
-	if ((rule->has & DESKTOP_RULE_WINDOW_GAP) && d->window_gap != rule->window_gap) {
+	if (rule != NULL && (rule->has & DESKTOP_RULE_WINDOW_GAP) && d->window_gap != rule->window_gap) {
 		d->window_gap = rule->window_gap;
 		changed = true;
 	}
+
+	const bool has_border_size = rule != NULL && (rule->has & DESKTOP_RULE_BORDER_SIZE);
+	if (has_border_size) {
+		if (!d->border_size_from_rule || d->border_size != rule->border_size) {
+			d->border_size = rule->border_size;
+			d->border_size_from_rule = true;
+			changed = true;
+		}
+	} else if (d->border_size_from_rule) {
+		d->border_size = 0;
+		d->border_size_from_rule = false;
+		changed = true;
+	}
+
+	const bool has_decoration = rule != NULL && (rule->has & DESKTOP_RULE_DECORATION);
+	if (has_decoration) {
+		if (!d->decoration_from_rule || d->decoration != rule->decoration) {
+			d->decoration = rule->decoration;
+			d->decoration_from_rule = true;
+			reflow = true;
+			changed = true;
+		}
+	} else if (d->decoration_from_rule) {
+		d->decoration = DECORATION_NONE_ID;
+		d->decoration_from_rule = false;
+		reflow = true;
+		changed = true;
+	}
+
+	const bool has_decorate = rule != NULL && (rule->has & DESKTOP_RULE_DECORATE);
+	if (has_decorate) {
+		const bool decorate = (rule->flags & DESKTOP_RULE_DECORATE) != 0;
+		if (!d->decorate_from_rule || d->decorate != decorate) {
+			d->decorate = decorate;
+			d->decorate_from_rule = true;
+			reflow = true;
+			changed = true;
+		}
+	} else if (d->decorate_from_rule) {
+		d->decorate = false;
+		d->decorate_from_rule = false;
+		reflow = true;
+		changed = true;
+	}
+
+	if (rule != NULL && (rule->has & DESKTOP_RULE_MONITOR) && d->output != NULL) {
+		output_t *target = find_output_by_name(rule->monitor);
+		if (target != NULL && target != d->output && desktop_move_to_output(d, target))
+			changed = true;
+	}
+
+	if (reflow && server.views.next != NULL)
+		decoration_reflow_all();
 
 	if (!changed)
 		return false;
@@ -157,8 +236,8 @@ bool desktop_rule_apply(desktop_t *d, const bool arrange_now) {
 void desktop_rule_apply_all(void) {
 	output_t *m;
 	wl_list_for_each(m, &mon_list, link) {
-		desktop_t *d;
-		wl_list_for_each(d, &m->desk_list, link)
+		desktop_t *d, *tmp;
+		wl_list_for_each_safe(d, tmp, &m->desk_list, link)
 			desktop_rule_apply(d, m->desk == d);
 	}
 }

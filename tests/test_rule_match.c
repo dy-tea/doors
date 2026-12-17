@@ -115,14 +115,24 @@ static void test_tag_match(void) {
 
 static void test_merge(void) {
 	rule_t *first = rule_for("mergeapp");
-	first->consequence.has = RULE_TYPE_BORDER_SIZE | RULE_TYPE_CENTER;
+	first->consequence.has = RULE_TYPE_BORDER_SIZE | RULE_TYPE_CENTER | RULE_TYPE_ACTIVE_OPACITY |
+		RULE_TYPE_MOVE | RULE_TYPE_BORDER_COLOR;
 	first->consequence.flags = RULE_TYPE_CENTER;
 	first->consequence.border_size = 2;
+	first->consequence.active_opacity = 0.5f;
+	first->consequence.move_x = 10;
+	first->consequence.move_y = 20;
+	first->consequence.border_color[0] = 0.1f;
 
 	rule_t *second = rule_for("mergeapp");
-	second->consequence.has = RULE_TYPE_BORDER_SIZE | RULE_TYPE_DECORATE;
-	second->consequence.flags = RULE_TYPE_DECORATE;
+	second->consequence.has = RULE_TYPE_BORDER_SIZE | RULE_TYPE_DECORATE | RULE_TYPE_ACTIVE_OPACITY |
+		RULE_TYPE_SIZE | RULE_TYPE_NO_MAX_SIZE | RULE_TYPE_BORDER_COLOR_INACTIVE;
+	second->consequence.flags = RULE_TYPE_DECORATE | RULE_TYPE_NO_MAX_SIZE;
 	second->consequence.border_size = 7;
+	second->consequence.active_opacity = 0.8f;
+	second->consequence.size_width = 640;
+	second->consequence.size_height = 480;
+	second->consequence.border_color_inactive[0] = 0.2f;
 
 	rule_query_t query;
 	rule_query_init(&query, "mergeapp", NULL, NULL);
@@ -132,6 +142,12 @@ static void test_merge(void) {
 		CHECK(rule->border_size == 7);
 		CHECK(rule_flag(rule, RULE_TYPE_CENTER));
 		CHECK(rule_flag(rule, RULE_TYPE_DECORATE));
+		CHECK(rule_flag(rule, RULE_TYPE_NO_MAX_SIZE));
+		CHECK_NEAR(rule->active_opacity, 0.8, 0.001);
+		CHECK(rule->move_x == 10 && rule->move_y == 20);
+		CHECK(rule->size_width == 640 && rule->size_height == 480);
+		CHECK_NEAR(rule->border_color[0], 0.1, 0.001);
+		CHECK_NEAR(rule->border_color_inactive[0], 0.2, 0.001);
 	}
 
 	clear_rules();
@@ -157,9 +173,21 @@ static void test_one_shot(void) {
 static void test_consequences(void) {
 	rule_t *r = rule_for("effectapp");
 	r->consequence.has = RULE_TYPE_KEEP_ASPECT_RATIO | RULE_TYPE_NEAREST_NEIGHBOR |
-		RULE_TYPE_BORDER_SIZE;
-	r->consequence.flags = RULE_TYPE_KEEP_ASPECT_RATIO | RULE_TYPE_NEAREST_NEIGHBOR;
+		RULE_TYPE_BORDER_SIZE | RULE_TYPE_MOVE | RULE_TYPE_SIZE | RULE_TYPE_ACTIVE_OPACITY |
+		RULE_TYPE_INACTIVE_OPACITY | RULE_TYPE_FULLSCREEN_OPACITY | RULE_TYPE_BORDER_COLOR |
+		RULE_TYPE_BORDER_COLOR_INACTIVE | RULE_TYPE_NO_MAX_SIZE;
+	r->consequence.flags = RULE_TYPE_KEEP_ASPECT_RATIO | RULE_TYPE_NEAREST_NEIGHBOR |
+		RULE_TYPE_NO_MAX_SIZE;
 	r->consequence.border_size = 0;
+	r->consequence.move_x = 10;
+	r->consequence.move_y = 20;
+	r->consequence.size_width = 640;
+	r->consequence.size_height = 480;
+	r->consequence.active_opacity = 0.9f;
+	r->consequence.inactive_opacity = 0.7f;
+	r->consequence.fullscreen_opacity = 1.0f;
+	r->consequence.border_color[0] = 0.1f;
+	r->consequence.border_color_inactive[0] = 0.2f;
 
 	rule_query_t query;
 	rule_query_init(&query, "effectapp", NULL, NULL);
@@ -169,8 +197,16 @@ static void test_consequences(void) {
 		CHECK(rule_flag(rule, RULE_TYPE_KEEP_ASPECT_RATIO));
 		CHECK(rule_flag(rule, RULE_TYPE_NEAREST_NEIGHBOR));
 		CHECK(!rule_flag(rule, RULE_TYPE_CENTER));
+		CHECK(rule_flag(rule, RULE_TYPE_NO_MAX_SIZE));
 		CHECK(rule->has & RULE_TYPE_BORDER_SIZE);
 		CHECK(rule->border_size == 0);
+		CHECK(rule->move_x == 10 && rule->move_y == 20);
+		CHECK(rule->size_width == 640 && rule->size_height == 480);
+		CHECK_NEAR(rule->active_opacity, 0.9, 0.001);
+		CHECK_NEAR(rule->inactive_opacity, 0.7, 0.001);
+		CHECK_NEAR(rule->fullscreen_opacity, 1.0, 0.001);
+		CHECK_NEAR(rule->border_color[0], 0.1, 0.001);
+		CHECK_NEAR(rule->border_color_inactive[0], 0.2, 0.001);
 	}
 
 	clear_rules();

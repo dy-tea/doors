@@ -1030,7 +1030,7 @@ Move desktop to monitor.
 
 =item desktop_rule
 
-C<doorsctl desktop_rule -a|--add I<name> [layout=I<layout>] [window_gap=I<px>]>
+C<doorsctl desktop_rule -a|--add I<name> [layout=I<layout>] [window_gap=I<px>] [monitor=I<name>] [border_size=I<px>] [decoration=I<name>] [decorate=on|off]>
 
 C<doorsctl desktop_rule -r|--remove I<index>>
 
@@ -1040,11 +1040,23 @@ Manage desktop rules. A rule matches the full name of a desktop, including
 C<special:>I<name>, and accepts the C<exact:>, C<glob:> and C<regex:> prefixes
 and the C<i:> caseless prefix.
 
-Rules are appended and the last matching rule wins. C<layout> sets the layout
-of the desktop and C<window_gap> sets its window gap. A rule applies when a
-desktop is created, when it is renamed, and when the rule is added. A manual
-layout change lasts until the desktop matches a rule again. While a rule sets
-C<window_gap>, the C<window_gap> setting does not change that desktop.
+Rules are appended and the last matching rule wins.
+
+C<layout> sets the layout of the desktop.
+
+C<window_gap> sets the gap between windows, overwriting the global setting.
+
+C<monitor> moves the desktop to that output when a rule matches it and creates
+new matching desktops on that output.
+
+C<border_size> sets the border width of the desktop and overwrites the
+global setting.
+
+C<decoration> sets the decoration of the desktop and C<decorate=on|off> sets
+whether the compositor or the client draws the frame.
+
+A rule applies when a desktop is created or renamed, and when a rule
+is added or removed.
 
 =item env
 
@@ -1920,14 +1932,32 @@ group.
 
 The consequences that take a value are C<desktop=I<name>>, C<monitor=I<name>>,
 C<state=tiled|floating|pseudo_tiled|fullscreen>, C<opacity=0-1>,
-C<border_radius=I<px>>, C<border_size=I<px>>, C<render_unfocused_fps=I<n>>,
-C<scroller_proportion=0-1>, C<scroller_proportion_single=0-1>,
-C<no_close_for=I<ms>>, C<min_size=WIDTHxHEIGHT>, and C<max_size=WIDTHxHEIGHT>.
+C<active_opacity=0-1>, C<inactive_opacity=0-1>, C<fullscreen_opacity=0-1>,
+C<move=I<x>,I<y>>, C<size=I<WIDTHxHEIGHT>>, C<border_color=I<hex>>,
+C<border_color_inactive=I<hex>>, C<border_radius=I<px>>, C<border_size=I<px>>,
+C<render_unfocused_fps=I<n>>, C<scroller_proportion=0-1>,
+C<scroller_proportion_single=0-1>, C<no_close_for=I<ms>>,
+C<min_size=WIDTHxHEIGHT>, and C<max_size=WIDTHxHEIGHT>.
+
+C<active_opacity>, C<inactive_opacity> and C<fullscreen_opacity> replace the
+matching opacity setting for that window according to its state.
+
+C<move> sets the position of a floating window.
+
+C<size> sets the size of the client surface of a floating window.
+
+C<border_color> sets the border color of the focused window and
+C<border_color_inactive> sets the border color of an unfocused window. Both
+take C<RRGGBB> or C<RRGGBBAA>. While the window is focused, C<border_color>
+replaces the focused border color and gradient. While it is not focused,
+C<border_color_inactive> replaces the unfocused border color and gradient.
+
 C<no_close_for> ignores close requests for I<ms> milliseconds after the window
-opens. C<min_size> and C<max_size> limit the size of the window on every
-layout, tiled and floating. A tiled window is centred in its tile when the
-limit applies. The C<respect_tiled_min_size> setting does not block a rule
-minimum.
+opens.
+
+C<min_size> and C<max_size> limit the size of the window on every layout, tiled
+and floating. A tiled window is centred in its tile when the limit applies.
+The C<respect_tiled_min_size> setting does not block a rule minimum.
 
 The consequences that take C<on|off> are C<follow>, C<focus>, C<manage>,
 C<locked>, C<hidden>, C<maximized>, C<minimized>, C<sticky>, C<pin>,
@@ -1935,7 +1965,9 @@ C<blur>, C<mica>, C<acrylic>, C<shadow>, C<glow>, C<block_out_from_screenshare>,
 C<allow_tearing>, C<shortcuts_inhibitor>, C<animations_disable>,
 C<no_dim>, C<no_initial_focus>, C<stay_focused>, C<idle_inhibit>,
 C<swallow>, C<group>, C<center>, C<keep_aspect_ratio>, C<nearest_neighbor>,
-and C<decorate>.
+C<no_max_size>, and C<decorate>.
+
+C<no_max_size=on> removes the effect of C<max_size> for that window.
 
 C<border_size> sets the width of the border that is drawn around the window and
 overrides the C<border_width> setting for it. It also wins over C<smart_borders>.
@@ -1949,7 +1981,7 @@ window is resized.
 C<nearest_neighbor> draws the window with nearest neighbour sampling.
 
 C<decorate=on> draws the frame of the compositor on the window and C<decorate=off>
-leaves the decoration to the client. This overwites the C<decoration_mode>
+leaves the decoration to the client. This overwrites the C<decoration_mode>
 setting, but a fullscreen window is never framed.
 
 C<pin> is the same flag as C<sticky>. A sticky floating window stays on

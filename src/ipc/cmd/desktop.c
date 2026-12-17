@@ -3,7 +3,6 @@
 #include "ipc/args.h"
 #include "ipc/helpers.h"
 #include "ipc/registry.h"
-#include "layout/floating.h"
 #include "layout/layout.h"
 #include "output/output.h"
 #include "parse.h"
@@ -305,22 +304,10 @@ static void desk_to_monitor(ipc_args_t *a) {
 		return;
 	}
 
-	output_t *src_mon = desk->output;
-	wl_list_remove(&desk->link);
-	wl_list_insert(target->desk_list.prev, &desk->link);
-	desk->output = target;
-	desktop_clear_output(desk, target);
-
-	if (src_mon->desk == desk) {
-		src_mon->desk = wl_list_empty(&src_mon->desk_list) ? NULL :
-			wl_container_of(src_mon->desk_list.next, desk, link);
-		if (src_mon->desk)
-			focus_node(src_mon, src_mon->desk, src_mon->desk->focus);
+	if (!desktop_move_to_output(desk, target)) {
+		ipc_fail(a, "Cannot move desktop to monitor\n");
+		return;
 	}
-	if (src_mon->last_desk == desk)
-		src_mon->last_desk = src_mon->desk;
-	if (src_mon->desk_under == desk)
-		src_mon->desk_under = NULL;
 
 	transaction_commit_dirty();
 	ipc_ok(a, "desktop moved to monitor\n");

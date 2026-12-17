@@ -1,5 +1,6 @@
 #pragma once
 
+#include "decoration.h"
 #include "rule.h"
 
 #include <stdbool.h>
@@ -11,12 +12,20 @@ typedef enum {
 	DESKTOP_RULE_NONE = 0,
 	DESKTOP_RULE_LAYOUT = 1 << 0,
 	DESKTOP_RULE_WINDOW_GAP = 1 << 1,
+	DESKTOP_RULE_MONITOR = 1 << 2,
+	DESKTOP_RULE_BORDER_SIZE = 1 << 3,
+	DESKTOP_RULE_DECORATION = 1 << 4,
+	DESKTOP_RULE_DECORATE = 1 << 5,
 } desktop_rule_type_t;
 
 typedef struct {
 	uint32_t has; // fields set in this rule
+	uint32_t flags; // boolean fields
 	layout_t layout;
 	int window_gap;
+	int border_size;
+	char monitor[SMALEN];
+	decoration_t decoration;
 } desktop_rule_consequence_t;
 
 typedef struct desktop_rule_t {
@@ -41,6 +50,9 @@ desktop_rule_consequence_t *find_matching_desktop_rule(const char *name);
 
 // true when a rule sets the window gap of `name`
 bool desktop_rule_window_gap(const char *name, int *out);
+
+// true when a rule sets the monitor of `name`
+bool desktop_rule_monitor(const char *name, char *out, size_t outsz);
 
 // applies matching rule to `d`
 bool desktop_rule_apply(desktop_t *d, bool arrange_now);

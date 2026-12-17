@@ -81,6 +81,10 @@ static bool xdg_toplevel_should_use_server_decorations(xdg_toplevel_t *tl) {
 	if (tl->view.client != NULL && tl->view.client->flags.decorate_from_rule)
 		return tl->view.client->flags.decorate;
 
+	const desktop_t *desk = tl->view.node->desktop;
+	if (desk != NULL && desk->decorate_from_rule)
+		return desk->decorate;
+
 	if (view_uses_csd(&tl->view))
 		return false;
 
@@ -428,6 +432,7 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 	if (n->client->flags.minimized)
 		desktop_minimized_push(target_desktop, n);
 
+	rule_apply_geometry(n);
 	rule_apply_center(n);
 
 	xdg_toplevel_apply_tiled_state(toplevel);

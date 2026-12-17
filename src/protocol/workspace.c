@@ -3,6 +3,7 @@
 #include "desktop_rule.h"
 #include "dim.h"
 #include "ipc/ipc.h"
+#include "layout/floating.h"
 #include "layout/layout.h"
 #include "macros.h"
 #include "output/output.h"
@@ -193,6 +194,15 @@ void desktop_init(desktop_t *d, output_t *output, const char *name) {
 	strncpy(d->name, name, SMALEN - 1);
 	d->name[SMALEN - 1] = '\0';
 	d->window_gap = settings.window_gap;
+
+	// aonitor rule picks output for new desktop
+	char monitor[SMALEN];
+	if (desktop_rule_monitor(d->name, monitor, sizeof(monitor))) {
+		output_t *target = find_output_by_name(monitor);
+		if (target != NULL)
+			output = target;
+	}
+
 	d->output = output;
 	wl_list_init(&d->link);
 	wl_list_init(&d->minimized);
@@ -1029,5 +1039,68 @@ bool desktop_special_toggle(output_t *m, const char *name) {
 		m->desk_under = desktop_first_normal(m);
 
 	workspace_switch_to_desktop(sp->name);
+	return true;
+}
+
+bool desktop_move_to_output(desktop_t *desk, output_t *target) {
+	if (desk == NULL || target == NULL || desk->output == target)
+		return false;
+
+	output_t *src = desk->output;
+	if (src == NULL)
+		return false;
+
+	// do not leave an output without a normal desktop
+	if (!desk->special) {
+		int normal = 0;
+		desktop_t *d;
+		wl_list_for_each(d, &src->desk_list, link)
+			if (!d->special)
+				normal++;
+		if (normal <= 1)
+			return false;
+	}
+
+	wl_list_remove(&desk->link);
+	wl_list_insert(target->desk_list.prev, &desk->link);
+	desk->output = target;
+	desktop_clear_output(desk, target);
+
+	if (target->desk == NULL)
+		target->desk = desk;
+
+	if (src->desk == desk) {
+		desktop_t *repl = NULL;
+		desktop_t *d;
+		wl_list_for_each(d, &src->desk_list, link) {
+			if (!d->special) {
+				repl = d;
+				break;
+			}
+			if (repl == NULL)
+				repl = d;
+		}
+		src->desk = repl;
+		if (repl != NULL) {
+			workspace_update_visibility(src, repl);
+			arrange(src, repl, true);
+			node_t *focus = node_focusable(repl->focus) ? repl->focus : desktop_fallback_focus(repl, NULL);
+			if (focus != NULL) {
+				repl->focus = focus;
+				focus_node(src, repl, focus);
+			}
+		}
+	}
+
+	if (src->last_desk == desk)
+		src->last_desk = src->desk;
+	if (src->desk_under == desk)
+		src->desk_under = NULL;
+
+	if (target->desk == desk && target->enabled && server.focused_output == target) {
+		workspace_update_visibility(target, desk);
+		arrange(target, desk, true);
+	}
+
 	return true;
 }

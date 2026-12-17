@@ -21,6 +21,16 @@ border_state_t get_border_state(client_t *client) {
 	return state;
 }
 
+static const float *rule_border_color(const client_t *client, const border_state_t *bs) {
+	if (bs->is_focused && client->flags.border_color_from_rule)
+		return client->rule_border_color;
+
+	if (!bs->is_focused && client->flags.border_color_inactive_from_rule)
+		return client->rule_border_color_inactive;
+
+	return NULL;
+}
+
 static void get_border_color(client_t *client, float *color) {
 	if (!client || node_border_width(client_get_node(client)) == 0) {
 		color[0] = color[1] = color[2] = 0.0f;
@@ -49,7 +59,10 @@ static void get_border_color(client_t *client, float *color) {
 		return;
 	}
 
-	if (bs.is_focused)
+	const float *rule_color = rule_border_color(client, &bs);
+	if (rule_color != NULL)
+		memcpy(color, rule_color, sizeof(float) * 4);
+	else if (bs.is_focused)
 		memcpy(color, settings.focused_border_color_rgba, sizeof(float) * 4);
 	else if (bs.is_active)
 		memcpy(color, settings.active_border_color_rgba, sizeof(float) * 4);
@@ -172,8 +185,11 @@ void update_border_colors(client_t *client) {
 	// determine which gradient set applies to this client
 	border_state_t bs = get_border_state(client);
 
+	border_theme_t solid = {0};
 	border_theme_t *bt;
-	if (bs.is_focused)
+	if (rule_border_color(client, &bs) != NULL)
+		bt = &solid;
+	else if (bs.is_focused)
 		bt = &settings.focused_border_theme;
 	else if (bs.is_active)
 		bt = &settings.active_border_theme;

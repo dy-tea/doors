@@ -85,7 +85,7 @@ static struct wlr_box client_requested_size(const client_t *c, const struct wlr_
 
 // floating rectangles are frames, so a size that belongs to the client's surface
 // has to be enlarged by the decoration it is wrapped in
-static struct wlr_box client_add_frame(const client_t *c, struct wlr_box size) {
+struct wlr_box float_frame_add_decoration(const client_t *c, struct wlr_box size) {
 	if (c->view != NULL) {
 		const decoration_insets_t insets = decoration_insets_for(c->view);
 		size.width += insets.left + insets.right;
@@ -96,14 +96,14 @@ static struct wlr_box client_add_frame(const client_t *c, struct wlr_box size) {
 }
 
 static struct wlr_box client_requested_frame(const client_t *c, const struct wlr_box area) {
-	return client_add_frame(c, client_requested_size(c, area));
+	return float_frame_add_decoration(c, client_requested_size(c, area));
 }
 
 static struct wlr_box apply_aspect_ratio(const node_t *n, struct wlr_box frame) {
 	if (n == NULL || n->client == NULL || !n->client->flags.keep_aspect_ratio)
 		return frame;
 
-	const struct wlr_box border = client_add_frame(n->client, (struct wlr_box){0});
+	const struct wlr_box border = float_frame_add_decoration(n->client, (struct wlr_box){0});
 	const int content_w = frame.width - border.width;
 	const int content_h = frame.height - border.height;
 	if (content_w < 1 || content_h < 1)
@@ -133,7 +133,7 @@ struct wlr_box float_frame_apply_limits(const node_t *n, struct wlr_box frame) {
 		return frame;
 
 	// the limits belong to the client surface, so take the frame apart first
-	const struct wlr_box border = client_add_frame(n->client, (struct wlr_box){0});
+	const struct wlr_box border = float_frame_add_decoration(n->client, (struct wlr_box){0});
 	const struct wlr_box content = node_apply_size_limits(n, (struct wlr_box){
 		.x = frame.x,
 		.y = frame.y,
@@ -207,7 +207,7 @@ void float_node_sync_decoration(node_t *n) {
 	if (c->state != STATE_FLOATING || client_is_maximized(c))
 		return;
 
-	const struct wlr_box frame = client_add_frame(c, c->view->geometry);
+	const struct wlr_box frame = float_frame_add_decoration(c, c->view->geometry);
 	if (frame.width < 1 || frame.height < 1)
 		return;
 
@@ -315,7 +315,7 @@ static void float_node_impl(output_t *m, desktop_t *d, node_t *n, const struct w
 		// keep the place the toplevel had in the tree, sized to its own geometry
 		target = c->tiled_rectangle;
 		if (c->view != NULL && c->view->geometry.width > 0 && c->view->geometry.height > 0) {
-			const struct wlr_box frame = client_add_frame(c, c->view->geometry);
+			const struct wlr_box frame = float_frame_add_decoration(c, c->view->geometry);
 			const int off_x = (target.width - frame.width) / 2;
 			const int off_y = (target.height - frame.height) / 2;
 			target.width = frame.width;

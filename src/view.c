@@ -57,6 +57,11 @@ bool view_uses_csd(const view_t *view) {
 	const client_t *client = view->client;
 	if (client->flags.decorate_from_rule)
 		return !client->flags.decorate;
+
+	const desktop_t *d = view->node != NULL ? view->node->desktop : NULL;
+	if (d != NULL && d->decorate_from_rule)
+		return !d->decorate;
+
 	if (settings.decoration_mode == DECORATION_CSD)
 		return true;
 

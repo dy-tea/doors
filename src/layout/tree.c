@@ -18,6 +18,9 @@ static int node_limit(const node_t *n, const bool horizontal, const bool is_min)
 	if (n == NULL || n->client == NULL)
 		return 0;
 
+	if (!is_min && n->client->flags.no_max_size)
+		return 0;
+
 	int value = horizontal ? (is_min ? n->client->rule_min_width : n->client->rule_max_width) : (is_min
 		? n->client->rule_min_height : n->client->rule_max_height);
 	if (is_min && settings.respect_tiled_min_size) {

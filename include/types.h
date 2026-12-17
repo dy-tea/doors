@@ -1,5 +1,6 @@
 #pragma once
 
+#include "decoration.h"
 #include "fwd.h"
 #include "macros.h"
 
@@ -93,6 +94,14 @@ typedef struct {
 	uint32_t decorate_from_rule : 1;
 	uint32_t decorate_from_one_shot : 1;
 	uint32_t modal : 1;
+	uint32_t no_max_size : 1;
+	uint32_t active_opacity_from_rule : 1;
+	uint32_t inactive_opacity_from_rule : 1;
+	uint32_t fullscreen_opacity_from_rule : 1;
+	uint32_t border_color_from_rule : 1;
+	uint32_t border_color_inactive_from_rule : 1;
+	uint32_t move_from_rule : 1;
+	uint32_t size_from_rule : 1;
 } client_flags_t;
 
 struct client_t {
@@ -134,6 +143,16 @@ struct client_t {
 
 	// RULE_TYPE_BORDER_SIZE
 	int border_size;
+
+	// RULE_TYPE_MOVE / RULE_TYPE_SIZE
+	int rule_move_x, rule_move_y;
+	int rule_size_width, rule_size_height;
+
+	// per-state opacity rules
+	float rule_active_opacity, rule_inactive_opacity, rule_fullscreen_opacity;
+
+	// RULE_TYPE_BORDER_COLOR / RULE_TYPE_BORDER_COLOR_INACTIVE
+	float rule_border_color[4], rule_border_color_inactive[4];
 
 	struct wlr_box content_rectangle;
 };
@@ -178,8 +197,15 @@ struct desktop_t {
 	node_t *root, *focus;
 	struct wl_list layout_states;
 	struct wl_list link;
+	output_t *output;
+
 	int window_gap;
-	struct output_t *output;
+	int border_size;
+	bool border_size_from_rule;
+	bool decorate_from_rule;
+	bool decorate;
+	bool decoration_from_rule;
+	decoration_t decoration;
 	bool special;
 	uint32_t fullscreen_recreate_pending_window_id;
 	pid_t fullscreen_recreate_pending_pid;

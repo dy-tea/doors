@@ -36,6 +36,7 @@ static const str_pair_t rule_flag_names[] = {
 	{"keep_aspect_ratio", RULE_TYPE_KEEP_ASPECT_RATIO},
 	{"nearest_neighbor", RULE_TYPE_NEAREST_NEIGHBOR},
 	{"decorate", RULE_TYPE_DECORATE},
+	{"no_max_size", RULE_TYPE_NO_MAX_SIZE},
 	IPC_ENUM_END,
 };
 
@@ -195,6 +196,72 @@ static bool rule_apply_key(ipc_args_t *a, rule_t *r, const char *arg) {
 		r->consequence.has |= RULE_TYPE_OPACITY;
 		return true;
 	}
+	if (parse_kv_named(arg, "active_opacity", &value)) {
+		float v;
+		if (!ipc_float_str(a, value, "active_opacity", 0.0f, 1.0f, &v))
+			return false;
+
+		r->consequence.active_opacity = v;
+		r->consequence.has |= RULE_TYPE_ACTIVE_OPACITY;
+		return true;
+	}
+	if (parse_kv_named(arg, "inactive_opacity", &value)) {
+		float v;
+		if (!ipc_float_str(a, value, "inactive_opacity", 0.0f, 1.0f, &v))
+			return false;
+
+		r->consequence.inactive_opacity = v;
+		r->consequence.has |= RULE_TYPE_INACTIVE_OPACITY;
+		return true;
+	}
+	if (parse_kv_named(arg, "fullscreen_opacity", &value)) {
+		float v;
+		if (!ipc_float_str(a, value, "fullscreen_opacity", 0.0f, 1.0f, &v))
+			return false;
+
+		r->consequence.fullscreen_opacity = v;
+		r->consequence.has |= RULE_TYPE_FULLSCREEN_OPACITY;
+		return true;
+	}
+	if (parse_kv_named(arg, "move", &value)) {
+		int x, y;
+		char extra;
+		if (value == NULL || sscanf(value, "%d , %d %c", &x, &y, &extra) != 2) {
+			ipc_fail(a, "move: expected X,Y\n");
+			return false;
+		}
+		r->consequence.move_x = x;
+		r->consequence.move_y = y;
+		r->consequence.has |= RULE_TYPE_MOVE;
+		return true;
+	}
+	if (parse_kv_named(arg, "size", &value)) {
+		int w, h;
+		if (!parse_size(value, &w, &h) || w <= 0 || h <= 0) {
+			ipc_fail(a, "size: expected WIDTHxHEIGHT\n");
+			return false;
+		}
+		r->consequence.size_width = w;
+		r->consequence.size_height = h;
+		r->consequence.has |= RULE_TYPE_SIZE;
+		return true;
+	}
+	if (parse_kv_named(arg, "border_color", &value)) {
+		if (!parse_color_hex(value, r->consequence.border_color)) {
+			ipc_fail(a, "border_color: expected RRGGBB or RRGGBBAA\n");
+			return false;
+		}
+		r->consequence.has |= RULE_TYPE_BORDER_COLOR;
+		return true;
+	}
+	if (parse_kv_named(arg, "border_color_inactive", &value)) {
+		if (!parse_color_hex(value, r->consequence.border_color_inactive)) {
+			ipc_fail(a, "border_color_inactive: expected RRGGBB or RRGGBBAA\n");
+			return false;
+		}
+		r->consequence.has |= RULE_TYPE_BORDER_COLOR_INACTIVE;
+		return true;
+	}
 	if (parse_kv_named(arg, "border_radius", &value)) {
 		float v;
 		if (!parse_float_range(value, 0.0f, FLT_MAX, &v))
@@ -340,8 +407,7 @@ static void rule_add(ipc_args_t *a) {
 	}
 
 	add_rule(r);
-	if (r->consequence.has & RULE_TYPE_DECORATE)
-		rule_reapply_decorate_all();
+	rule_reapply_all();
 	ipc_ok(a, "rule added\n");
 }
 
