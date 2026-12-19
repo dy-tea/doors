@@ -1,3 +1,4 @@
+#include "animation.h"
 #include "client.h"
 #include "decoration.h"
 #include "effects/effects.h"
@@ -263,21 +264,16 @@ void float_node_clamp(output_t *m, desktop_t *d, node_t *n) {
 	float_node_set_rect(n, cascade_rect(available, size, 0));
 }
 
-bool float_node_follow_point(node_t *n, const double x, const double y) {
-	if (n == NULL || n->client == NULL || !IS_FLOATING(n->client))
+static bool float_node_follow(node_t *n, output_t *m, desktop_t *d) {
+	if (n == NULL || n->client == NULL || !IS_FLOATING(n->client) || m == NULL || d == NULL)
 		return false;
 
-	output_t *m = output_at(x, y);
-	if (m == NULL || m == n->output)
-		return false;
-
-	desktop_t *d = m->desk;
-	if (d == NULL && !wl_list_empty(&m->desk_list))
-		d = wl_container_of(m->desk_list.next, d, link);
-	if (d == NULL)
-		return false;
-
+	const output_t *old_out = n->output;
 	desktop_t *old_desk = n->desktop;
+	if (old_out == m && old_desk == d)
+		return false;
+
+	animation_cancel_node(n);
 
 	n->output = m;
 	n->desktop = d;
@@ -288,11 +284,48 @@ bool float_node_follow_point(node_t *n, const double x, const double y) {
 	server.focus_from_click = true;
 	focus_node(m, d, n);
 
-	node_set_dirty(n);
-	workspace_update_visibility(m, d);
+	struct wlr_scene_tree *scene_tree = client_get_scene_tree(n->client);
+	if (scene_tree != NULL)
+		wlr_scene_node_set_position(&scene_tree->node, n->client->floating_rectangle.x,
+			n->client->floating_rectangle.y);
 
+	if (m->desk == d) {
+		if (n->client->view != NULL && !n->client->view->configured)
+			n->client->flags.shown = true;
+		else
+			client_set_visible(n->client, true);
+	} else {
+		client_set_visible(n->client, false);
+	}
+
+	node_set_dirty(n);
 	wlr_log(WLR_DEBUG, "Node %u belongs to output %s and desktop %s", n->id, m->name, d->name);
 	return true;
+}
+
+bool float_node_follow_point(node_t *n, const double x, const double y) {
+	if (n == NULL || n->client == NULL || !IS_FLOATING(n->client))
+		return false;
+
+	output_t *m = output_at(x, y);
+	if (m == NULL)
+		return false;
+
+	desktop_t *d = m->desk;
+	if (d == NULL && !wl_list_empty(&m->desk_list))
+		d = wl_container_of(m->desk_list.next, d, link);
+	if (d == NULL)
+		return false;
+
+	if (!float_node_follow(n, m, d))
+		return false;
+
+	workspace_update_visibility(m, d);
+	return true;
+}
+
+bool float_node_follow_desktop(node_t *n, output_t *m, desktop_t *d) {
+	return float_node_follow(n, m, d);
 }
 
 // `announce` is false for windows that were never announced to ipc subscribers yet

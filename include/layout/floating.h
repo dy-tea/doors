@@ -32,9 +32,12 @@ struct wlr_box float_frame_apply_limits(const node_t *n, struct wlr_box frame);
 void float_node_clamp(output_t *m, desktop_t *d, node_t *n);
 void float_node_sync_decoration(node_t *n);
 
-// gives a floating toplevel to the output that holds the point, and to the active
-// desktop of that output; false when the output does not change
+// gives floating toplevel to active desktop of output that holds given point
+// false when output and desktop do not change
 bool float_node_follow_point(node_t *n, double x, double y);
+
+// gives floating toplevel to output and desktop
+bool float_node_follow_desktop(node_t *n, output_t *m, desktop_t *d);
 
 // clears the output of every toplevel of a desktop
 void desktop_clear_output(const desktop_t *d, output_t *m);

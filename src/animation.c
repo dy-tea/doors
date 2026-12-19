@@ -1300,8 +1300,11 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 
 				if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE && entry->slide_out && entry->node &&
 						entry->node->client) {
-					client_set_visible(entry->node->client, false);
-					wlr_log(WLR_DEBUG, "Workspace slide-out complete, disabled node=%u", entry->node->id);
+					// node may have been moved to desktop now shown during the animation
+					const bool shown_now = entry->node->output == output && entry->node->desktop == output->desk;
+					client_set_visible(entry->node->client, shown_now);
+					wlr_log(WLR_DEBUG, "Workspace slide-out complete, %s node=%u",
+						shown_now ? "kept shown" : "disabled", entry->node->id);
 				}
 
 				wl_list_remove(&entry->link);

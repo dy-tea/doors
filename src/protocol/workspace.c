@@ -424,6 +424,21 @@ void workspace_update_visibility(output_t *m, desktop_t *current_desktop) {
 	dim_update_output(m);
 }
 
+static void workspace_keep_interactive_move(output_t *output, desktop_t *old_desk,
+		desktop_t *new_desk) {
+	if (output == NULL || old_desk == NULL || new_desk == NULL || old_desk == new_desk)
+		return;
+	if (server.cursor_mode != CURSOR_MOVE || server.grabbed_view == NULL)
+		return;
+
+	node_t *n = server.grabbed_view->node;
+	if (n == NULL || n->client == NULL || n->output != output || n->desktop != old_desk ||
+		!IS_FLOATING(n->client))
+		return;
+
+	float_node_follow_desktop(n, output, new_desk);
+}
+
 static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desktop_t *new_desk) {
 	int dx = 0, dy = 0;
 	int slide_dist;
@@ -609,6 +624,7 @@ static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desk
 		wlr_ext_workspace_handle_v1_set_hidden(new_ws, false);
 	}
 
+	workspace_keep_interactive_move(output, old_desk, new_desk);
 	output_schedule_frame(output);
 	wlr_log(WLR_DEBUG, "Switched from %s to %s (animated slide %s)", old_desk ? old_desk->name : "NULL",
 		new_desk->name,
@@ -751,6 +767,8 @@ void workspace_switch_to_desktop(const char *name) {
 
 	wlr_ext_workspace_handle_v1_set_active(workspace, true);
 	wlr_ext_workspace_handle_v1_set_hidden(workspace, d->special);
+
+	workspace_keep_interactive_move(output, old_desktop, d);
 
 	// a special desktop does not stay behind without windows
 	desktop_special_close_if_empty(old_desktop);

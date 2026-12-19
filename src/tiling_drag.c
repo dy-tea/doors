@@ -1,3 +1,4 @@
+#include "animation.h"
 #include "layout/layout.h"
 #include "layout/tree.h"
 #include "output/output.h"
@@ -230,7 +231,7 @@ static void drop_on_desktop(node_t *dragged, desktop_t *target_desk) {
 	if (target_out == NULL)
 		return;
 
-	client_set_visible(dragged->client, false);
+	animation_cancel_node(dragged);
 	remove_node(src_desk, dragged);
 
 	if (src_desk != NULL)
@@ -279,10 +280,15 @@ void tiling_drag_finish(void) {
 
 	if (edge == WLR_EDGE_NONE) {
 		swap_nodes(dragged->output, dragged->desktop, dragged, target->output, target->desktop, target);
+		if (target->output != NULL)
+			workspace_update_visibility(target->output, target->output->desk);
+		if (dragged->output != NULL && dragged->output != target->output)
+			workspace_update_visibility(dragged->output, dragged->output->desk);
 	} else {
 		desktop_t *target_desk = target->desktop;
 		output_t *target_out = target->output;
 
+		animation_cancel_node(dragged);
 		remove_node(dragged->desktop, dragged);
 
 		direction_t dir;
@@ -307,10 +313,17 @@ void tiling_drag_finish(void) {
 		presel_dir(target, dir);
 		insert_node(target_desk, dragged, target);
 		presel_cancel(target);
+		dragged->output = target_out;
 
 		arrange(target_out, target_desk, true);
 		if (src_desk != target_desk)
 			arrange(src_out, src_desk, true);
+
+		target_desk->focus = dragged;
+		server.focus_from_click = true;
+		focus_node(target_out, target_desk, dragged);
+		node_set_dirty(dragged);
+		workspace_update_visibility(target_out, target_desk);
 	}
 
 	tiling_drag_abort();

@@ -1,3 +1,4 @@
+#include "input/cursor.h"
 #include "input/keyboard.h"
 #include "ipc/ipc.h"
 #include "layout/floating.h"
@@ -32,6 +33,7 @@
 #include <wlr/types/wlr_keyboard_group.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/util/edges.h>
 #include <xdg-shell-client-protocol.h>
 
 static char runtime_dir[256];
@@ -667,6 +669,169 @@ static void run_tests(void) {
 		CHECK(d1->root == NULL);
 		CHECK(d1->focus == NULL);
 		CHECK(desktop_node(d1, "multimon-c") == NULL);
+	}
+
+	// interactive floating move follows a workspace switch on its output
+	settings.enable_animations = false;
+	output_set_focused(first);
+	workspace_switch_to_desktop(d1->name);
+	pump_ms(50);
+
+	pid_t client_d = spawn_client("multimon-d");
+	node_t *n_d = wait_for_node("multimon-d", 5000);
+	CHECK(n_d != NULL);
+	if (n_d != NULL && n_d->client != NULL && n_d->client->view != NULL) {
+		for (int i = 0; i < 100 && !n_d->client->view->configured; i++)
+			pump_ms(10);
+
+		float_node(first, d1, n_d, NULL);
+		pump_ms(100);
+		CHECK(n_d->client->state == STATE_FLOATING);
+		CHECK(n_d->desktop == d1);
+		CHECK(n_d->output == first);
+
+		view_begin_interactive(n_d->client->view, CURSOR_MOVE, 0);
+		CHECK(server.cursor_mode == CURSOR_MOVE);
+		CHECK(server.grabbed_view == n_d->client->view);
+
+		// workspace switch keeps move and brings window along
+		workspace_switch_to_desktop(extra->name);
+		pump_ms(50);
+		CHECK(first->desk == extra);
+		CHECK(n_d->desktop == extra);
+		CHECK(n_d->output == first);
+		CHECK(n_d->client->flags.shown);
+		CHECK(n_d->client->view->scene_tree != NULL && n_d->client->view->scene_tree->node.enabled);
+		CHECK(server.cursor_mode == CURSOR_MOVE);
+		CHECK(server.grabbed_view == n_d->client->view);
+		CHECK(extra->focus == n_d);
+		CHECK(d1->focus != n_d);
+
+		// ditto, animated
+		settings.enable_animations = true;
+		workspace_switch_to_desktop(d1->name);
+		pump_ms(300);
+		CHECK(first->desk == d1);
+		CHECK(n_d->desktop == d1);
+		CHECK(n_d->client->flags.shown);
+		CHECK(n_d->client->view->scene_tree != NULL && n_d->client->view->scene_tree->node.enabled);
+		CHECK(server.cursor_mode == CURSOR_MOVE);
+		CHECK(d1->focus == n_d);
+		CHECK(extra->focus != n_d);
+		settings.enable_animations = false;
+
+		server.cursor_mode = CURSOR_PASSTHROUGH;
+		server.grabbed_view = NULL;
+	}
+	stop_client(client_d);
+	pump_ms(100);
+
+	// tiling drag dropped on desktop after workspace switch stays visible
+	CHECK(ipc_run_line("output HEADLESS-1 add-desktops 3 4"));
+	desktop_t *d3 = find_desktop_by_name_in_monitor(first, "3");
+	desktop_t *d4 = find_desktop_by_name_in_monitor(first, "4");
+	CHECK(d3 != NULL);
+	CHECK(d4 != NULL);
+
+	if (d3 != NULL && d4 != NULL) {
+		settings.enable_animations = false;
+		workspace_switch_to_desktop(d1->name);
+		pump_ms(50);
+
+		pid_t client_e = spawn_client("multimon-e");
+		node_t *n_e = wait_for_node("multimon-e", 5000);
+		CHECK(n_e != NULL);
+		if (n_e != NULL && n_e->client != NULL && n_e->client->view != NULL) {
+			for (int i = 0; i < 100 && n_e->rectangle.width == 0; i++)
+				pump_ms(10);
+			CHECK(n_e->client->state == STATE_TILED);
+			CHECK(n_e->desktop == d1);
+
+			server.cursor->x = n_e->rectangle.x + n_e->rectangle.width / 2.0;
+			server.cursor->y = n_e->rectangle.y + n_e->rectangle.height / 2.0;
+			tiling_drag_begin(n_e);
+			server.cursor->x += 10;
+			server.cursor->y += 10;
+			tiling_drag_motion();
+			CHECK(server.tiling_drag.threshold_reached);
+
+			// switch workspaces while dragging, with slide animation running
+			settings.enable_animations = true;
+			workspace_switch_to_desktop(d3->name);
+			server.cursor->x = first->rectangle.x + first->rectangle.width / 2.0;
+			server.cursor->y = first->rectangle.y + first->rectangle.height / 2.0;
+			tiling_drag_motion();
+			CHECK(server.tiling_drag.target_node == NULL);
+			CHECK(server.tiling_drag.target_desktop == d3);
+			tiling_drag_finish();
+			pump_ms(350);
+
+			CHECK(n_e->output == first);
+			CHECK(n_e->desktop == d3);
+			CHECK(d3->root == n_e);
+			CHECK(d3->focus == n_e);
+			CHECK(n_e->client->flags.shown);
+			CHECK(n_e->client->view->scene_tree != NULL && n_e->client->view->scene_tree->node.enabled);
+			settings.enable_animations = false;
+		}
+		stop_client(client_e);
+		pump_ms(100);
+
+		// drop onto existing tile after switching to its workspace
+		workspace_switch_to_desktop(d4->name);
+		pump_ms(50);
+		pid_t client_f = spawn_client("multimon-f");
+		node_t *n_f = wait_for_node("multimon-f", 5000);
+		CHECK(n_f != NULL);
+		if (n_f != NULL && n_f->client != NULL && n_f->client->view != NULL) {
+			for (int i = 0; i < 100 && n_f->rectangle.width == 0; i++)
+				pump_ms(10);
+			CHECK(n_f->desktop == d4);
+			CHECK(n_f->client->state == STATE_TILED);
+
+			workspace_switch_to_desktop(d1->name);
+			pump_ms(50);
+			pid_t client_g = spawn_client("multimon-g");
+			node_t *n_g = wait_for_node("multimon-g", 5000);
+			CHECK(n_g != NULL);
+			if (n_g != NULL && n_g->client != NULL && n_g->client->view != NULL) {
+				for (int i = 0; i < 100 && n_g->rectangle.width == 0; i++)
+					pump_ms(10);
+				CHECK(n_g->desktop == d1);
+				CHECK(n_g->client->state == STATE_TILED);
+
+				server.cursor->x = n_g->rectangle.x + n_g->rectangle.width / 2.0;
+				server.cursor->y = n_g->rectangle.y + n_g->rectangle.height / 2.0;
+				tiling_drag_begin(n_g);
+				server.cursor->x += 10;
+				server.cursor->y += 10;
+				tiling_drag_motion();
+				CHECK(server.tiling_drag.threshold_reached);
+
+				workspace_switch_to_desktop(d4->name);
+				pump_ms(50);
+				CHECK(first->desk == d4);
+				CHECK(!n_g->client->flags.shown);
+
+				const struct wlr_box target_rect = n_f->rectangle;
+				server.cursor->x = target_rect.x + 1;
+				server.cursor->y = target_rect.y + target_rect.height / 2.0;
+				tiling_drag_motion();
+				CHECK(server.tiling_drag.target_node == n_f);
+				CHECK(server.tiling_drag.target_edge != WLR_EDGE_NONE);
+				tiling_drag_finish();
+
+				CHECK(n_g->output == first);
+				CHECK(n_g->desktop == d4);
+				CHECK(n_g->client->flags.shown);
+				CHECK(n_g->client->view->scene_tree != NULL && n_g->client->view->scene_tree->node.enabled);
+				CHECK(d4->focus == n_g);
+			}
+			stop_client(client_g);
+			pump_ms(100);
+		}
+		stop_client(client_f);
+		pump_ms(100);
 	}
 
 	stop_client(client_c);
