@@ -42,6 +42,7 @@ const struct wlr_drm_format_set *wlr_renderer_get_render_formats(struct wlr_rend
 #include "vk_blur_refraction_frag_src.h"
 #include "vk_border_corner_mask_frag_src.h"
 #include "vk_border_frag_src.h"
+#include "vk_rounding_frag_src.h"
 #include "vk_effect_tex_vert_src.h"
 #include "vk_nightlight_frag_src.h"
 #include "vk_sepia_frag_src.h"
@@ -208,6 +209,7 @@ struct vk_data {
 	VkShaderModule frag_shadow;
 	VkShaderModule frag_glow;
 	VkShaderModule frag_border;
+	VkShaderModule frag_rounding;
 	VkShaderModule frag_corner_mask;
 
 	VkPipeline pipe_blit;
@@ -222,6 +224,7 @@ struct vk_data {
 	VkPipeline pipe_shadow;
 	VkPipeline pipe_glow;
 	VkPipeline pipe_border;
+	VkPipeline pipe_rounding;
 	VkPipeline pipe_corner_mask;
 	VkPipeline pipe_corner_mask_clear;
 	VkShaderModule screen_shader_module;
@@ -248,6 +251,7 @@ struct vk_data {
 	const struct wlr_drm_format *render_fmt;
 	struct wlr_renderer *wlr_renderer;
 	struct wlr_allocator *allocator;
+	struct wlr_swapchain *stage_flush_swapchain;
 	int blur_w, blur_h;
 	uint32_t vendor_id;
 
@@ -274,6 +278,7 @@ struct vk_data {
 
 #define VK_VIEW_CACHE_SIZE 64
 	VkImage cached_images[3][VK_VIEW_CACHE_SIZE];
+	VkFormat cached_formats[3][VK_VIEW_CACHE_SIZE];
 	VkImageView cached_views[3][VK_VIEW_CACHE_SIZE];
 	int n_cached_views[3];
 
@@ -320,8 +325,7 @@ static VkShaderModule vk_compile_shader(const char *glsl_src, VkShaderStageFlagB
 	return module;
 }
 
-static VkPipeline vk_create_pipe(VkShaderModule frag_mod, bool use_border_layout,
-		bool blend_enable) {
+static VkPipeline vk_create_pipe(VkShaderModule frag_mod, bool use_border_layout, int blend_mode) {
 	VkPipelineShaderStageCreateInfo stages[2] = {
 		{
 			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -377,12 +381,14 @@ static VkPipeline vk_create_pipe(VkShaderModule frag_mod, bool use_border_layout
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO
 	};
 	VkPipelineColorBlendAttachmentState cb_att = {
-		.blendEnable = blend_enable ? VK_TRUE : VK_FALSE,
-		.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO,
-		.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+		.blendEnable = blend_mode != 0 ? VK_TRUE : VK_FALSE,
+		.srcColorBlendFactor = blend_mode == 2 ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ZERO,
+		.dstColorBlendFactor = blend_mode == 1 ? VK_BLEND_FACTOR_SRC_ALPHA :
+			VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
 		.colorBlendOp = VK_BLEND_OP_ADD,
-		.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
-		.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+		.srcAlphaBlendFactor = blend_mode == 2 ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ZERO,
+		.dstAlphaBlendFactor = blend_mode == 1 ? VK_BLEND_FACTOR_SRC_ALPHA :
+			VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
 		.alphaBlendOp = VK_BLEND_OP_ADD,
 		.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
 			VK_COLOR_COMPONENT_A_BIT,
@@ -1031,6 +1037,8 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 		return false;
 	}
 
+	vk->stage_flush_swapchain = wlr_swapchain_create(a, 64, 64, vk->render_fmt);
+
 	vk->vk_fmt = VK_FORMAT_B8G8R8A8_UNORM; // DRM_FORMAT_ARGB8888 LE
 
 	VkCommandPoolCreateInfo cpi = {
@@ -1204,12 +1212,14 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 		{vk_shadow_frag_src, &vk->frag_shadow},
 		{vk_glow_frag_src, &vk->frag_glow},
 		{vk_border_frag_src, &vk->frag_border},
+		{vk_rounding_frag_src, &vk->frag_rounding},
 		{vk_border_corner_mask_frag_src, &vk->frag_corner_mask},
 	};
 	for (size_t i = 0; i < sizeof(frag_shaders) / sizeof(frag_shaders[0]); i++)
 		*frag_shaders[i].dest = vk_compile_shader(frag_shaders[i].src, VK_SHADER_STAGE_FRAGMENT_BIT);
 
-	if (!vk->vert_module || !vk->frag_blit || !vk->frag_kawase || !vk->frag_corner_mask) {
+	if (!vk->vert_module || !vk->frag_blit || !vk->frag_kawase || !vk->frag_rounding ||
+			!vk->frag_corner_mask) {
 		wlr_log(WLR_ERROR, "Shaders failed to compile");
 		return false;
 	}
@@ -1218,32 +1228,33 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 		VkShaderModule frag;
 		VkPipeline *dest;
 		bool border_layout;
-		bool corner_mask;
+		int blend_mode;
 	} pipe_entry_t;
 	pipe_entry_t pipelines[] = {
-		{vk->frag_blit, &vk->pipe_blit, false, false},
-		{vk->frag_kawase, &vk->pipe_kawase, false, false},
-		{vk->frag_blur_down, &vk->pipe_blur_down, false, false},
-		{vk->frag_blur_up, &vk->pipe_blur_up, false, false},
-		{vk->frag_gauss_h, &vk->pipe_gauss_h, false, false},
-		{vk->frag_gauss_v, &vk->pipe_gauss_v, false, false},
-		{vk->frag_box_h, &vk->pipe_box_h, false, false},
-		{vk->frag_box_v, &vk->pipe_box_v, false, false},
-		{vk->frag_mica, &vk->pipe_mica, false, false},
-		{vk->frag_acrylic, &vk->pipe_acrylic, false, false},
-		{vk->frag_refraction, &vk->pipe_refraction, false, false},
-		{vk->frag_shadow, &vk->pipe_shadow, false, false},
-		{vk->frag_glow, &vk->pipe_glow, true, false},
-		{vk->frag_border, &vk->pipe_border, true, false},
-		{vk->frag_corner_mask, &vk->pipe_corner_mask, false, true},
-		{vk->frag_corner_mask, &vk->pipe_corner_mask_clear, false, false},
+		{vk->frag_blit, &vk->pipe_blit, false, 0},
+		{vk->frag_kawase, &vk->pipe_kawase, false, 0},
+		{vk->frag_blur_down, &vk->pipe_blur_down, false, 0},
+		{vk->frag_blur_up, &vk->pipe_blur_up, false, 0},
+		{vk->frag_gauss_h, &vk->pipe_gauss_h, false, 0},
+		{vk->frag_gauss_v, &vk->pipe_gauss_v, false, 0},
+		{vk->frag_box_h, &vk->pipe_box_h, false, 0},
+		{vk->frag_box_v, &vk->pipe_box_v, false, 0},
+		{vk->frag_mica, &vk->pipe_mica, false, 0},
+		{vk->frag_acrylic, &vk->pipe_acrylic, false, 0},
+		{vk->frag_refraction, &vk->pipe_refraction, false, 0},
+		{vk->frag_shadow, &vk->pipe_shadow, false, 0},
+		{vk->frag_glow, &vk->pipe_glow, true, 0},
+		{vk->frag_border, &vk->pipe_border, true, 0},
+		{vk->frag_rounding, &vk->pipe_rounding, false, 2},
+		{vk->frag_corner_mask, &vk->pipe_corner_mask, false, 1},
+		{vk->frag_corner_mask, &vk->pipe_corner_mask_clear, false, 0},
 	};
 	for (size_t i = 0; i < sizeof(pipelines) / sizeof(pipelines[0]); i++)
 		*pipelines[i].dest = vk_create_pipe(pipelines[i].frag, pipelines[i].border_layout,
-			pipelines[i].corner_mask);
+			pipelines[i].blend_mode);
 
 	if (!vk->pipe_blit || !vk->pipe_kawase || !vk->pipe_blur_down || !vk->pipe_blur_up ||
-			!vk->pipe_corner_mask || !vk->pipe_corner_mask_clear) {
+			!vk->pipe_rounding || !vk->pipe_corner_mask || !vk->pipe_corner_mask_clear) {
 		wlr_log(WLR_ERROR, "Pipelines failed to create");
 		return false;
 	}
@@ -1500,6 +1511,7 @@ static void vk_fini(void) {
 		&vk->pipe_shadow,
 		&vk->pipe_glow,
 		&vk->pipe_border,
+		&vk->pipe_rounding,
 		&vk->pipe_corner_mask,
 		&vk->pipe_corner_mask_clear,
 	};
@@ -1519,6 +1531,7 @@ static void vk_fini(void) {
 		&vk->frag_shadow,
 		&vk->frag_glow,
 		&vk->frag_border,
+		&vk->frag_rounding,
 		&vk->frag_corner_mask,
 	};
 	for (size_t i = 0; i < sizeof(destroy_pipes) / sizeof(destroy_pipes[0]); i++) {
@@ -1587,6 +1600,8 @@ static void vk_fini(void) {
 		vk_destroy_fbo(vk->scratch_fbo);
 		free(vk->scratch_fbo);
 	}
+	if (vk->stage_flush_swapchain)
+		wlr_swapchain_destroy(vk->stage_flush_swapchain);
 	if (vk->cmd_pool)
 		vkDestroyCommandPool(vk->device, vk->cmd_pool, NULL);
 	free(vk);
@@ -2089,6 +2104,18 @@ static void vk_frame_end(void) {
 	vk->cb_pending = true;
 	vk_release_held_captures();
 	vk_flush_pending_fbo_destroys();
+}
+
+static void vk_flush_staging(void) {
+	if (!vk || !vk->stage_flush_swapchain)
+		return;
+	struct wlr_buffer *buf = wlr_swapchain_acquire(vk->stage_flush_swapchain);
+	if (!buf)
+		return;
+	struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(vk->wlr_renderer, buf, NULL);
+	if (pass)
+		wlr_render_pass_submit(pass);
+	wlr_buffer_unlock(buf);
 }
 
 static bool vk_blit(be_effect_resource_t src, be_effect_resource_t dst, int w, int h,
@@ -2638,17 +2665,17 @@ static bool vk_render_border(struct be_border_params *p, be_effect_resource_t ds
 	return true;
 }
 
-static VkImageView vk_lookup_or_create_view(VkImage image) {
+static VkImageView vk_lookup_or_create_view_fmt(VkImage image, VkFormat fmt) {
 	int s = vk->frame_slot;
 	for (int i = 0; i < vk->n_cached_views[s]; i++) {
-		if (vk->cached_images[s][i] == image)
+		if (vk->cached_images[s][i] == image && vk->cached_formats[s][i] == fmt)
 			return vk->cached_views[s][i];
 	}
 	VkImageViewCreateInfo vci = {
 		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
 		.image = image,
 		.viewType = VK_IMAGE_VIEW_TYPE_2D,
-		.format = vk->vk_fmt,
+		.format = fmt,
 		.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
 	};
 	VkImageView view;
@@ -2656,12 +2683,149 @@ static VkImageView vk_lookup_or_create_view(VkImage image) {
 		return VK_NULL_HANDLE;
 	if (vk->n_cached_views[s] < VK_VIEW_CACHE_SIZE) {
 		vk->cached_images[s][vk->n_cached_views[s]] = image;
+		vk->cached_formats[s][vk->n_cached_views[s]] = fmt;
 		vk->cached_views[s][vk->n_cached_views[s]] = view;
 		vk->n_cached_views[s]++;
 	} else {
 		vk_defer_view(view);
 	}
 	return view;
+}
+
+static VkImageView vk_lookup_or_create_view(VkImage image) {
+	return vk_lookup_or_create_view_fmt(image, vk->vk_fmt);
+}
+
+static bool vk_apply_rounding(be_effect_resource_t dst, struct be_round_params *p) {
+	if (!vk || !vk->pipe_rounding || !p || !p->layers || p->layer_count <= 0 ||
+		!be_resource_valid(&dst))
+		return false;
+	struct vk_fbo *dst_fbo = vk_fbo_of(dst.handle);
+	if (!dst_fbo)
+		return false;
+
+	vk->frame_dirty = true;
+	vk_ensure_cb_begun();
+
+	int w = p->buf_w, h = p->buf_h;
+	VkClearValue clear_val = {
+		{
+			{0.0f, 0.0f, 0.0f, 0.0f}
+		}
+	};
+	VkRenderPassBeginInfo rp = {
+		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+		.renderPass = vk->color_clear_render_pass,
+		.framebuffer = dst_fbo->fb,
+		.renderArea = {
+			{0, 0},
+			{
+				(uint32_t)w,
+				(uint32_t)h
+			}
+		},
+		.clearValueCount = 1,
+		.pClearValues = &clear_val,
+	};
+	VkViewport vp = {
+		0,
+		0,
+		(float)w,
+		(float)h,
+		0,
+		1
+	};
+	VkRect2D full_sc = {
+		{0, 0},
+		{
+			(uint32_t)w,
+			(uint32_t)h
+		}
+	};
+	vkCmdBeginRenderPass(vk->frame_cb, &rp, VK_SUBPASS_CONTENTS_INLINE);
+	vkCmdSetViewport(vk->frame_cb, 0, 1, &vp);
+	vkCmdBindPipeline(vk->frame_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->pipe_rounding);
+	vkCmdSetScissor(vk->frame_cb, 0, 1, &full_sc);
+
+	struct {
+		float dst_rect[4];
+		float uv_affine_x[4];
+		float uv_affine_y[4];
+		float solid_color[4];
+		float radii[4];
+		float extra[4];
+	} pc;
+
+	int s = vk->frame_slot;
+	bool drew = false;
+	for (int i = 0; i < p->layer_count; i++) {
+		const struct be_round_layer *layer = &p->layers[i];
+		bool solid = layer->solid || !layer->tex;
+		VkDescriptorSet ds = vk->dummy_ds;
+		if (!solid) {
+			struct wlr_vk_image_attribs attrs;
+			wlr_vk_texture_get_image_attribs(layer->tex, &attrs);
+			VkImageView src_view = vk_lookup_or_create_view_fmt(attrs.image, attrs.format);
+			if (src_view == VK_NULL_HANDLE)
+				continue;
+			if (attrs.layout == VK_IMAGE_LAYOUT_GENERAL) {
+				vk_dep(attrs.image,
+					VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+					VK_ACCESS_TRANSFER_WRITE_BIT,
+					VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+					VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT,
+					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+			}
+			if (vk->ds_idx[s] >= VK_MAX_DRAW_CALLS)
+				continue;
+			VkDescriptorSetAllocateInfo dsai = {
+				.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+				.descriptorPool = vk->desc_pool,
+				.descriptorSetCount = 1,
+				.pSetLayouts = &vk->ds_layout,
+			};
+			if (vkAllocateDescriptorSets(vk->device, &dsai, &ds) != VK_SUCCESS)
+				continue;
+			vk->desc_sets[s][vk->ds_idx[s]++] = ds;
+			VkDescriptorImageInfo dii = {
+				.sampler = vk->sampler,
+				.imageView = src_view,
+				.imageLayout = attrs.layout,
+			};
+			VkWriteDescriptorSet write = {
+				.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+				.dstSet = ds,
+				.dstBinding = 0,
+				.descriptorCount = 1,
+				.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+				.pImageInfo = &dii,
+			};
+			vkUpdateDescriptorSets(vk->device, 1, &write, 0, NULL);
+		}
+
+		memset(&pc, 0, sizeof(pc));
+		memcpy(pc.dst_rect, layer->dst, sizeof(pc.dst_rect));
+		memcpy(pc.uv_affine_x, layer->uv_affine, sizeof(pc.uv_affine_x));
+		memcpy(pc.uv_affine_y, layer->uv_affine + 4, sizeof(pc.uv_affine_y));
+		pc.uv_affine_y[3] = 0.0f;
+		memcpy(pc.solid_color, layer->solid_color, sizeof(pc.solid_color));
+		memcpy(pc.radii, p->radii, sizeof(pc.radii));
+		pc.extra[0] = (float)w;
+		pc.extra[1] = (float)h;
+		pc.extra[2] = p->aa;
+		pc.extra[3] = solid ? 1.0f : 0.0f;
+
+		vkCmdBindDescriptorSets(vk->frame_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->pipe_layout, 0, 1, &ds,
+			0, NULL);
+		vkCmdPushConstants(vk->frame_cb, vk->pipe_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
+			&pc);
+		vkCmdDraw(vk->frame_cb, 4, 1, 0, 0);
+		drew = true;
+	}
+
+	vkCmdEndRenderPass(vk->frame_cb);
+	vk_after_draw(dst_fbo->img.image);
+	return drew;
 }
 
 static bool vk_apply_corner_mask(be_output_state_t *state, be_effect_resource_t dst,
@@ -2726,7 +2890,7 @@ static bool vk_apply_corner_mask(be_output_state_t *state, be_effect_resource_t 
 	} pc;
 	memset(&pc, 0, sizeof(pc));
 	pc.wpos[0] = p->win_u;
-	pc.wpos[1] = 1.0f - p->win_v - p->win_sh;
+	pc.wpos[1] = p->win_v;
 	pc.wsz[0] = p->win_sw;
 	pc.wsz[1] = p->win_sh;
 	pc.wpx[0] = p->win_size_px_w;
@@ -2735,7 +2899,7 @@ static bool vk_apply_corner_mask(be_output_state_t *state, be_effect_resource_t 
 	pc.scale = p->scale;
 	pc.pre = p->pre_blit ? 1 : 0;
 	pc.bgpos[0] = p->bg_u;
-	pc.bgpos[1] = 1.0f - p->bg_v - p->bg_sh;
+	pc.bgpos[1] = p->bg_v;
 	pc.bgsz[0] = p->bg_sw;
 	pc.bgsz[1] = p->bg_sh;
 
@@ -2761,9 +2925,9 @@ static bool vk_apply_corner_mask(be_output_state_t *state, be_effect_resource_t 
 	};
 	VkViewport vp = {
 		0,
-		(float)dst_h,
+		0,
 		(float)dst_w,
-		-(float)dst_h,
+		(float)dst_h,
 		0,
 		1
 	};
@@ -2985,6 +3149,7 @@ const effects_backend_t vk_backend = {
 	.destroy_buffer = vk_destroy_buffer,
 	.frame_begin = vk_frame_begin,
 	.frame_end = vk_frame_end,
+	.flush_staging = vk_flush_staging,
 	.blit = vk_blit,
 	.blur = vk_blur,
 	.apply_mica_tint = vk_apply_mica_tint,
@@ -2993,6 +3158,7 @@ const effects_backend_t vk_backend = {
 	.render_glow = vk_render_glow,
 	.render_border = vk_render_border,
 	.apply_corner_mask = vk_apply_corner_mask,
+	.apply_rounding = vk_apply_rounding,
 	.apply_screen_shader = vk_apply_screen_shader,
 	.capture_readback = vk_capture_readback,
 	.get_screen_shader_source = vk_get_screen_shader_source,

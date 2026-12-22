@@ -85,7 +85,8 @@ void effects_output_resize(effects_output_t *ctx, int width, int height, output_
 void effects_invalidate_mica(effects_output_t *ctx);
 
 void effects_output_frame(output_t *output, struct wlr_scene_output *scene_output);
-void effects_dirty_corner_masks(output_t *output);
+void effects_dirty_rounded(output_t *output);
+void effects_update_slide_blur(output_t *output, view_t *tl);
 void effects_evict_buffers(void);
 
 enum blur_algorithm blur_algorithm_from_str(const char *str);

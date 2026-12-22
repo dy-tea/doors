@@ -156,13 +156,12 @@ void update_border_colors(client_t *client) {
 		if (rounded) {
 			if (rounded->border_shader_node)
 				wlr_scene_node_set_enabled(&rounded->border_shader_node->node, false);
-			if (rounded->corner_mask_node)
-				wlr_scene_node_set_enabled(&rounded->corner_mask_node->node, false);
+			surface_rounded_clear_buffers(client->view);
 			// mark dirty so the border re-renders when leaving fullscreen
 			if (memcmp(rounded->border_color, COLOR_TRANSPARENT, sizeof(rounded->border_color)) != 0) {
 				memcpy(rounded->border_color, COLOR_TRANSPARENT, sizeof(rounded->border_color));
 				rounded->border_dirty = true;
-				rounded->corner_mask_dirty = true;
+				rounded->round_dirty = true;
 			}
 		}
 		if (border_tree) {

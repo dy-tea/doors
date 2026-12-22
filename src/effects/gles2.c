@@ -34,6 +34,8 @@ const struct wlr_drm_format_set *wlr_renderer_get_render_formats(struct wlr_rend
 #include "gl_blur_refraction_frag_src.h"
 #include "gl_border_corner_mask_frag_src.h"
 #include "gl_border_frag_src.h"
+#include "gl_rounding_frag_src.h"
+#include "gl_rounding_ext_frag_src.h"
 #include "gl_effect_tex_vert_src.h"
 #include "gl_ext_blit_frag_src.h"
 #include "gl_grayscale_frag_src.h"
@@ -58,6 +60,8 @@ struct gles2_data {
 	GLuint prog_refraction;
 	GLuint prog_ext_blit;
 	GLuint prog_border;
+	GLuint prog_rounding;
+	GLuint prog_rounding_ext;
 	GLuint prog_corner_mask;
 	GLuint prog_shadow;
 	GLuint prog_glow;
@@ -112,6 +116,9 @@ struct gles2_data {
 	struct {
 		GLint tex, win_pos_uv, win_size_uv, win_size_px, border_radius_px, scale, bg_pos_uv, bg_size_uv;
 	} u_corner_mask;
+	struct {
+		GLint tex, dst_rect, uv_affine_x, uv_affine_y, solid_color, radii, extra;
+	} u_rounding;
 	struct {
 		GLint resolution, shadow_size, shadow_color, border_radius, inner_size, hole_pos, hole_size;
 	} u_shadow;
@@ -468,6 +475,8 @@ static bool gles2_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 	g->prog_refraction = link_program(gl_blur_refraction_frag_src);
 	g->prog_ext_blit = link_program(gl_ext_blit_frag_src);
 	g->prog_border = link_program(gl_border_frag_src);
+	g->prog_rounding = link_program(gl_rounding_frag_src);
+	g->prog_rounding_ext = link_program(gl_rounding_ext_frag_src);
 	g->prog_corner_mask = link_program(gl_border_corner_mask_frag_src);
 	g->prog_shadow = link_program(gl_shadow_frag_src);
 	g->prog_glow = link_program(gl_glow_frag_src);
@@ -573,6 +582,15 @@ static bool gles2_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 		g->u_border.gradient2_angle = glGetUniformLocation(g->prog_border, "gradient2_angle");
 		g->u_border.gradient_lerp = glGetUniformLocation(g->prog_border, "gradient_lerp");
 	}
+	if (g->prog_rounding) {
+		g->u_rounding.tex = glGetUniformLocation(g->prog_rounding, "tex");
+		g->u_rounding.dst_rect = glGetUniformLocation(g->prog_rounding, "dst_rect");
+		g->u_rounding.uv_affine_x = glGetUniformLocation(g->prog_rounding, "uv_affine_x");
+		g->u_rounding.uv_affine_y = glGetUniformLocation(g->prog_rounding, "uv_affine_y");
+		g->u_rounding.solid_color = glGetUniformLocation(g->prog_rounding, "solid_color");
+		g->u_rounding.radii = glGetUniformLocation(g->prog_rounding, "radii");
+		g->u_rounding.extra = glGetUniformLocation(g->prog_rounding, "extra");
+	}
 	if (g->prog_corner_mask) {
 		g->u_corner_mask.tex = glGetUniformLocation(g->prog_corner_mask, "tex");
 		g->u_corner_mask.win_pos_uv = glGetUniformLocation(g->prog_corner_mask, "win_pos_uv");
@@ -649,6 +667,10 @@ static void gles2_fini(void) {
 		glDeleteProgram(g->prog_ext_blit);
 	if (g->prog_border)
 		glDeleteProgram(g->prog_border);
+	if (g->prog_rounding)
+		glDeleteProgram(g->prog_rounding);
+	if (g->prog_rounding_ext)
+		glDeleteProgram(g->prog_rounding_ext);
 	if (g->prog_corner_mask)
 		glDeleteProgram(g->prog_corner_mask);
 	if (g->prog_shadow)
@@ -1152,6 +1174,96 @@ static bool gles2_render_border(struct be_border_params *p, be_effect_resource_t
 	return true;
 }
 
+static bool gles2_apply_rounding(be_effect_resource_t dst, struct be_round_params *p) {
+	if (!p || !be_resource_valid(&dst) || !p->layers || p->layer_count <= 0)
+		return false;
+	if (!g->prog_rounding && !g->prog_rounding_ext)
+		return false;
+
+	struct wlr_gles2_texture_attribs fallback = {0};
+	bool have_fallback = false;
+	for (int i = 0; i < p->layer_count; i++) {
+		if (p->layers[i].solid || !p->layers[i].tex)
+			continue;
+		wlr_gles2_texture_get_attribs(p->layers[i].tex, &fallback);
+		if (fallback.tex) {
+			have_fallback = true;
+			break;
+		}
+	}
+
+	glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)dst.handle);
+	glViewport(0, 0, p->buf_w, p->buf_h);
+	glDisable(GL_SCISSOR_TEST);
+	glDisable(GL_BLEND);
+	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glEnable(GL_BLEND);
+	glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	glActiveTexture(GL_TEXTURE0);
+
+	float extra[4] = {
+		(float)p->buf_w,
+		(float)p->buf_h,
+		p->aa,
+		0.0f
+	};
+	bool drew = false;
+	for (int i = 0; i < p->layer_count; i++) {
+		const struct be_round_layer *layer = &p->layers[i];
+		struct wlr_gles2_texture_attribs attrs = fallback;
+		bool external = false;
+		bool solid = layer->solid || !layer->tex;
+		if (!solid) {
+			wlr_gles2_texture_get_attribs(layer->tex, &attrs);
+			if (!attrs.tex)
+				continue;
+			external = attrs.target != GL_TEXTURE_2D;
+		} else {
+			if (!have_fallback)
+				continue;
+			external = fallback.target != GL_TEXTURE_2D;
+		}
+		GLuint prog = external ? g->prog_rounding_ext : g->prog_rounding;
+		if (!prog)
+			continue;
+
+		glBindTexture(attrs.target, attrs.tex);
+		glTexParameteri(attrs.target, GL_TEXTURE_MIN_FILTER, solid ? GL_NEAREST : GL_LINEAR);
+		glTexParameteri(attrs.target, GL_TEXTURE_MAG_FILTER, solid ? GL_NEAREST : GL_LINEAR);
+		glTexParameteri(attrs.target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(attrs.target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glUseProgram(prog);
+		if (g->u_rounding.tex >= 0)
+			glUniform1i(g->u_rounding.tex, 0);
+		if (g->u_rounding.dst_rect >= 0)
+			glUniform4fv(g->u_rounding.dst_rect, 1, layer->dst);
+		if (g->u_rounding.uv_affine_x >= 0)
+			glUniform4fv(g->u_rounding.uv_affine_x, 1, layer->uv_affine);
+		float uv_y[4] = {
+			layer->uv_affine[4],
+			layer->uv_affine[5],
+			layer->uv_affine[6],
+			external ? 1.0f : 0.0f
+		};
+		if (g->u_rounding.uv_affine_y >= 0)
+			glUniform4fv(g->u_rounding.uv_affine_y, 1, uv_y);
+		if (g->u_rounding.solid_color >= 0)
+			glUniform4fv(g->u_rounding.solid_color, 1, layer->solid_color);
+		if (g->u_rounding.radii >= 0)
+			glUniform4fv(g->u_rounding.radii, 1, p->radii);
+		extra[3] = solid ? 1.0f : 0.0f;
+		if (g->u_rounding.extra >= 0)
+			glUniform4fv(g->u_rounding.extra, 1, extra);
+		draw_quad();
+		drew = true;
+	}
+
+	glDisable(GL_BLEND);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	return drew;
+}
+
 static bool gles2_apply_corner_mask(be_output_state_t *state, be_effect_resource_t dst,
 		be_effect_resource_t bg, struct be_corner_mask_params *p) {
 	(void)state;
@@ -1165,7 +1277,7 @@ static bool gles2_apply_corner_mask(be_output_state_t *state, be_effect_resource
 
 	if (p->pre_blit) {
 		glEnable(GL_BLEND);
-		glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+		glBlendFunc(GL_ZERO, GL_SRC_ALPHA);
 	} else {
 		glDisable(GL_BLEND);
 	}
@@ -1373,6 +1485,7 @@ const effects_backend_t gles2_backend = {
 	.render_glow = gles2_render_glow,
 	.render_border = gles2_render_border,
 	.apply_corner_mask = gles2_apply_corner_mask,
+	.apply_rounding = gles2_apply_rounding,
 	.apply_screen_shader = gles2_apply_screen_shader,
 	.capture_readback = gles2_capture_readback,
 	.get_screen_shader_source = gles2_get_screen_shader_source,

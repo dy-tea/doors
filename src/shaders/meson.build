@@ -10,6 +10,8 @@ gles_shaders = [
 	# Border
 	'border.frag',
 	'border_corner_mask.frag',
+	'rounding.frag',
+	'rounding_ext.frag',
 
 	# Window blur
 	'blur_kawase.frag',
@@ -58,6 +60,7 @@ vk_shaders = [
 	# Border
 	'border.frag',
 	'border_corner_mask.frag',
+	'rounding.frag',
 
 	# Window blur
 	'blur_kawase.frag',

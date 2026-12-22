@@ -868,6 +868,10 @@ void client_set_fullscreen(output_t *m, desktop_t *d, node_t *n, const bool valu
 
 	tell_client_fullscreen(n, value);
 	set_state(m, d, n, value ? STATE_FULLSCREEN : restore);
+	if (value && n->client->view) {
+		surface_rounded_clear_buffers(n->client->view);
+		surface_rounded_damage_output(n->client->view);
+	}
 	client_apply_layer(n->client);
 
 	if (!value)

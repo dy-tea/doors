@@ -1,6 +1,7 @@
 #include "animation.h"
 #include "bezier.h"
 #include "client.h"
+#include "effects/effects.h"
 #include "macros.h"
 #include "output/output.h"
 #include "protocol/layer.h"
@@ -334,6 +335,14 @@ void animation_fini(void) {
 	}
 }
 
+static void resize_release_view(view_t *view) {
+	if (!view)
+		return;
+	if (view->content_tree)
+		wlr_scene_subsurface_tree_set_clip(&view->content_tree->node, NULL);
+	view_remove_saved_buffer(view);
+}
+
 void animation_cancel_node(const node_t *node) {
 	animation_entry_t *entry = find_animation(node);
 	if (!entry)
@@ -341,11 +350,8 @@ void animation_cancel_node(const node_t *node) {
 
 	wlr_log(WLR_DEBUG, "Cancel node %u entry=%p", node ? node->id : 0, (void *)entry);
 
-	if (entry->kind == ANIM_KIND_RESIZE && entry->view) {
-		if (entry->view->content_tree)
-			wlr_scene_subsurface_tree_set_clip(&entry->view->content_tree->node, NULL);
-		view_remove_saved_buffer(entry->view);
-	}
+	if (entry->kind == ANIM_KIND_RESIZE)
+		resize_release_view(entry->view);
 
 	if (entry->node != NULL && entry->node->client && entry->scene_tree)
 		surface_set_opacity(&entry->scene_tree->node, entry->node->client->opacity);
@@ -369,11 +375,8 @@ void animation_cancel_view(view_t *view) {
 		wlr_log(WLR_DEBUG, "Cancel toplevel entry=%p node=%u", (void *)entry,
 			entry->node ? entry->node->id : 0);
 
-		if (entry->kind == ANIM_KIND_RESIZE && entry->view) {
-			if (entry->view->content_tree)
-				wlr_scene_subsurface_tree_set_clip(&entry->view->content_tree->node, NULL);
-			view_remove_saved_buffer(entry->view);
-		}
+		if (entry->kind == ANIM_KIND_RESIZE)
+			resize_release_view(entry->view);
 
 		if (entry->node != NULL && entry->node->client && entry->scene_tree)
 			surface_set_opacity(&entry->scene_tree->node, entry->node->client->opacity);
@@ -764,6 +767,22 @@ static int resize_surface_offset(const int anim_start, const int anim_span, cons
 	return offset > 0 ? offset : 0;
 }
 
+static int resize_entry_anchor(const animation_entry_t *entry, bool horizontal) {
+	const int anchor = horizontal ? entry->view->content_anchor_x : entry->view->content_anchor_y;
+	if (anchor != 0)
+		return anchor;
+
+	const int from_start = horizontal ? entry->from.x : entry->from.y;
+	const int from_span = horizontal ? entry->from.width : entry->from.height;
+	const int to_start = horizontal ? entry->to.x : entry->to.y;
+	const int to_span = horizontal ? entry->to.width : entry->to.height;
+	if (from_start == to_start)
+		return -1;
+	if (from_start + from_span == to_start + to_span)
+		return 1;
+	return 0;
+}
+
 static void update_resize_entry(animation_entry_t *entry) {
 	if (!entry->view || !entry->view->content_tree)
 		return;
@@ -801,31 +820,57 @@ static void update_resize_entry(animation_entry_t *entry) {
 		// snapshot keeps coordinates of content tree it was copied from
 		struct wlr_box full = {0};
 		if (view_saved_buffer_bounds(entry->view, &full)) {
-			const int ax = view_anchor_offset(entry->view->content_anchor_x, content_area.width, full.width);
-			const int ay = view_anchor_offset(entry->view->content_anchor_y, content_area.height,
-				full.height);
+			view_t *view = entry->view;
+			const int geo_w = (int)view->geometry.width;
+			const int geo_h = (int)view->geometry.height;
+			const bool live_covers = geo_w > 0 && geo_h > 0 && geo_w >= content_area.width &&
+				geo_h >= content_area.height;
+			const bool saved_covers = full.width >= content_area.width && full.height >= content_area.height;
+			const bool live_now = view->content_tree->node.enabled;
+			const int anchor_x = resize_entry_anchor(entry, true);
+			const int anchor_y = resize_entry_anchor(entry, false);
 
-			// so crop to inside the animated content area
-			struct wlr_box crop = {0};
-			if (wlr_box_intersection(&crop, &full, &(struct wlr_box){
-				.x = full.x - ax,
-				.y = full.y - ay,
-				.width = content_area.width,
-				.height = content_area.height,
-			})) {
+			if (live_covers && (live_now || !saved_covers)) {
+				// reveal live client buffer
+				view_set_resize_content(view, true);
+				const int ax = view_anchor_offset(anchor_x, content_area.width, geo_w);
+				const int ay = view_anchor_offset(anchor_y, content_area.height, geo_h);
+				struct wlr_box clip = {
+					.x = view->geometry.x - ax,
+					.y = view->geometry.y - ay,
+					.width = content_area.width,
+					.height = content_area.height,
+				};
+				wlr_scene_subsurface_tree_set_clip(&view->content_tree->node, &clip);
+				wlr_scene_node_set_position(&view->content_tree->node, inset_l + ax, inset_t + ay);
+				border_size.width = content_area.width + inset_l + inset_r;
+				border_size.height = content_area.height + inset_t + inset_b;
+			} else if (saved_covers) {
+				// crop snapshot
+				view_set_resize_content(view, false);
+				const int ax = view_anchor_offset(anchor_x, content_area.width, full.width);
+				const int ay = view_anchor_offset(anchor_y, content_area.height, full.height);
+				const struct wlr_box crop = {
+					.x = full.x - ax,
+					.y = full.y - ay,
+					.width = content_area.width,
+					.height = content_area.height,
+				};
 				struct wlr_box visible = {0};
-				view_crop_saved_buffer(entry->view, crop, &visible);
-
+				view_crop_saved_buffer(view, crop, &visible);
 				if (visible.width > 0 && visible.height > 0) {
-					// keep snapshot on same edge of animated frame
-					wlr_scene_node_set_position(&entry->view->saved_surface_tree->node, inset_l + ax - full.x,
+					wlr_scene_node_set_position(&view->saved_surface_tree->node, inset_l + ax - full.x,
 						inset_t + ay - full.y);
-
-					content_offset.x = ax > 0 ? ax : 0;
-					content_offset.y = ay > 0 ? ay : 0;
 					border_size.width = visible.width + inset_l + inset_r;
 					border_size.height = visible.height + inset_t + inset_b;
 				}
+			} else {
+				// no source covers whole frame
+				view_set_resize_content(view, false);
+				wlr_scene_node_set_position(&view->saved_surface_tree->node, 0, 0);
+				view_scale_saved_buffer(view, full, content_area, inset_l, inset_t);
+				border_size.width = content_area.width + inset_l + inset_r;
+				border_size.height = content_area.height + inset_t + inset_b;
 			}
 		}
 	} else {
@@ -900,18 +945,20 @@ static void update_resize_entry(animation_entry_t *entry) {
 		update_borders(entry->view->border_tree, entry->view->border_rects, border_size, bw,
 			content_offset.x, content_offset.y);
 		update_border_colors(entry->node->client);
+	}
 
-		// update rounded corner shader buffer to match animated size
-		if (entry->view->rounded) {
-			if (entry->view->rounded->border_shader_node && bw > 0) {
-				int new_fw = border_size.width + 2 * (int)bw;
-				int new_fh = border_size.height + 2 * (int)bw;
-				if (new_fw > 0 && new_fh > 0)
-					wlr_scene_buffer_set_dest_size(entry->view->rounded->border_shader_node, new_fw, new_fh);
-			}
-			entry->view->rounded->border_dirty = true;
-			entry->view->rounded->corner_mask_dirty = true;
+	// update rounded corners every animation tick
+	if (entry->view->rounded) {
+		unsigned int bw = entry->node &&
+			entry->node->client ? (unsigned int)node_border_width(entry->node) : 0;
+		if (entry->view->rounded->border_shader_node && bw > 0) {
+			int new_fw = border_size.width + 2 * (int)bw;
+			int new_fh = border_size.height + 2 * (int)bw;
+			if (new_fw > 0 && new_fh > 0)
+				wlr_scene_buffer_set_dest_size(entry->view->rounded->border_shader_node, new_fw, new_fh);
 		}
+		entry->view->rounded->border_dirty = true;
+		entry->view->rounded->round_dirty = true;
 	}
 
 	// keep the decoration on the animated frame instead of the final one, which
@@ -1073,14 +1120,6 @@ bool animation_apply_geometry_from(node_t *node, struct wlr_scene_tree *scene_tr
 	return true;
 }
 
-// sampling outside of the blur buffer makes the scene renderer assert
-static bool slide_blur_src_fits(const struct wlr_buffer *buf, const struct wlr_fbox *src) {
-	if (!buf)
-		return false;
-	return src->x >= 0.0f && src->y >= 0.0f && src->width > 0.0f && src->height > 0.0f &&
-		src->x + src->width <= (float)buf->width && src->y + src->height <= (float)buf->height;
-}
-
 static void update_blur_for_slide_animation(output_t *output, animation_entry_t *entry) {
 	if (!output || !entry->node || !entry->node->client)
 		return;
@@ -1088,95 +1127,7 @@ static void update_blur_for_slide_animation(output_t *output, animation_entry_t 
 	view_t *tl = entry->node->client->view;
 	if (!tl)
 		return;
-	if (!tl->blur || blur_count(tl->blur) == 0)
-		return;
-	if (!tl->blur->blur_buf)
-		return;
-
-	client_t *c = entry->node->client;
-
-	double e = entry->eased;
-	int x = (int)(entry->from.x + (entry->to.x - entry->from.x) * e);
-	int y = (int)(entry->from.y + (entry->to.y - entry->from.y) * e);
-
-	struct wlr_box r;
-	if (c->state == STATE_FULLSCREEN)
-		r = output->rectangle;
-	else if (c->state == STATE_FLOATING)
-		r = c->floating_rectangle;
-	else
-		r = c->tiled_rectangle;
-
-	r.x = x;
-	r.y = y;
-
-	if (!pixman_region32_empty(&tl->blur->blur_region)) {
-		// blur region lives in the window's own coordinate space
-		int sox, soy;
-		if (!view_get_surface_offset(tl, &sox, &soy))
-			return;
-		int n;
-		const pixman_box32_t *boxes = pixman_region32_rectangles(&tl->blur->blur_region, &n);
-		blur_set_node_count(tl->blur, tl->scene_tree, n);
-		blur_set_buffer(tl->blur, tl->blur->blur_buf);
-		for (int i = 0; i < n; i++) {
-			int br_x = boxes[i].x1;
-			int br_y = boxes[i].y1;
-			int br_w = boxes[i].x2 - br_x;
-			int br_h = boxes[i].y2 - br_y;
-			struct wlr_fbox src = {
-				.x = sox + br_x,
-				.y = soy + br_y,
-				.width = br_w,
-				.height = br_h
-			};
-			struct wlr_scene_buffer *node = blur_get(tl->blur, i);
-			if (!node)
-				break;
-			if (!slide_blur_src_fits(tl->blur->blur_buf, &src)) {
-				blur_set_buffer_null(tl->blur);
-				return;
-			}
-			wlr_scene_node_set_position(&node->node, sox + br_x, soy + br_y);
-			wlr_scene_buffer_set_source_box(node, &src);
-			wlr_scene_buffer_set_dest_size(node, br_w, br_h);
-		}
-		return;
-	}
-
-	blur_set_node_count(tl->blur, tl->scene_tree, 1);
-	struct wlr_scene_buffer *node = blur_get(tl->blur, 0);
-	if (!node) {
-		blur_set_buffer_null(tl->blur);
-		return;
-	}
-	blur_set_buffer(tl->blur, tl->blur->blur_buf);
-
-	// clip the on-screen portion against the output
-	int rx = r.x > output->lx ? r.x : output->lx;
-	int ry = r.y > output->ly ? r.y : output->ly;
-	int rxe = r.x + r.width < output->lx + output->width ? r.x + r.width : output->lx + output->width;
-	int rye = r.y + r.height < output->ly + output->height ? r.y + r.height : output->ly +
-		output->height;
-	if (rxe <= rx || rye <= ry) {
-		blur_set_buffer_null(tl->blur);
-		return;
-	}
-	int off_x = rx - r.x;
-	int off_y = ry - r.y;
-	struct wlr_fbox src = {
-		.x = off_x,
-		.y = off_y,
-		.width = rxe - rx,
-		.height = rye - ry
-	};
-	if (!slide_blur_src_fits(tl->blur->blur_buf, &src)) {
-		blur_set_buffer_null(tl->blur);
-		return;
-	}
-	wlr_scene_node_set_position(&node->node, off_x, off_y);
-	wlr_scene_buffer_set_source_box(node, &src);
-	wlr_scene_buffer_set_dest_size(node, rxe - rx, rye - ry);
+	effects_update_slide_blur(output, tl);
 }
 
 void animation_update_slide_blur(output_t *output) {
@@ -1247,10 +1198,8 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 		if (!entry->node->client->flags.shown || !entry->scene_tree->node.enabled) {
 			// if this is a resize animation finishing early, clean up the clip
 			// and hand the surface back
-			if (entry->kind == ANIM_KIND_RESIZE && entry->view && entry->view->content_tree)
-				wlr_scene_subsurface_tree_set_clip(&entry->view->content_tree->node, NULL);
-			if (entry->kind == ANIM_KIND_RESIZE && entry->view)
-				view_remove_saved_buffer(entry->view);
+			if (entry->kind == ANIM_KIND_RESIZE)
+				resize_release_view(entry->view);
 			surface_set_opacity(&entry->scene_tree->node, entry->node->client->opacity);
 			wl_list_remove(&entry->link);
 			free(entry);
@@ -1267,8 +1216,8 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 				wlr_scene_node_set_position(&entry->scene_tree->node, entry->to.x, entry->to.y);
 				// newer layouts may still need frozen snapshot to stay on screen
 				if (entry->view && !transaction_layout_pending(entry->node)) {
-					view_center_and_clip_surface(entry->view);
 					view_remove_saved_buffer(entry->view);
+					view_center_and_clip_surface(entry->view);
 				}
 				wlr_log(WLR_DEBUG, "Resize complete entry=%p node=%u", (void *)entry,
 					entry->node ? entry->node->id : 0);
@@ -1288,8 +1237,8 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 				update_blur_for_slide_animation(output, entry);
 				if (entry->node && entry->node->client && entry->node->client->view) {
 					view_t *tl = entry->node->client->view;
-					if (tl->rounded && tl->rounded->corner_mask_node) {
-						tl->rounded->corner_mask_dirty = true;
+					if (tl->rounded) {
+						tl->rounded->round_dirty = true;
 						tl->rounded->border_dirty = true;
 					}
 				}

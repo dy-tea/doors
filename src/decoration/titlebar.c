@@ -1,5 +1,6 @@
 #include "client.h"
 #include "decoration.h"
+#include "effects/effects.h"
 #include "settings.h"
 #include "tabs.h"
 #include "text.h"
@@ -47,6 +48,29 @@ static bool titlebar_focused(const view_t *view) {
 	return node->desktop->focus->client == view->client;
 }
 
+static decoration_insets_t titlebar_insets(const view_t *view);
+
+static bool titlebar_rounded_hidden(const view_t *view) {
+	if (view == NULL || view->client == NULL || !effects_state.available)
+		return false;
+	if (view->client->border_radius <= 0.0f || view->client->state == STATE_FULLSCREEN)
+		return false;
+	return titlebar_insets(view).top > 0;
+}
+
+bool decoration_titlebar_appearance(const view_t *view, int *height, float color[4]) {
+	if (view == NULL || view->client == NULL || titlebar_insets(view).top <= 0)
+		return false;
+	if (height != NULL)
+		*height = titlebar_settings.height;
+	if (color != NULL) {
+		const float *src = titlebar_focused(view) ? titlebar_settings.color_focused :
+			titlebar_settings.color;
+		memcpy(color, src, 4 * sizeof(float));
+	}
+	return true;
+}
+
 static decoration_insets_t titlebar_insets(const view_t *view) {
 	decoration_insets_t insets = {0};
 	if (view == NULL || view->client == NULL || view->client->state == STATE_FULLSCREEN ||
@@ -62,13 +86,22 @@ static void titlebar_update(view_t *view) {
 	if (tb == NULL)
 		return;
 
-	if (tb->bg != NULL)
-		wlr_scene_rect_set_color(tb->bg,
-			titlebar_focused(view) ? titlebar_settings.color_focused : titlebar_settings.color);
+	if (tb->bg != NULL) {
+		if (titlebar_rounded_hidden(view))
+			wlr_scene_rect_set_color(tb->bg, COLOR_TRANSPARENT);
+		else
+			wlr_scene_rect_set_color(tb->bg,
+				titlebar_focused(view) ? titlebar_settings.color_focused : titlebar_settings.color);
+	}
 
 	if (tb->title != NULL) {
 		text_node_set_text(tb->title, titlebar_label(view));
 		text_node_set_color(tb->title, titlebar_settings.text_color);
+	}
+
+	if (view != NULL && view->rounded != NULL) {
+		view->rounded->round_dirty = true;
+		surface_rounded_damage_output(view);
 	}
 }
 
@@ -124,8 +157,11 @@ static void titlebar_arrange(view_t *view, const struct wlr_box frame) {
 
 	if (tb->bg != NULL) {
 		wlr_scene_rect_set_size(tb->bg, frame.width, height);
-		wlr_scene_rect_set_color(tb->bg,
-			titlebar_focused(view) ? titlebar_settings.color_focused : titlebar_settings.color);
+		if (titlebar_rounded_hidden(view))
+			wlr_scene_rect_set_color(tb->bg, COLOR_TRANSPARENT);
+		else
+			wlr_scene_rect_set_color(tb->bg,
+				titlebar_focused(view) ? titlebar_settings.color_focused : titlebar_settings.color);
 	}
 
 	if (tb->title != NULL) {

@@ -7,6 +7,7 @@
 #include <pixman.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/util/log.h>
 
@@ -164,6 +165,10 @@ void surface_set_effect(struct wlr_scene_tree *scene_tree, const node_t *node, s
 			}
 			if (f.buf && *f.buf)
 				effects_destroy_buffer(f.buf, f.native);
+			if (effect == EFFECT_MICA) {
+				effects_destroy_buffer(&(*blur)->mica_win_buf, (*blur)->mica_win_native);
+				(*blur)->mica_win_valid = false;
+			}
 		}
 		// clear blur_region when blur effect is disabled
 		if (effect == EFFECT_BLUR)
@@ -188,9 +193,212 @@ void surface_blur_region_clip(pixman_region32_t *dst, const pixman_region32_t *r
 	pixman_region32_fini(&clipped);
 }
 
+static void rounded_ensure_lists(surface_rounded_t *r) {
+	if (!r || r->round_lists_init)
+		return;
+	wl_list_init(&r->round_watches);
+	wl_list_init(&r->round_hidden);
+	r->round_lists_init = true;
+}
+
+static void rounded_mark_view_dirty(surface_rounded_t *r) {
+	if (!r)
+		return;
+	r->round_dirty = true;
+	if (r->view)
+		surface_rounded_damage_output(r->view);
+}
+
+static void rounded_watch_commit_cb(struct wl_listener *listener, void *data) {
+	(void)data;
+	surface_round_watch_t *watch = wl_container_of(listener, watch, commit);
+	rounded_mark_view_dirty(watch->rounded);
+}
+
+static void rounded_watch_new_subsurface_cb(struct wl_listener *listener, void *data) {
+	(void)data;
+	surface_round_watch_t *watch = wl_container_of(listener, watch, new_subsurface);
+	rounded_mark_view_dirty(watch->rounded);
+}
+
+static void rounded_watch_destroy_cb(struct wl_listener *listener, void *data) {
+	(void)data;
+	surface_round_watch_t *watch = wl_container_of(listener, watch, destroy);
+	surface_rounded_t *r = watch->rounded;
+	wl_list_remove(&watch->commit.link);
+	wl_list_remove(&watch->new_subsurface.link);
+	wl_list_remove(&watch->destroy.link);
+	wl_list_remove(&watch->link);
+	free(watch);
+	rounded_mark_view_dirty(r);
+}
+
+void surface_rounded_watch_surface(surface_rounded_t *r, struct wlr_surface *surface) {
+	if (!r || !surface)
+		return;
+	rounded_ensure_lists(r);
+	surface_round_watch_t *watch;
+	wl_list_for_each(watch, &r->round_watches, link) {
+		if (watch->surface == surface)
+			return;
+	}
+	watch = calloc(1, sizeof(*watch));
+	if (!watch)
+		return;
+	watch->rounded = r;
+	watch->surface = surface;
+	watch->commit.notify = rounded_watch_commit_cb;
+	wl_signal_add(&surface->events.commit, &watch->commit);
+	watch->new_subsurface.notify = rounded_watch_new_subsurface_cb;
+	wl_signal_add(&surface->events.new_subsurface, &watch->new_subsurface);
+	watch->destroy.notify = rounded_watch_destroy_cb;
+	wl_signal_add(&surface->events.destroy, &watch->destroy);
+	wl_list_insert(&r->round_watches, &watch->link);
+}
+
+static void rounded_clear_watches(surface_rounded_t *r) {
+	if (!r || !r->round_lists_init)
+		return;
+	while (!wl_list_empty(&r->round_watches)) {
+		surface_round_watch_t *watch = wl_container_of(r->round_watches.next, watch, link);
+		wl_list_remove(&watch->commit.link);
+		wl_list_remove(&watch->new_subsurface.link);
+		wl_list_remove(&watch->destroy.link);
+		wl_list_remove(&watch->link);
+		free(watch);
+	}
+}
+
+surface_round_hidden_t *surface_rounded_hidden_find(surface_rounded_t *r,
+		struct wlr_scene_buffer *buffer) {
+	if (!r || !buffer || !r->round_lists_init)
+		return NULL;
+	surface_round_hidden_t *hidden;
+	wl_list_for_each(hidden, &r->round_hidden, link) {
+		if (hidden->buffer == buffer)
+			return hidden;
+	}
+	return NULL;
+}
+
+static void rounded_hidden_destroy_cb(struct wl_listener *listener, void *data) {
+	(void)data;
+	surface_round_hidden_t *hidden = wl_container_of(listener, hidden, destroy);
+	surface_rounded_t *r = hidden->rounded;
+	wl_list_remove(&hidden->destroy.link);
+	wl_list_remove(&hidden->link);
+	free(hidden);
+	rounded_mark_view_dirty(r);
+}
+
+surface_round_hidden_t *surface_rounded_hide_buffer(surface_rounded_t *r,
+		struct wlr_scene_buffer *buffer) {
+	if (!r || !buffer)
+		return NULL;
+	rounded_ensure_lists(r);
+	surface_round_hidden_t *hidden = surface_rounded_hidden_find(r, buffer);
+	if (hidden)
+		return hidden;
+	hidden = calloc(1, sizeof(*hidden));
+	if (!hidden)
+		return NULL;
+	hidden->rounded = r;
+	hidden->buffer = buffer;
+	hidden->saved_opacity = buffer->opacity;
+	hidden->destroy.notify = rounded_hidden_destroy_cb;
+	wl_signal_add(&buffer->node.events.destroy, &hidden->destroy);
+	wl_list_insert(&r->round_hidden, &hidden->link);
+	return hidden;
+}
+
+static void rounded_clear_hidden(surface_rounded_t *r) {
+	if (!r || !r->round_lists_init)
+		return;
+	while (!wl_list_empty(&r->round_hidden)) {
+		surface_round_hidden_t *hidden = wl_container_of(r->round_hidden.next, hidden, link);
+		wl_list_remove(&hidden->destroy.link);
+		if (hidden->buffer)
+			wlr_scene_buffer_set_opacity(hidden->buffer, hidden->saved_opacity);
+		wl_list_remove(&hidden->link);
+		free(hidden);
+	}
+}
+
+static void rounded_destroy_overlay(surface_rounded_t *r) {
+	if (!r)
+		return;
+	if (r->round_overlay) {
+		wlr_scene_node_destroy(&r->round_overlay->node);
+		r->round_overlay = NULL;
+	}
+	if (r->round_buf) {
+		effects_destroy_buffer(&r->round_buf, r->round_native);
+		r->round_buf_w = 0;
+		r->round_buf_h = 0;
+	}
+}
+
+static void rounded_release(surface_rounded_t *r) {
+	if (!r)
+		return;
+
+	if (r->round_commit_registered) {
+		wl_list_remove(&r->round_commit.link);
+		wl_list_init(&r->round_commit.link);
+		r->round_commit_registered = false;
+	}
+	if (r->round_raw_destroy_registered) {
+		wl_list_remove(&r->round_raw_destroy.link);
+		wl_list_init(&r->round_raw_destroy.link);
+		r->round_raw_destroy_registered = false;
+	}
+
+	rounded_destroy_overlay(r);
+
+	if (r->round_raw_buf) {
+		wlr_scene_buffer_set_opacity(r->round_raw_buf,
+			r->round_has_saved_opacity ? r->round_saved_opacity : 1.0f);
+		if (r->round_raw_opaque_valid)
+			wlr_scene_buffer_set_opaque_region(r->round_raw_buf, &r->round_raw_opaque);
+	}
+	if (r->round_raw_opaque_valid) {
+		pixman_region32_fini(&r->round_raw_opaque);
+		r->round_raw_opaque_valid = false;
+	}
+	rounded_clear_watches(r);
+	rounded_clear_hidden(r);
+	r->round_raw_buf = NULL;
+	r->round_surface = NULL;
+	r->round_active = false;
+	r->round_deco_synced = false;
+	r->round_dirty = true;
+	r->round_params_valid = false;
+}
+
+void surface_rounded_clear_buffers(view_t *view) {
+	if (view && view->rounded)
+		rounded_release(view->rounded);
+}
+
+void surface_rounded_fini(surface_rounded_t *rounded) {
+	rounded_release(rounded);
+}
+
+void surface_rounded_damage_output(view_t *view) {
+	if (!view || !view->node || !view->node->output)
+		return;
+	output_t *output = view->node->output;
+	struct wlr_scene_output *so = wlr_scene_get_scene_output(server.scene, output->wlr_output);
+	if (so) {
+		wlr_damage_ring_add_whole(&so->damage_ring);
+		output_schedule_frame(output);
+	}
+}
+
 void surface_set_border_radius(struct wlr_scene_tree *scene_tree,
 		struct wlr_scene_tree *content_tree, struct wlr_scene_tree *border_tree, node_t *node,
 		surface_rounded_t **rounded, surface_shadow_t **shadow, float radius) {
+	(void)border_tree;
 	if (!scene_tree || !content_tree)
 		return;
 
@@ -205,38 +413,15 @@ void surface_set_border_radius(struct wlr_scene_tree *scene_tree,
 			*rounded = calloc(1, sizeof(**rounded));
 			if (!*rounded)
 				return;
-		}
-
-		if (!(*rounded)->corner_mask_node) {
-			(*rounded)->corner_mask_node = wlr_scene_buffer_create(scene_tree, NULL);
-			if ((*rounded)->corner_mask_node) {
-				wlr_scene_node_place_above(&(*rounded)->corner_mask_node->node, &content_tree->node);
-
-				if (node != NULL && node->client != NULL && node->client->view != NULL &&
-					node->client->view->decoration_tree != NULL)
-					wlr_scene_node_place_above(&(*rounded)->corner_mask_node->node,
-						&node->client->view->decoration_tree->node);
-
-				if (border_tree)
-					wlr_scene_node_place_below(&(*rounded)->corner_mask_node->node, &border_tree->node);
-
-				(*rounded)->corner_mask_node->point_accepts_input = scene_buffer_no_input;
-			}
-		}
+			rounded_ensure_lists(*rounded);
+		} (*rounded)->view = node && node->client ? node->client->view : NULL;
 		if ((*rounded)->cached_radius != radius) {
 			(*rounded)->cached_radius = radius;
 			(*rounded)->border_dirty = true;
-			(*rounded)->corner_mask_dirty = true;
+			(*rounded)->round_dirty = true;
 		}
 	} else if (*rounded) {
-		if ((*rounded)->corner_mask_node) {
-			wlr_scene_node_destroy(&(*rounded)->corner_mask_node->node);
-			(*rounded)->corner_mask_node = NULL;
-
-			if ((*rounded)->corner_mask_buf) {
-				effects_destroy_buffer(&(*rounded)->corner_mask_buf, (*rounded)->corner_mask_native);
-			}
-		}
+		rounded_release(*rounded);
 
 		bool has_gradient = ((*rounded)->gradient_count >= 2);
 		if (!has_gradient) {
@@ -250,11 +435,16 @@ void surface_set_border_radius(struct wlr_scene_tree *scene_tree,
 					(*rounded)->border_shader_buf_h = 0;
 				} (*rounded)->border_cache_valid = false;
 			} (*rounded)->border_dirty = false;
-			(*rounded)->corner_mask_dirty = false;
+			(*rounded)->round_dirty = false;
 		} else {
 			(*rounded)->border_dirty = true;
-			(*rounded)->corner_mask_dirty = true;
+			(*rounded)->round_dirty = true;
 		}
+	}
+
+	if (node && node->client && node->client->view) {
+		decoration_view_update(node->client->view);
+		surface_rounded_damage_output(node->client->view);
 	}
 }
 
@@ -288,6 +478,7 @@ void surface_update_rounded(surface_rounded_t **rounded, float color[4], border_
 		*rounded = calloc(1, sizeof(**rounded));
 		if (!*rounded)
 			return;
+		rounded_ensure_lists(*rounded);
 	}
 
 	surface_rounded_t *r = *rounded;
@@ -323,7 +514,7 @@ void surface_update_rounded(surface_rounded_t **rounded, float color[4], border_
 
 	if (changed) {
 		r->border_dirty = true;
-		r->corner_mask_dirty = true;
+		r->round_dirty = true;
 	}
 }
 
@@ -358,13 +549,23 @@ void surface_client_set_glow(client_t *client, bool enabled) {
 		client->view->glow->glow_dirty = true;
 }
 
+typedef struct {
+	float opacity;
+	surface_rounded_t *rounded;
+} opacity_iter_t;
+
 static void surface_set_opacity_for_each_buffer(struct wlr_scene_buffer *buffer, int x, int y,
 		void *data) {
 	(void)x;
 	(void)y;
-	float *opacity = data;
-	if (buffer)
-		wlr_scene_buffer_set_opacity(buffer, *opacity);
+	opacity_iter_t *it = data;
+	if (!buffer)
+		return;
+	if (it->rounded && buffer == it->rounded->round_raw_buf) {
+		wlr_scene_buffer_set_opacity(buffer, it->rounded->round_active ? 0.0f : it->opacity);
+		return;
+	}
+	wlr_scene_buffer_set_opacity(buffer, it->opacity);
 }
 
 void surface_set_opacity(struct wlr_scene_node *node, float opacity) {
@@ -373,7 +574,32 @@ void surface_set_opacity(struct wlr_scene_node *node, float opacity) {
 
 	opacity = CLAMP(opacity, 0.0f, 1.0f);
 
-	wlr_scene_node_for_each_buffer(node, surface_set_opacity_for_each_buffer, &opacity);
+	view_t *view = NULL;
+	view_t *v;
+	wl_list_for_each(v, &server.views, link) {
+		if (v->scene_tree && &v->scene_tree->node == node) {
+			view = v;
+			break;
+		}
+	}
+
+	surface_rounded_t *rounded = NULL;
+	if (view && view->rounded && view->client && view->client->border_radius > 0.0f) {
+		rounded = view->rounded;
+		rounded->round_saved_opacity = opacity;
+		rounded->round_has_saved_opacity = true;
+	}
+
+	opacity_iter_t it = {
+		.opacity = opacity,
+		.rounded = rounded,
+	};
+	wlr_scene_node_for_each_buffer(node, surface_set_opacity_for_each_buffer, &it);
+	if (rounded && rounded->round_active) {
+		rounded->round_dirty = true;
+		if (view)
+			surface_rounded_damage_output(view);
+	}
 }
 
 void rounded_mark_border_size(surface_rounded_t *rounded, const int content_w, const int content_h,
@@ -390,6 +616,6 @@ void rounded_mark_border_size(surface_rounded_t *rounded, const int content_w, c
 	const int pfh = (int)((double)new_fh * scale + 0.5);
 	if (rounded->border_shader_buf_w != pfw || rounded->border_shader_buf_h != pfh) {
 		rounded->border_dirty = true;
-		rounded->corner_mask_dirty = true;
+		rounded->round_dirty = true;
 	}
 }

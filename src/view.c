@@ -991,21 +991,14 @@ static struct wlr_fbox clamp_scene_buffer_source_box(struct wlr_scene_buffer *bu
 	return box;
 }
 
-static int buffer_copy_count = 0;
-
 static void save_buffer_iterator(struct wlr_scene_buffer *buffer, const int sx, const int sy,
 		void *data) {
 	view_t *view = data;
 	struct wlr_scene_tree *tree = view->saved_surface_tree;
 
-	buffer_copy_count++;
-	wlr_log(WLR_DEBUG, "Buffer save: buffer=%p, sx=%d, sy=%d", (void *)buffer, sx, sy);
-
 	// ignore buffers with no content
-	if (!buffer->buffer) {
-		wlr_log(WLR_DEBUG, "Skipping buffer with no content");
+	if (!buffer->buffer)
 		return;
-	}
 
 	struct wlr_scene_buffer *sbuf = wlr_scene_buffer_create(tree, NULL);
 	if (!sbuf) {
@@ -1045,14 +1038,11 @@ void view_save_buffer(view_t *view) {
 	if (!view || !view->scene_tree || !view->content_tree)
 		return;
 
-	if (view->saved_surface_tree && animation_is_resizing(view->node)) {
-		wlr_log(WLR_DEBUG, "Keeping saved buffer for active resize");
+	// keep visible snapshot
+	if (view->saved_surface_tree && (animation_is_resizing(view->node) ||
+		view->saved_surface_tree->node.enabled))
 		return;
-	}
 
-	// removed saved buffer
-	if (view->saved_surface_tree)
-		wlr_log(WLR_DEBUG, "Removing existing saved buffer before saving new one");
 	view_remove_saved_buffer(view);
 
 	view->saved_surface_tree = wlr_scene_tree_create(view->scene_tree);
@@ -1063,16 +1053,9 @@ void view_save_buffer(view_t *view) {
 
 	wlr_scene_node_set_enabled(&view->saved_surface_tree->node, false);
 
-	// copy scene buffers
-	buffer_copy_count = 0;
-	wlr_log(WLR_DEBUG, "Starting buffer iteration for content_tree=%p", (void *)view->content_tree);
-
 	wlr_scene_node_for_each_buffer(&view->content_tree->node, save_buffer_iterator, view);
 
-	wlr_log(WLR_DEBUG, "Buffer iteration complete, copied %d buffers", buffer_copy_count);
-
 	bool has_children = !wl_list_empty(&view->saved_surface_tree->children);
-	wlr_log(WLR_DEBUG, "After iteration: saved_surface_tree has_children=%d", has_children);
 
 	if (!has_children) {
 		// cleanup
@@ -1081,11 +1064,9 @@ void view_save_buffer(view_t *view) {
 		free(view->saved_buffers);
 		view->saved_buffers = NULL;
 		view->saved_buffer_count = 0;
-		wlr_log(WLR_DEBUG, "No buffers to save for toplevel - destroyed saved tree");
 	} else {
 		wlr_scene_node_set_enabled(&view->content_tree->node, false);
 		wlr_scene_node_set_enabled(&view->saved_surface_tree->node, true);
-		wlr_log(WLR_DEBUG, "Saved buffer for toplevel - swapped content_tree for saved_surface_tree");
 	}
 }
 
@@ -1184,6 +1165,45 @@ void view_crop_saved_buffer(view_t *view, struct wlr_box box, struct wlr_box *vi
 		*visible = union_box;
 }
 
+void view_scale_saved_buffer(view_t *view, struct wlr_box full, struct wlr_box target, int off_x,
+		int off_y) {
+	if (!view || !view->saved_surface_tree || full.width <= 0 || full.height <= 0 || target.width <= 0 ||
+		target.height <= 0)
+		return;
+
+	const double kx = (double)target.width / (double)full.width;
+	const double ky = (double)target.height / (double)full.height;
+
+	for (size_t i = 0; i < view->saved_buffer_count; i++) {
+		saved_surface_buffer_t *state = &view->saved_buffers[i];
+		wlr_scene_node_set_enabled(&state->buffer->node, true);
+		const int x = (int)((double)off_x + (double)(state->x - full.x) * kx + 0.5);
+		const int y = (int)((double)off_y + (double)(state->y - full.y) * ky + 0.5);
+		const int w = (int)((double)state->dst_width * kx + 0.5);
+		const int h = (int)((double)state->dst_height * ky + 0.5);
+		wlr_scene_node_set_position(&state->buffer->node, x, y);
+		wlr_scene_buffer_set_source_box(state->buffer, &state->src_box);
+		wlr_scene_buffer_set_dest_size(state->buffer, w > 0 ? w : 1, h > 0 ? h : 1);
+	}
+}
+
+void view_set_resize_content(view_t *view, bool live) {
+	if (!view || !view->saved_surface_tree || !view->content_tree)
+		return;
+
+	const bool live_now = view->content_tree->node.enabled;
+	const bool saved_now = view->saved_surface_tree->node.enabled;
+	if (live_now == live && saved_now == !live)
+		return;
+
+	wlr_scene_node_set_enabled(&view->content_tree->node, live);
+	wlr_scene_node_set_enabled(&view->saved_surface_tree->node, !live);
+	if (view->rounded) {
+		view->rounded->round_dirty = true;
+		surface_rounded_damage_output(view);
+	}
+}
+
 void view_remove_saved_buffer(view_t *view) {
 	if (!view)
 		return;
@@ -1194,13 +1214,16 @@ void view_remove_saved_buffer(view_t *view) {
 
 	if (!view->saved_surface_tree)
 		return;
-	wlr_log(WLR_DEBUG, "Removing saved buffer for toplevel");
 
 	wlr_scene_node_destroy(&view->saved_surface_tree->node);
 	view->saved_surface_tree = NULL;
 
 	if (view->content_tree)
 		wlr_scene_node_set_enabled(&view->content_tree->node, true);
+	if (view->rounded) {
+		view->rounded->round_dirty = true;
+		surface_rounded_damage_output(view);
+	}
 }
 
 void view_freeze_sibling_buffers(desktop_t *d, node_t *n) {
@@ -1364,12 +1387,17 @@ void view_free_effects(view_t *view) {
 		if (view->blur->acrylic_buf)
 			effects_destroy_buffer(&view->blur->acrylic_buf, view->blur->acrylic_native);
 
+		if (view->blur->mica_win_buf)
+			effects_destroy_buffer(&view->blur->mica_win_buf, view->blur->mica_win_native);
+
 		pixman_region32_fini(&view->blur->blur_region);
 		free(view->blur);
 		view->blur = NULL;
 	}
 
 	if (view->rounded) {
+		surface_rounded_fini(view->rounded);
+
 		if (view->rounded->border_shader_buf) {
 			effects_destroy_buffer(&view->rounded->border_shader_buf, view->rounded->border_shader_native);
 			view->rounded->border_shader_buf_w = 0;
@@ -1379,15 +1407,6 @@ void view_free_effects(view_t *view) {
 		if (view->rounded->border_shader_node) {
 			wlr_scene_node_destroy(&view->rounded->border_shader_node->node);
 			view->rounded->border_shader_node = NULL;
-		}
-
-		if (view->rounded->corner_mask_node) {
-			wlr_scene_node_destroy(&view->rounded->corner_mask_node->node);
-			view->rounded->corner_mask_node = NULL;
-		}
-
-		if (view->rounded->corner_mask_buf) {
-			effects_destroy_buffer(&view->rounded->corner_mask_buf, view->rounded->corner_mask_native);
 		}
 
 		free(view->rounded);

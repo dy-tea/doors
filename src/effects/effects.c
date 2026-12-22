@@ -1,5 +1,6 @@
 #include "animation.h"
 #include "borders.h"
+#include "decoration.h"
 #include "dim.h"
 #include "effects/backend.h"
 #include "effects/effects.h"
@@ -24,9 +25,11 @@
 #include <wlr/config.h>
 #include <wlr/interfaces/wlr_output.h>
 #include <wlr/render/drm_format_set.h>
+#include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_damage_ring.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/util/box.h>
 #include <wlr/util/region.h>
 
 // private wlroots functions
@@ -357,14 +360,21 @@ void effects_output_resize(effects_output_t *ctx, int width, int height, output_
 			effects_destroy_buffer(&tl->blur->blur_buf, tl->blur->blur_native);
 			tl->blur->blur_mask_valid = false;
 			effects_destroy_buffer(&tl->blur->acrylic_buf, tl->blur->acrylic_native);
+			effects_destroy_buffer(&tl->blur->mica_win_buf, tl->blur->mica_win_native);
+			tl->blur->mica_win_valid = false;
 		}
 		if (tl->rounded) {
-			effects_destroy_buffer(&tl->rounded->corner_mask_buf, tl->rounded->corner_mask_native);
+			effects_destroy_buffer(&tl->rounded->round_buf, tl->rounded->round_native);
+			tl->rounded->round_buf_w = 0;
+			tl->rounded->round_buf_h = 0;
+			if (tl->rounded->round_overlay)
+				wlr_scene_buffer_set_buffer(tl->rounded->round_overlay, NULL);
+			tl->rounded->round_dirty = true;
+			tl->rounded->round_params_valid = false;
 			effects_destroy_buffer(&tl->rounded->border_shader_buf, tl->rounded->border_shader_native);
 			tl->rounded->border_shader_buf_w = 0;
 			tl->rounded->border_shader_buf_h = 0;
 			tl->rounded->border_dirty = true;
-			tl->rounded->corner_mask_dirty = true;
 			tl->rounded->border_cache_valid = false;
 		}
 	}
@@ -709,24 +719,24 @@ static bool region_intersects_damage(effects_output_t *ctx, pixman_region32_t *d
 static void build_blur_mask_params(view_t *tl, output_t *output, int w, int h,
 		struct be_corner_mask_params *params) {
 	client_t *c = tl->node->client;
-	struct wlr_box content_r = get_animated_client_rect(tl);
-	int bw_i = (c->state == STATE_FULLSCREEN) ? 0 : settings.border_width;
+	struct wlr_box frame = rounded_frame_rect(tl);
+	int bw_i = (c->state == STATE_FULLSCREEN) ? 0 : node_border_width(tl->node);
 	float inner_r = (c->border_radius > (float)bw_i) ? c->border_radius - (float)bw_i : 0.0f;
 	memset(params, 0, sizeof(*params));
-	params->out_w = content_r.width;
-	params->out_h = content_r.height;
+	params->out_w = frame.width;
+	params->out_h = frame.height;
 	params->win_u = 0.0f;
 	params->win_v = 0.0f;
 	params->win_sw = 1.0f;
 	params->win_sh = 1.0f;
-	params->win_size_px_w = (float)content_r.width;
-	params->win_size_px_h = (float)content_r.height;
+	params->win_size_px_w = (float)frame.width;
+	params->win_size_px_h = (float)frame.height;
 	params->border_radius_px = inner_r;
 	params->scale = output->wlr_output->scale;
-	params->bg_u = (float)(content_r.x - output->lx) / (float)w;
-	params->bg_v = (float)(content_r.y - output->ly) / (float)h;
-	params->bg_sw = (float)content_r.width / (float)w;
-	params->bg_sh = (float)content_r.height / (float)h;
+	params->bg_u = (float)(frame.x - output->lx) / (float)w;
+	params->bg_v = (float)(frame.y - output->ly) / (float)h;
+	params->bg_sw = (float)frame.width / (float)w;
+	params->bg_sh = (float)frame.height / (float)h;
 	params->pre_blit = false;
 }
 
@@ -859,7 +869,7 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 		// recompute mask only when window shape changed or backdrop behind it changed
 		bool shape_changed = !tl->blur->blur_mask_valid || region_dirty ||
 			memcmp(&tl->blur->blur_mask_params, &params, sizeof(params)) != 0;
-		struct wlr_box anim_r = get_animated_client_rect(tl);
+		struct wlr_box anim_r = rounded_frame_rect(tl);
 		bool backdrop_changed = region_intersects_damage(ctx, damage, anim_r.x - output->lx,
 			anim_r.y - output->ly, anim_r.width, anim_r.height);
 		if (!shape_changed && !backdrop_changed)
@@ -905,6 +915,103 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 	return any;
 }
 
+static void update_masked_blur_window(view_t *tl, output_t *output, struct wlr_buffer *buf,
+		const pixman_box32_t *boxes, int n_rects) {
+	struct wlr_box frame = rounded_frame_rect(tl);
+	int tree_x = 0, tree_y = 0, sox = 0, soy = 0;
+	if (!wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y) || !view_get_surface_offset(tl,
+			&sox, &soy)) {
+		blur_set_buffer_null(tl->blur);
+		return;
+	}
+	int frame_lx = frame.x - tree_x;
+	int frame_ly = frame.y - tree_y;
+	int rel_x = sox - frame_lx;
+	int rel_y = soy - frame_ly;
+
+	if (boxes) {
+		// one node per blur region rectangle, clipped to frame
+		int visible = 0;
+		for (int i = 0; i < n_rects; i++) {
+			int x0 = rel_x + boxes[i].x1;
+			int y0 = rel_y + boxes[i].y1;
+			int x1 = rel_x + boxes[i].x2;
+			int y1 = rel_y + boxes[i].y2;
+			if (x0 < 0)
+				x0 = 0;
+			if (y0 < 0)
+				y0 = 0;
+			if (x1 > frame.width)
+				x1 = frame.width;
+			if (y1 > frame.height)
+				y1 = frame.height;
+			if (x1 > x0 && y1 > y0)
+				visible++;
+		}
+		blur_set_node_count(tl->blur, tl->scene_tree, visible);
+		blur_set_buffer(tl->blur, visible > 0 ? buf : NULL);
+		int out_i = 0;
+		for (int i = 0; i < n_rects && out_i < visible; i++) {
+			int x0 = rel_x + boxes[i].x1;
+			int y0 = rel_y + boxes[i].y1;
+			int x1 = rel_x + boxes[i].x2;
+			int y1 = rel_y + boxes[i].y2;
+			if (x0 < 0)
+				x0 = 0;
+			if (y0 < 0)
+				y0 = 0;
+			if (x1 > frame.width)
+				x1 = frame.width;
+			if (y1 > frame.height)
+				y1 = frame.height;
+			if (x1 <= x0 || y1 <= y0)
+				continue;
+			struct wlr_fbox src = {
+				x0,
+				y0,
+				x1 - x0,
+				y1 - y0
+			};
+			struct wlr_scene_buffer *node = blur_get(tl->blur, out_i++);
+			if (!node)
+				break;
+			if (!src_box_fits(&src, buf)) {
+				blur_set_buffer_null(tl->blur);
+				break;
+			}
+			scene_set_pos_guarded(&node->node, frame_lx + x0, frame_ly + y0);
+			scene_set_source_box_guarded(node, &src);
+			scene_set_dest_size_guarded(node, x1 - x0, y1 - y0);
+		}
+		return;
+	}
+
+	struct wlr_fbox src;
+	int dw = 0, dh = 0;
+	if (frame.width <= 0 || frame.height <= 0 || !compute_src_box(output, &frame, &src, &dw, &dh)) {
+		blur_set_buffer_null(tl->blur);
+		return;
+	}
+	int off_x = (frame.x < output->lx) ? (output->lx - frame.x) : 0;
+	int off_y = (frame.y < output->ly) ? (output->ly - frame.y) : 0;
+	src = (struct wlr_fbox){
+		off_x,
+		off_y,
+		dw,
+		dh
+	};
+	blur_set_node_count(tl->blur, tl->scene_tree, 1);
+	struct wlr_scene_buffer *node = blur_get(tl->blur, 0);
+	if (!node || !src_box_fits(&src, buf)) {
+		blur_set_buffer_null(tl->blur);
+		return;
+	}
+	blur_set_buffer(tl->blur, buf);
+	scene_set_pos_guarded(&node->node, frame_lx + off_x, frame_ly + off_y);
+	scene_set_source_box_guarded(node, &src);
+	scene_set_dest_size_guarded(node, dw, dh);
+}
+
 static void push_blur_to_toplevels(output_t *output) {
 	effects_output_t *ctx = output->effects;
 	view_t *tl;
@@ -932,80 +1039,7 @@ static void push_blur_to_toplevels(output_t *output) {
 			boxes = pixman_region32_rectangles(&tl->blur->blur_region, &n_rects);
 
 		if (masked) {
-			int sox, soy;
-			if (!view_get_surface_offset(tl, &sox, &soy)) {
-				blur_set_buffer_null(tl->blur);
-				continue;
-			}
-
-			if (boxes) {
-				// one node per blur region rectangle
-				blur_set_node_count(tl->blur, tl->scene_tree, n_rects);
-				blur_set_buffer(tl->blur, buf);
-				for (int i = 0; i < n_rects; i++) {
-					int br_x = boxes[i].x1;
-					int br_y = boxes[i].y1;
-					int br_w = boxes[i].x2 - br_x;
-					int br_h = boxes[i].y2 - br_y;
-					struct wlr_fbox src = {
-						.x = sox + br_x,
-						.y = soy + br_y,
-						.width = br_w,
-						.height = br_h
-					};
-					struct wlr_scene_buffer *node = blur_get(tl->blur, i);
-					if (!node)
-						break;
-					if (!src_box_fits(&src, buf)) {
-						blur_set_buffer_null(tl->blur);
-						break;
-					}
-					scene_set_pos_guarded(&node->node, sox + br_x, soy + br_y);
-					scene_set_source_box_guarded(node, &src);
-					scene_set_dest_size_guarded(node, br_w, br_h);
-				}
-				continue;
-			}
-
-			blur_set_node_count(tl->blur, tl->scene_tree, 1);
-			struct wlr_scene_buffer *node = blur_get(tl->blur, 0);
-			if (!node) {
-				blur_set_buffer_null(tl->blur);
-				continue;
-			}
-			struct wlr_box container_r = get_animated_client_rect(tl);
-			struct wlr_box r = get_animated_visible_rect(tl);
-			int lx = 0, ly = 0;
-			wlr_scene_node_coords(&tl->scene_tree->node, &lx, &ly);
-			int rx = r.x > output->lx ? r.x : output->lx;
-			int ry = r.y > output->ly ? r.y : output->ly;
-			int rxe = r.x + r.width < output->lx + output->width ? r.x + r.width : output->lx +
-				output->width;
-			int rye = r.y + r.height < output->ly + output->height ? r.y + r.height : output->ly +
-				output->height;
-			if (rxe <= rx || rye <= ry) {
-				blur_set_buffer_null(tl->blur);
-				continue;
-			}
-			int off_x = rx - r.x;
-			int off_y = ry - r.y;
-			struct wlr_fbox src = {
-				.x = (r.x - container_r.x) + off_x,
-				.y = (r.y - container_r.y) + off_y,
-				.width = rxe - rx,
-				.height = rye - ry
-			};
-			if (!src_box_fits(&src, buf)) {
-				// stale-sized buffer (resize animation raced the rebuild):
-				// hide blur instead of sampling outside of the texture,
-				// which asserts in wlroots
-				blur_set_buffer_null(tl->blur);
-				continue;
-			}
-			blur_set_buffer(tl->blur, buf);
-			scene_set_pos_guarded(&node->node, (r.x - lx) + off_x, (r.y - ly) + off_y);
-			scene_set_source_box_guarded(node, &src);
-			scene_set_dest_size_guarded(node, rxe - rx, rye - ry);
+			update_masked_blur_window(tl, output, buf, boxes, n_rects);
 			continue;
 		}
 
@@ -1092,6 +1126,106 @@ static void push_blur_to_toplevels(output_t *output) {
 		scene_set_source_box_guarded(node, &src);
 		scene_set_dest_size_guarded(node, dw, dh);
 	}
+}
+
+void effects_update_slide_blur(output_t *output, view_t *tl) {
+	if (!output || !tl || !tl->blur || blur_count(tl->blur) == 0 || !tl->node || !tl->node->client ||
+		!tl->scene_tree)
+		return;
+	effects_output_t *ctx = output->effects;
+	if (!ctx || !settings.blur_enabled)
+		return;
+
+	client_t *c = tl->node->client;
+	if (c->state == STATE_FULLSCREEN)
+		return;
+
+	int n_rects = 0;
+	const pixman_box32_t *boxes = NULL;
+	if (!pixman_region32_empty(&tl->blur->blur_region))
+		boxes = pixman_region32_rectangles(&tl->blur->blur_region, &n_rects);
+
+	if (c->border_radius <= 0.0f) {
+		struct wlr_box r = get_animated_visible_rect(tl);
+		int lx = 0, ly = 0;
+		if (!wlr_scene_node_coords(&tl->scene_tree->node, &lx, &ly) || !ctx->blur_buf) {
+			blur_set_buffer_null(tl->blur);
+			return;
+		}
+		float src_scale_x = (float)ctx->blur_w / (float)output->width;
+		float src_scale_y = (float)ctx->blur_h / (float)output->height;
+		if (boxes) {
+			int sox = 0, soy = 0;
+			if (!view_get_surface_offset(tl, &sox, &soy)) {
+				blur_set_buffer_null(tl->blur);
+				return;
+			}
+			blur_set_node_count(tl->blur, tl->scene_tree, n_rects);
+			blur_set_buffer(tl->blur, ctx->blur_buf);
+			for (int i = 0; i < n_rects; i++) {
+				int bx = boxes[i].x1;
+				int by = boxes[i].y1;
+				int bw = boxes[i].x2 - bx;
+				int bh = boxes[i].y2 - by;
+				struct wlr_box blur_rect = {
+					lx + sox + bx,
+					ly + soy + by,
+					bw,
+					bh
+				};
+				struct wlr_fbox src;
+				int dw = 0, dh = 0;
+				struct wlr_scene_buffer *node = blur_get(tl->blur, i);
+				if (!node)
+					break;
+				if (!compute_src_box(output, &blur_rect, &src, &dw, &dh)) {
+					if (node->buffer)
+						wlr_scene_buffer_set_buffer(node, NULL);
+					continue;
+				}
+				src.x *= src_scale_x;
+				src.y *= src_scale_y;
+				src.width *= src_scale_x;
+				src.height *= src_scale_y;
+				scene_set_pos_guarded(&node->node,
+					sox + bx + (blur_rect.x < output->lx ? output->lx - blur_rect.x : 0),
+					soy + by + (blur_rect.y < output->ly ? output->ly - blur_rect.y : 0));
+				scene_set_source_box_guarded(node, &src);
+				scene_set_dest_size_guarded(node, dw, dh);
+			}
+			return;
+		}
+		struct wlr_fbox src;
+		int dw = 0, dh = 0;
+		if (!compute_src_box(output, &r, &src, &dw, &dh)) {
+			blur_set_buffer_null(tl->blur);
+			return;
+		}
+		int off_x = (r.x < output->lx) ? (output->lx - r.x) : 0;
+		int off_y = (r.y < output->ly) ? (output->ly - r.y) : 0;
+		src.x *= src_scale_x;
+		src.y *= src_scale_y;
+		src.width *= src_scale_x;
+		src.height *= src_scale_y;
+		blur_set_node_count(tl->blur, tl->scene_tree, 1);
+		struct wlr_scene_buffer *node = blur_get(tl->blur, 0);
+		if (!node || !src_box_fits(&src, ctx->blur_buf)) {
+			blur_set_buffer_null(tl->blur);
+			return;
+		}
+		blur_set_buffer(tl->blur, ctx->blur_buf);
+		scene_set_pos_guarded(&node->node, r.x - lx + off_x, r.y - ly + off_y);
+		scene_set_source_box_guarded(node, &src);
+		scene_set_dest_size_guarded(node, dw, dh);
+		return;
+	}
+
+	struct wlr_buffer *buf = tl->blur->blur_buf;
+	if (!buf) {
+		blur_set_buffer_null(tl->blur);
+		return;
+	}
+	update_masked_blur_window(tl, output, buf, boxes, n_rects);
 }
 
 static bool rebuild_live_blur_layers(output_t *output, be_effect_resource_t bg_tex,
@@ -1314,7 +1448,7 @@ static bool rebuild_live_acrylic(output_t *output, pixman_region32_t *damage,
 			float win_v = (float)(content_r.y - output->ly) / oh;
 			float win_sw = (float)content_r.width / ow;
 			float win_sh = (float)content_r.height / oh;
-			int bw_i = (c->state == STATE_FULLSCREEN) ? 0 : settings.border_width;
+			int bw_i = node_border_width(tl->node);
 			float inner_r = (c->border_radius > (float)bw_i) ? c->border_radius - (float)bw_i : 0.0f;
 
 			struct be_corner_mask_params params = {
@@ -1357,7 +1491,9 @@ static void push_acrylic_to_toplevels(output_t *output) {
 		if (tl->blur->acrylic_node->buffer != tl->blur->acrylic_buf)
 			wlr_scene_buffer_set_buffer(tl->blur->acrylic_node, tl->blur->acrylic_buf);
 
-		struct wlr_box r = get_animated_client_rect(tl);
+		client_t *c = tl->node->client;
+		bool masked = c && c->border_radius > 0.0f && c->state != STATE_FULLSCREEN;
+		struct wlr_box r = masked ? rounded_frame_rect(tl) : get_animated_client_rect(tl);
 
 		struct wlr_fbox src;
 		int dw, dh;
@@ -1367,9 +1503,16 @@ static void push_acrylic_to_toplevels(output_t *output) {
 			continue;
 		}
 
+		int tree_x = 0, tree_y = 0;
+		if (!wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y)) {
+			wlr_scene_buffer_set_buffer(tl->blur->acrylic_node, NULL);
+			continue;
+		}
+
 		int node_ox = (r.x < output->lx) ? (output->lx - r.x) : 0;
 		int node_oy = (r.y < output->ly) ? (output->ly - r.y) : 0;
-		scene_set_pos_guarded(&tl->blur->acrylic_node->node, node_ox, node_oy);
+		scene_set_pos_guarded(&tl->blur->acrylic_node->node, r.x - tree_x + node_ox,
+			r.y - tree_y + node_oy);
 		scene_set_source_box_guarded(tl->blur->acrylic_node, &src);
 		scene_set_dest_size_guarded(tl->blur->acrylic_node, dw, dh);
 	}
@@ -1413,22 +1556,97 @@ static bool rebuild_mica(output_t *output, be_effect_resource_t pre_captured_bg)
 	effects_backend->apply_mica_tint(&ctx->be_state, mica_blur, settings.mica_tint,
 		settings.mica_tint_strength, be_buffer_target_from_buffer(&mica_buf, 0));
 
+	ctx->mica_gen++;
+	if (ctx->mica_gen == 0)
+		ctx->mica_gen = 1;
 	ctx->mica_dirty = false;
 	return true;
 }
 
 static void push_mica_to_toplevels(output_t *output) {
-	struct wlr_buffer *buf = output->effects->mica_buf;
+	effects_output_t *ctx = output->effects;
+	struct wlr_buffer *buf = ctx->mica_buf;
 	if (!buf)
 		return;
+	int w = output->width, h = output->height;
 
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->blur || !tl->blur->mica_node || !tl->node)
+		if (!tl->blur || !tl->blur->mica_node || !tl->node || !tl->node->client)
 			continue;
 		output_t *m = tl->node->output;
 		if (!m || m != output)
 			continue;
+
+		client_t *c = tl->node->client;
+		if (c->border_radius > 0.0f && c->state != STATE_FULLSCREEN) {
+			struct be_corner_mask_params params;
+			build_blur_mask_params(tl, output, w, h, &params);
+			if (!tl->blur->mica_win_valid || tl->blur->mica_win_gen != ctx->mica_gen ||
+					memcmp(&tl->blur->mica_win_params, &params, sizeof(params)) != 0) {
+				if (tl->blur->mica_win_valid && (tl->blur->mica_win_params.out_w != params.out_w ||
+						tl->blur->mica_win_params.out_h != params.out_h)) {
+					effects_destroy_buffer(&tl->blur->mica_win_buf, tl->blur->mica_win_native);
+					tl->blur->mica_win_valid = false;
+				}
+				if (params.out_w <= 0 || params.out_h <= 0 || !ensure_output_buf(&tl->blur->mica_win_buf,
+						tl->blur->mica_win_native, params.out_w, params.out_h)) {
+					wlr_scene_buffer_set_buffer(tl->blur->mica_node, NULL);
+					continue;
+				}
+				be_buffer_t win = {
+					.native_handle = {tl->blur->mica_win_native[0], tl->blur->mica_win_native[1]},
+					.width = params.out_w,
+					.height = params.out_h,
+					.state = BE_RESOURCE_COLOR_ATTACHMENT,
+					.owned = false,
+				};
+				be_buffer_t src_buf = {
+					.native_handle = {ctx->mica_native[0], ctx->mica_native[1]},
+					.width = w,
+					.height = h,
+					.state = BE_RESOURCE_SHADER_READ,
+					.owned = false,
+					.generation = ctx->mica_gen,
+				};
+				effects_backend->apply_corner_mask(&ctx->be_state, be_buffer_target_from_buffer(&win, 0),
+					be_buffer_resource_from_buffer(&src_buf, BE_RESOURCE_SHADER_READ, ctx->mica_gen), &params);
+				tl->blur->mica_win_params = params;
+				tl->blur->mica_win_gen = ctx->mica_gen;
+				tl->blur->mica_win_valid = true;
+			}
+			struct wlr_box frame = rounded_frame_rect(tl);
+			int tree_x = 0, tree_y = 0;
+			if (!wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y)) {
+				wlr_scene_buffer_set_buffer(tl->blur->mica_node, NULL);
+				continue;
+			}
+			struct wlr_fbox src;
+			int dw = 0, dh = 0;
+			if (frame.width <= 0 || frame.height <= 0 || !compute_src_box(output, &frame, &src, &dw, &dh)) {
+				wlr_scene_buffer_set_buffer(tl->blur->mica_node, NULL);
+				continue;
+			}
+			int off_x = (frame.x < output->lx) ? (output->lx - frame.x) : 0;
+			int off_y = (frame.y < output->ly) ? (output->ly - frame.y) : 0;
+			src = (struct wlr_fbox){
+				off_x,
+				off_y,
+				dw,
+				dh
+			};
+			if (!src_box_fits(&src, tl->blur->mica_win_buf)) {
+				wlr_scene_buffer_set_buffer(tl->blur->mica_node, NULL);
+				continue;
+			}
+			if (tl->blur->mica_node->buffer != tl->blur->mica_win_buf)
+				wlr_scene_buffer_set_buffer(tl->blur->mica_node, tl->blur->mica_win_buf);
+			scene_set_pos_guarded(&tl->blur->mica_node->node, frame.x - tree_x + off_x,
+				frame.y - tree_y + off_y);
+			scene_set_source_box_guarded(tl->blur->mica_node, &src);
+			scene_set_dest_size_guarded(tl->blur->mica_node, dw, dh);
+			continue;
+		}
 
 		if (tl->blur->mica_node->buffer != buf)
 			wlr_scene_buffer_set_buffer(tl->blur->mica_node, buf);
@@ -1443,9 +1661,14 @@ static void push_mica_to_toplevels(output_t *output) {
 			continue;
 		}
 
+		int tree_x = 0, tree_y = 0;
+		if (!wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y)) {
+			wlr_scene_buffer_set_buffer(tl->blur->mica_node, NULL);
+			continue;
+		}
 		int node_ox = (r.x < output->lx) ? (output->lx - r.x) : 0;
 		int node_oy = (r.y < output->ly) ? (output->ly - r.y) : 0;
-		scene_set_pos_guarded(&tl->blur->mica_node->node, node_ox, node_oy);
+		scene_set_pos_guarded(&tl->blur->mica_node->node, r.x - tree_x + node_ox, r.y - tree_y + node_oy);
 		scene_set_source_box_guarded(tl->blur->mica_node, &src);
 		scene_set_dest_size_guarded(tl->blur->mica_node, dw, dh);
 	}
@@ -1597,10 +1820,7 @@ static bool blur_render_shadow(view_t *tl) {
 	if (c->state == STATE_FULLSCREEN)
 		return false;
 
-	struct wlr_box container_r = get_animated_client_rect(tl);
-	view_layout_t layout = {0};
-	view_resolve_layout(tl, container_r, tl->decoration_insets, &layout);
-	const struct wlr_box frame = layout.frame;
+	const struct wlr_box frame = rounded_frame_rect(tl);
 	if (frame.width <= 0 || frame.height <= 0)
 		return false;
 
@@ -1723,10 +1943,7 @@ static bool blur_render_glow(view_t *tl) {
 	if (settings.glow_range <= 0.0f)
 		return false;
 
-	struct wlr_box container_r = get_animated_client_rect(tl);
-	view_layout_t layout = {0};
-	view_resolve_layout(tl, container_r, tl->decoration_insets, &layout);
-	const struct wlr_box frame = layout.frame;
+	const struct wlr_box frame = rounded_frame_rect(tl);
 	if (frame.width <= 0 || frame.height <= 0)
 		return false;
 
@@ -1948,91 +2165,22 @@ static bool blur_render_border(view_t *tl, struct wlr_box content) {
 	return true;
 }
 
-void effects_dirty_corner_masks(output_t *output) {
+void effects_dirty_rounded(output_t *output) {
 	view_t *tl;
-	wl_list_for_each(tl, &server.views, link)
-		if (tl->rounded && tl->rounded->corner_mask_node && tl->node && tl->node->client &&
-			tl->node->client->border_radius > 0.0f && tl->node->client->state != STATE_FULLSCREEN &&
-			tl->node->output && tl->node->output == output)
-			tl->rounded->corner_mask_dirty = true;
-}
-
-static be_effect_resource_t capture_corner_mask_bg(output_t *output, effects_output_t *ctx,
-		view_t *tl) {
-	int w = output->width;
-	wlr_scene_output_set_position(ctx->capture_scene_output, output->lx, output->ly);
-
-	if (server.top_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.top_tree->node, false);
-	if (server.full_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.full_tree->node, false);
-	if (server.over_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.over_tree->node, false);
-	if (server.lock_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.lock_tree->node, false);
-
-	bool hidden = false;
-	if (tl->scene_tree && tl->scene_tree->node.enabled) {
-		wlr_scene_node_set_enabled(&tl->scene_tree->node, false);
-		hidden = true;
+	wl_list_for_each(tl, &server.views, link) {
+		if (!tl->rounded || !tl->node || !tl->node->client)
+			continue;
+		if (tl->node->output && tl->node->output == output) {
+			tl->rounded->round_dirty = true;
+			surface_rounded_damage_output(tl);
+		}
 	}
-
-	bool scrim_hidden = false;
-	struct dim_scrim_t *scrim = output->dim_node;
-	if (scrim != NULL && scrim->node->node.enabled && !dim_scrim_below_view(tl, output)) {
-		wlr_scene_node_set_enabled(&scrim->node->node, false);
-		scrim_hidden = true;
-	}
-
-	wlr_damage_ring_add_whole(&ctx->capture_scene_output->damage_ring);
-	struct wlr_output_state cap_state;
-	wlr_output_state_init(&cap_state);
-	wlr_output_state_set_enabled(&cap_state, true);
-	wlr_output_state_set_custom_mode(&cap_state, ctx->blur_w, ctx->blur_h, 0);
-	wlr_output_state_set_scale(&cap_state, (float)ctx->blur_w / (float)w);
-	struct wlr_scene_output_state_options opts = {
-		.swapchain = ctx->blur_swapchain
-	};
-	bool ok = wlr_scene_output_build_state(ctx->capture_scene_output, &cap_state, &opts);
-
-	if (scrim_hidden)
-		wlr_scene_node_set_enabled(&scrim->node->node, true);
-	if (hidden)
-		wlr_scene_node_set_enabled(&tl->scene_tree->node, true);
-	if (!server.top_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.top_tree->node, true);
-	if (!server.full_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.full_tree->node, true);
-	if (!server.over_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.over_tree->node, true);
-	if (!server.lock_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.lock_tree->node, true);
-
-	wlr_scene_output_set_position(ctx->capture_scene_output, -0x7fff, -0x7fff);
-
-	if (!ok || !cap_state.buffer) {
-		wlr_output_state_finish(&cap_state);
-		return (be_effect_resource_t){0};
-	}
-
-	be_effect_resource_t result = {0};
-	be_effect_resource_t dst = be_buffer_target_from_buffer(&ctx->be_state.capture, 0);
-	effects_backend->capture_readback(cap_state.buffer, &ctx->be_state, dst, 0, 0, ctx->blur_w,
-		ctx->blur_h, 0, 0, ctx->blur_w, ctx->blur_h, ctx->backdrop_gen + 1, &result);
-	wlr_output_state_finish(&cap_state);
-
-	if (result.valid) {
-		ctx->frame_capture = result;
-		ctx->backdrop_gen = ctx->frame_capture.generation;
-		ctx->shared_bg_valid = false;
-		ctx->combined_bg_valid = false;
-	}
-	return result;
 }
 
 // the box the rounded border, corner masks and material effects wrap, in output
 // coordinates
 static struct wlr_box rounded_frame_rect(view_t *tl) {
+	tl->decoration_insets = decoration_insets_for(tl);
 	struct wlr_box container_r = get_animated_client_rect(tl);
 	view_layout_t layout = {0};
 	view_resolve_layout(tl, container_r, tl->decoration_insets, &layout);
@@ -2057,143 +2205,523 @@ static struct wlr_box rounded_frame_rect(view_t *tl) {
 	};
 }
 
-static void corner_mask_node_offset(view_t *tl, output_t *output, struct wlr_box content_r,
-		int *node_ox, int *node_oy) {
-	struct wlr_box container_r = get_animated_client_rect(tl);
-	int visible_x = content_r.x < output->lx ? output->lx : content_r.x;
-	int visible_y = content_r.y < output->ly ? output->ly : content_r.y;
-	*node_ox = visible_x - container_r.x;
-	*node_oy = visible_y - container_r.y;
+static void rounded_commit_cb(struct wl_listener *listener, void *data) {
+	(void)data;
+	surface_rounded_t *r = wl_container_of(listener, r, round_commit);
+	r->round_dirty = true;
+	if (r->view)
+		surface_rounded_damage_output(r->view);
 }
 
-static bool rebuild_corner_masks(output_t *output) {
-	effects_output_t *ctx = output->effects;
-	int w = output->width, h = output->height;
-	bool any = false;
+static void rounded_raw_destroy_cb(struct wl_listener *listener, void *data) {
+	(void)data;
+	surface_rounded_t *r = wl_container_of(listener, r, round_raw_destroy);
+	wl_list_remove(&r->round_raw_destroy.link);
+	wl_list_init(&r->round_raw_destroy.link);
+	r->round_raw_destroy_registered = false;
+	if (r->round_raw_opaque_valid) {
+		pixman_region32_fini(&r->round_raw_opaque);
+		r->round_raw_opaque_valid = false;
+	}
+	r->round_raw_buf = NULL;
+	r->round_active = false;
+	r->round_dirty = true;
+	if (r->view)
+		surface_rounded_damage_output(r->view);
+}
 
+typedef struct {
+	struct wlr_surface *surface;
+	struct wlr_scene_buffer *found;
+} raw_buffer_search_t;
+
+static void find_raw_buffer_cb(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+	(void)x;
+	(void)y;
+	raw_buffer_search_t *search = data;
+	if (search->found || !buffer->buffer)
+		return;
+	struct wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(buffer);
+	if (scene_surface && scene_surface->surface == search->surface)
+		search->found = buffer;
+}
+
+static bool rounded_view_eligible(view_t *tl, output_t *output) {
+	if (!tl->rounded || !tl->node || !tl->node->client)
+		return false;
+	client_t *c = tl->node->client;
+	if (!c->flags.shown || c->flags.minimized)
+		return false;
+	if (!tl->node->output || tl->node->output != output)
+		return false;
+	if (c->border_radius <= 0.0f || c->state == STATE_FULLSCREEN)
+		return false;
+	return true;
+}
+
+static bool rounded_is_dirty(output_t *output) {
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->rounded || !tl->rounded->corner_mask_node || !tl->node || !tl->node->client)
-			continue;
-		if (!tl->node->client->flags.shown)
+		if (!tl->rounded || !tl->node || !tl->node->client)
 			continue;
 		if (!tl->node->output || tl->node->output != output)
 			continue;
+		if (rounded_view_eligible(tl, output))
+			return tl->rounded->round_dirty || !tl->rounded->round_active ||
+				!tl->rounded->round_params_valid;
+		if (tl->rounded->round_active || tl->rounded->round_raw_buf || tl->rounded->round_overlay)
+			return true;
+	}
+	return false;
+}
 
-		client_t *c = tl->node->client;
-		if (c->border_radius <= 0.0f || c->state == STATE_FULLSCREEN)
-			continue;
+typedef struct round_layer_scan {
+	surface_rounded_t *r;
+	view_t *tl;
+	int frame_x, frame_y;
+	int tree_x, tree_y;
+	float scale;
+	struct be_round_layer *layers;
+	size_t count, cap;
+} round_layer_scan_t;
 
-		struct wlr_box content_r = rounded_frame_rect(tl);
-		if (content_r.width <= 0 || content_r.height <= 0)
-			continue;
+static void round_affine_uv(const struct wlr_fbox *src, int bw, int bh, enum wl_output_transform tr,
+		float affine[8]) {
+	double W = bw > 0 ? (double)bw : 1.0;
+	double H = bh > 0 ? (double)bh : 1.0;
+	double u0 = src->x / W, v0 = src->y / H;
+	double uw = src->width / W, vh = src->height / H;
+	double ou = u0, ov = v0, xu = uw, xv = 0.0, yu = 0.0, yv = vh;
+	switch (tr) {
+	case WL_OUTPUT_TRANSFORM_NORMAL:
+		break;
+	case WL_OUTPUT_TRANSFORM_180:
+		ou = u0 + uw;
+		ov = v0 + vh;
+		xu = -uw;
+		yv = -vh;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED:
+		ou = u0 + uw;
+		xu = -uw;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_180:
+		ov = v0 + vh;
+		yv = -vh;
+		break;
+	case WL_OUTPUT_TRANSFORM_90:
+		ov = v0 + vh;
+		xu = 0.0;
+		xv = -vh;
+		yu = uw;
+		yv = 0.0;
+		break;
+	case WL_OUTPUT_TRANSFORM_270:
+		ou = u0 + uw;
+		xu = 0.0;
+		xv = vh;
+		yu = -uw;
+		yv = 0.0;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_90:
+		xu = 0.0;
+		xv = vh;
+		yu = uw;
+		yv = 0.0;
+		break;
+	case WL_OUTPUT_TRANSFORM_FLIPPED_270:
+		ou = u0 + uw;
+		ov = v0 + vh;
+		xu = 0.0;
+		xv = -vh;
+		yu = -uw;
+		yv = 0.0;
+		break;
+	default:
+		break;
+	}
+	affine[0] = (float)ou;
+	affine[1] = (float)ov;
+	affine[2] = (float)xu;
+	affine[3] = (float)xv;
+	affine[4] = (float)yu;
+	affine[5] = (float)yv;
+	affine[6] = 0.0f;
+	affine[7] = 0.0f;
+}
 
-		be_effect_resource_t src = capture_corner_mask_bg(output, ctx, tl);
-		if (!src.valid)
-			continue;
+static bool round_scan_add(round_layer_scan_t *s, const struct be_round_layer *layer) {
+	if (s->count == s->cap) {
+		size_t cap = s->cap ? s->cap * 2 : 8;
+		struct be_round_layer *layers = realloc(s->layers, cap *sizeof(*layers));
+		if (!layers)
+			return false;
+		s->layers = layers;
+		s->cap = cap;
+	}
+	s->layers[s->count++] = *layer;
+	return true;
+}
 
-		if (!ensure_output_buf(&tl->rounded->corner_mask_buf, tl->rounded->corner_mask_native, w, h))
-			continue;
+static void round_collect_layer_cb(struct wlr_scene_buffer *buffer, int sx, int sy, void *data) {
+	round_layer_scan_t *s = data;
+	if (!buffer || !buffer->buffer)
+		return;
+	surface_rounded_t *r = s->r;
+	if (r->round_has_saved_opacity && r->round_saved_opacity <= 0.0f)
+		return;
+	if (buffer != r->round_raw_buf) {
+		surface_round_hidden_t *hidden = surface_rounded_hidden_find(r, buffer);
+		if (!hidden)
+			hidden = surface_rounded_hide_buffer(r, buffer);
+		if (!hidden)
+			return;
+		if (buffer->opacity != 0.0f) {
+			hidden->saved_opacity = buffer->opacity;
+			wlr_scene_buffer_set_opacity(buffer, 0.0f);
+		}
+		if (hidden->saved_opacity <= 0.0f)
+			return;
+	}
 
-		float ow = (float)w, oh = (float)h;
-		int bw_i = (c->state == STATE_FULLSCREEN) ? 0 : node_border_width(tl->node);
-		float inner_r = (c->border_radius > (float)bw_i) ? c->border_radius - (float)bw_i : 0.0f;
+	struct wlr_texture *tex = NULL;
+	struct wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(buffer);
+	if (scene_surface && scene_surface->surface) {
+		surface_rounded_watch_surface(r, scene_surface->surface);
+		tex = wlr_surface_get_texture(scene_surface->surface);
+	}
+	if (!tex)
+		tex = buffer->WLR_PRIVATE.texture;
+	if (!tex && buffer->buffer) {
+		struct wlr_client_buffer *client_buffer = wlr_client_buffer_get(buffer->buffer);
+		if (client_buffer)
+			tex = client_buffer->texture;
+	}
+	if (!tex || tex->width <= 0 || tex->height <= 0)
+		return;
 
-		float win_u = (float)(content_r.x - output->lx) / ow;
-		float win_v = (float)(content_r.y - output->ly) / oh;
-		float win_sw = (float)content_r.width / ow;
-		float win_sh = (float)content_r.height / oh;
+	int bw = buffer->WLR_PRIVATE.buffer_width;
+	int bh = buffer->WLR_PRIVATE.buffer_height;
+	if (bw <= 0 && buffer->buffer)
+		bw = buffer->buffer->width;
+	if (bh <= 0 && buffer->buffer)
+		bh = buffer->buffer->height;
+	if (bw <= 0)
+		bw = tex->width;
+	if (bh <= 0)
+		bh = tex->height;
 
-		struct be_corner_mask_params params = {
-			.out_w = w,
-			.out_h = h,
-			.win_u = win_u,
-			.win_v = win_v,
-			.win_sw = win_sw,
-			.win_sh = win_sh,
-			.win_size_px_w = (float)content_r.width,
-			.win_size_px_h = (float)content_r.height,
-			.border_radius_px = inner_r,
-			.scale = output->wlr_output->scale,
-			.bg_sw = 1.0f,
-			.bg_sh = 1.0f,
-			.pre_blit = true,
+	struct wlr_fbox src = buffer->src_box;
+	if (wlr_fbox_empty(&src))
+		src = (struct wlr_fbox){
+			0,
+			0,
+			(double)bw,
+			(double)bh
 		};
+	struct wlr_fbox tbox = {0};
+	wlr_fbox_transform(&tbox, &src, buffer->transform, bw, bh);
+	double dw = buffer->dst_width > 0 ? buffer->dst_width : tbox.width;
+	double dh = buffer->dst_height > 0 ? buffer->dst_height : tbox.height;
+	if (dw <= 0.0 || dh <= 0.0)
+		return;
 
-		be_buffer_t cm_buf = {
-			.native_handle = {tl->rounded->corner_mask_native[0], tl->rounded->corner_mask_native[1]},
-			.width = w,
-			.height = h,
+	int gx = s->tree_x + sx;
+	int gy = s->tree_y + sy;
+	struct be_round_layer layer;
+	memset(&layer, 0, sizeof(layer));
+	layer.tex = tex;
+	layer.dst[0] = (float)(gx - s->frame_x) * s->scale;
+	layer.dst[1] = (float)(gy - s->frame_y) * s->scale;
+	layer.dst[2] = (float)dw * s->scale;
+	layer.dst[3] = (float)dh * s->scale;
+	round_affine_uv(&src, bw, bh, buffer->transform, layer.uv_affine);
+	layer.uv_affine[6] = 1.0f;
+	layer.solid = false;
+	round_scan_add(s, &layer);
+}
+
+static uint64_t round_params_hash(int buf_w, int buf_h, const struct be_round_params *p) {
+	uint64_t h = 1469598103934665603ULL;
+	const uint8_t *parts[] = {
+		(const uint8_t *) & buf_w,
+		(const uint8_t *)&buf_h,
+		(const uint8_t *)p->radii,
+		(const uint8_t *)&p->aa,
+	};
+	size_t lens[] = {
+		sizeof(buf_w),
+		sizeof(buf_h),
+		sizeof(p->radii),
+		sizeof(p->aa)
+	};
+	for (size_t i = 0; i < 4; i++) {
+		for (size_t j = 0; j < lens[i]; j++) {
+			h ^= parts[i][j];
+			h *= 1099511628211ULL;
+		}
+	}
+	for (int i = 0; i < p->layer_count; i++) {
+		const uint8_t *bytes = (const uint8_t *)&p->layers[i];
+		for (size_t j = 0; j < sizeof(p->layers[i]); j++) {
+			h ^= bytes[j];
+			h *= 1099511628211ULL;
+		}
+	}
+	return h;
+}
+
+static void process_rounded_view(output_t *output, view_t *tl) {
+	surface_rounded_t *r = tl->rounded;
+	if (!rounded_view_eligible(tl, output)) {
+		if (r->round_active || r->round_overlay || r->round_raw_buf)
+			surface_rounded_clear_buffers(tl);
+		r->round_dirty = false;
+		return;
+	}
+
+	struct wlr_surface *wlr_surface = view_wlr_surface(tl);
+	if (!wlr_surface) {
+		surface_rounded_clear_buffers(tl);
+		r->round_dirty = false;
+		return;
+	}
+
+	if (r->round_surface != wlr_surface || !r->round_commit_registered) {
+		if (r->round_commit_registered) {
+			wl_list_remove(&r->round_commit.link);
+			wl_list_init(&r->round_commit.link);
+		}
+		r->round_commit.notify = rounded_commit_cb;
+		wl_signal_add(&wlr_surface->events.commit, &r->round_commit);
+		r->round_commit_registered = true;
+		r->round_surface = wlr_surface;
+		r->round_dirty = true;
+	}
+
+	if (!r->round_deco_synced) {
+		r->round_deco_synced = true;
+		decoration_view_update(tl);
+	}
+
+	if ((!r->round_raw_buf || r->round_dirty) && tl->content_tree && tl->content_tree->node.enabled) {
+		raw_buffer_search_t search = {
+			.surface = wlr_surface,
+		};
+		wlr_scene_node_for_each_buffer(&tl->content_tree->node, find_raw_buffer_cb, &search);
+		struct wlr_scene_buffer *raw = search.found;
+		if (raw != r->round_raw_buf) {
+			if (r->round_raw_buf && r->round_raw_opaque_valid)
+				wlr_scene_buffer_set_opaque_region(r->round_raw_buf, &r->round_raw_opaque);
+			if (r->round_raw_opaque_valid) {
+				pixman_region32_fini(&r->round_raw_opaque);
+				r->round_raw_opaque_valid = false;
+			}
+			if (r->round_raw_destroy_registered) {
+				wl_list_remove(&r->round_raw_destroy.link);
+				wl_list_init(&r->round_raw_destroy.link);
+				r->round_raw_destroy_registered = false;
+			}
+			r->round_raw_buf = raw;
+			if (raw) {
+				r->round_raw_destroy.notify = rounded_raw_destroy_cb;
+				wl_signal_add(&raw->node.events.destroy, &r->round_raw_destroy);
+				r->round_raw_destroy_registered = true;
+			}
+		}
+	}
+
+	struct wlr_scene_buffer *raw = r->round_raw_buf;
+	if (!raw) {
+		surface_rounded_clear_buffers(tl);
+		r->round_dirty = false;
+		return;
+	}
+
+	if (!r->round_active && !r->round_has_saved_opacity && raw->node.enabled) {
+		r->round_saved_opacity = raw->opacity;
+		r->round_has_saved_opacity = true;
+	}
+	if (raw->opacity != 0.0f)
+		wlr_scene_buffer_set_opacity(raw, 0.0f);
+	if (!pixman_region32_empty(&raw->opaque_region)) {
+		if (r->round_raw_opaque_valid)
+			pixman_region32_fini(&r->round_raw_opaque);
+		pixman_region32_init(&r->round_raw_opaque);
+		pixman_region32_copy(&r->round_raw_opaque, &raw->opaque_region);
+		r->round_raw_opaque_valid = true;
+		pixman_region32_t empty_region;
+		pixman_region32_init(&empty_region);
+		wlr_scene_buffer_set_opaque_region(raw, &empty_region);
+		pixman_region32_fini(&empty_region);
+	}
+
+	struct wlr_texture *tex = wlr_surface_get_texture(wlr_surface);
+	if (!tex || tex->width <= 0 || tex->height <= 0)
+		return;
+
+	client_t *c = tl->node->client;
+	struct wlr_box frame = rounded_frame_rect(tl);
+	if (frame.width <= 0 || frame.height <= 0)
+		return;
+
+	int tree_x, tree_y;
+	if (!wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y))
+		return;
+
+	float scale = output->wlr_output->scale;
+	int buf_w = round_px((double)frame.width * scale);
+	int buf_h = round_px((double)frame.height * scale);
+	if (buf_w <= 0 || buf_h <= 0)
+		return;
+
+	int titlebar_h = 0;
+	float titlebar_color[4] = {0};
+	bool has_titlebar = decoration_titlebar_appearance(tl, &titlebar_h,
+		titlebar_color) && titlebar_h > 0;
+
+	float bw_i = (float)node_border_width(tl->node);
+	float inner_r = c->border_radius > bw_i ? c->border_radius - bw_i : 0.0f;
+	if (inner_r < 0.0f)
+		inner_r = 0.0f;
+	float r_px = inner_r * scale;
+	float max_r = 0.5f * (float)(buf_w < buf_h ? buf_w : buf_h);
+	if (r_px > max_r)
+		r_px = max_r;
+
+	round_layer_scan_t scan = {
+		.r = r,
+		.tl = tl,
+		.frame_x = frame.x,
+		.frame_y = frame.y,
+		.tree_x = tree_x,
+		.tree_y = tree_y,
+		.scale = scale,
+	};
+	if (has_titlebar) {
+		int tb_px = round_px((double)titlebar_h * scale);
+		if (tb_px > buf_h)
+			tb_px = buf_h;
+		if (tb_px > 0) {
+			struct be_round_layer layer;
+			memset(&layer, 0, sizeof(layer));
+			layer.solid = true;
+			layer.dst[0] = 0;
+			layer.dst[1] = 0;
+			layer.dst[2] = (float)buf_w;
+			layer.dst[3] = (float)tb_px;
+			layer.uv_affine[6] = 1.0f;
+			layer.solid_color[0] = titlebar_color[0] * titlebar_color[3];
+			layer.solid_color[1] = titlebar_color[1] * titlebar_color[3];
+			layer.solid_color[2] = titlebar_color[2] * titlebar_color[3];
+			layer.solid_color[3] = titlebar_color[3];
+			round_scan_add(&scan, &layer);
+		}
+	}
+	// only scan tree that is currently visible during a resize
+	if (tl->saved_surface_tree && tl->saved_surface_tree->node.enabled)
+		wlr_scene_node_for_each_buffer(&tl->saved_surface_tree->node, round_collect_layer_cb, &scan);
+	else if (tl->content_tree && tl->content_tree->node.enabled)
+		wlr_scene_node_for_each_buffer(&tl->content_tree->node, round_collect_layer_cb, &scan);
+	if (scan.count == 0) {
+		free(scan.layers);
+		if (r->round_overlay)
+			wlr_scene_node_set_enabled(&r->round_overlay->node, false);
+		r->round_dirty = false;
+		return;
+	}
+
+	struct be_round_params params = {0};
+	params.buf_w = buf_w;
+	params.buf_h = buf_h;
+	for (int i = 0; i < 4; i++)
+		params.radii[i] = r_px;
+	params.aa = scale > 1.0f ? scale : 1.0f;
+	params.layer_count = (int)scan.count;
+	params.layers = scan.layers;
+	uint64_t layer_hash = round_params_hash(buf_w, buf_h, &params);
+
+	bool buf_resized = buf_w != r->round_buf_w || buf_h != r->round_buf_h || !r->round_buf;
+	if (buf_resized) {
+		if (r->round_buf)
+			effects_destroy_buffer(&r->round_buf, r->round_native);
+		if (!ensure_output_buf(&r->round_buf, r->round_native, buf_w, buf_h)) {
+			r->round_buf_w = 0;
+			r->round_buf_h = 0;
+			free(scan.layers);
+			return;
+		}
+		r->round_buf_w = buf_w;
+		r->round_buf_h = buf_h;
+		r->round_params_valid = false;
+	}
+
+	bool content_changed = r->round_dirty || !r->round_params_valid || r->round_hash != layer_hash;
+	if (content_changed) {
+		be_buffer_t round_buf = {
+			.native_handle = {r->round_native[0], r->round_native[1]},
+			.width = buf_w,
+			.height = buf_h,
 			.state = BE_RESOURCE_COLOR_ATTACHMENT,
 			.owned = false,
 		};
-		be_effect_resource_t cm_target = be_buffer_target_from_buffer(&cm_buf, 0);
-		effects_backend->blit(src, cm_target, w, h, NULL, 0);
-		effects_backend->apply_corner_mask(&ctx->be_state, cm_target, src, &params);
-
-		tl->rounded->corner_mask_rect = content_r;
-		tl->rounded->corner_mask_dirty = false;
-		any = true;
+		be_effect_resource_t target = be_buffer_target_from_buffer(&round_buf, 0);
+		if (!effects_backend->apply_rounding(target, &params)) {
+			free(scan.layers);
+			r->round_dirty = false;
+			return;
+		}
+		r->round_hash = layer_hash;
+		r->round_params_valid = true;
+		r->round_dirty = false;
 	}
-	return any;
+	free(scan.layers);
+	r->round_active = true;
+
+	if (!r->round_overlay) {
+		r->round_overlay = wlr_scene_buffer_create(tl->scene_tree, NULL);
+		if (!r->round_overlay)
+			return;
+		wlr_scene_node_place_above(&r->round_overlay->node, &tl->content_tree->node);
+		if (tl->decoration_tree)
+			wlr_scene_node_place_below(&r->round_overlay->node, &tl->decoration_tree->node);
+		if (tl->border_tree)
+			wlr_scene_node_place_below(&r->round_overlay->node, &tl->border_tree->node);
+		r->round_overlay->point_accepts_input = scene_buffer_no_input;
+	}
+
+	if (tl->saved_surface_tree && tl->saved_surface_tree->node.enabled) {
+		wlr_scene_node_place_above(&r->round_overlay->node, &tl->saved_surface_tree->node);
+		if (tl->decoration_tree)
+			wlr_scene_node_place_below(&r->round_overlay->node, &tl->decoration_tree->node);
+		if (tl->border_tree)
+			wlr_scene_node_place_below(&r->round_overlay->node, &tl->border_tree->node);
+	}
+	if (r->round_overlay->buffer != r->round_buf)
+		wlr_scene_buffer_set_buffer(r->round_overlay, r->round_buf);
+	struct wlr_fbox src_box = {
+		0,
+		0,
+		(double)buf_w,
+		(double)buf_h,
+	};
+	wlr_scene_buffer_set_source_box(r->round_overlay, &src_box);
+	wlr_scene_buffer_set_dest_size(r->round_overlay, frame.width, frame.height);
+	wlr_scene_node_set_position(&r->round_overlay->node, frame.x - tree_x, frame.y - tree_y);
+	wlr_scene_node_set_enabled(&r->round_overlay->node, true);
+	float overlay_opacity = r->round_has_saved_opacity ? r->round_saved_opacity : 1.0f;
+	if (r->round_overlay->opacity != overlay_opacity)
+		wlr_scene_buffer_set_opacity(r->round_overlay, overlay_opacity);
 }
 
-static void push_corner_masks_to_toplevels(output_t *output, bool rebuilt) {
+static void process_rounded_surfaces(output_t *output) {
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->rounded || !tl->rounded->corner_mask_node || !tl->node || !tl->node->client)
+		if (!tl->rounded || !tl->node || !tl->node->client)
 			continue;
-		output_t *m = tl->node->output;
-		if (!m || m != output)
+		if (!tl->node->output || tl->node->output != output)
 			continue;
-
-		client_t *c = tl->node->client;
-		if (c->border_radius <= 0.0f || c->state == STATE_FULLSCREEN) {
-			wlr_scene_buffer_set_buffer(tl->rounded->corner_mask_node, NULL);
-			if (tl->rounded->corner_mask_node->node.enabled)
-				wlr_scene_node_set_enabled(&tl->rounded->corner_mask_node->node, false);
-			continue;
-		}
-		if (!tl->rounded->corner_mask_buf)
-			continue;
-
-		if (!rebuilt) {
-			struct wlr_box content_r = rounded_frame_rect(tl);
-			int node_ox, node_oy;
-			corner_mask_node_offset(tl, output, content_r, &node_ox, &node_oy);
-			if (tl->rounded->corner_mask_node->node.x != node_ox ||
-					tl->rounded->corner_mask_node->node.y != node_oy) {
-				tl->rounded->corner_mask_dirty = true;
-				continue;
-			}
-			if (!tl->rounded->corner_mask_node->node.enabled)
-				wlr_scene_node_set_enabled(&tl->rounded->corner_mask_node->node, true);
-			continue;
-		}
-
-		if (tl->rounded->corner_mask_dirty)
-			continue;
-
-		struct wlr_box content_r = rounded_frame_rect(tl);
-
-		struct wlr_fbox src;
-		int dw, dh;
-		if (!compute_src_box(output, &content_r, &src, &dw, &dh)) {
-			if (tl->rounded->corner_mask_node->node.enabled)
-				wlr_scene_node_set_enabled(&tl->rounded->corner_mask_node->node, false);
-			continue;
-		}
-
-		int node_ox, node_oy;
-		corner_mask_node_offset(tl, output, content_r, &node_ox, &node_oy);
-
-		if (!tl->rounded->corner_mask_node->node.enabled)
-			wlr_scene_node_set_enabled(&tl->rounded->corner_mask_node->node, true);
-		if (tl->rounded->corner_mask_node->buffer != tl->rounded->corner_mask_buf)
-			wlr_scene_buffer_set_buffer(tl->rounded->corner_mask_node, tl->rounded->corner_mask_buf);
-		scene_set_pos_guarded(&tl->rounded->corner_mask_node->node, node_ox, node_oy);
-		scene_set_source_box_guarded(tl->rounded->corner_mask_node, &src);
-		scene_set_dest_size_guarded(tl->rounded->corner_mask_node, dw, dh);
+		process_rounded_view(output, tl);
 	}
 }
 
@@ -2330,14 +2858,14 @@ void effects_evict_buffers(void) {
 			}
 			if (tl->blur->acrylic_buf && !visible)
 				effects_destroy_buffer(&tl->blur->acrylic_buf, tl->blur->acrylic_native);
+			if (tl->blur->mica_win_buf && !visible) {
+				effects_destroy_buffer(&tl->blur->mica_win_buf, tl->blur->mica_win_native);
+				tl->blur->mica_win_valid = false;
+			}
 		}
 
 		// only evict from hidden toplevels
 		if (tl->rounded) {
-			if (tl->rounded->corner_mask_buf && !visible) {
-				tl->rounded->corner_mask_dirty = true;
-				effects_destroy_buffer(&tl->rounded->corner_mask_buf, tl->rounded->corner_mask_native);
-			}
 			if (tl->rounded->border_shader_buf && !visible) {
 				if (tl->rounded->border_shader_node)
 					wlr_scene_buffer_set_buffer(tl->rounded->border_shader_node, NULL);
@@ -2412,23 +2940,6 @@ static bool effect_regions_damaged(output_t *output, struct wlr_scene_output *sc
 		}
 	}
 
-	// corner-mask windows show the sharp backdrop behind their corners
-	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->node || !tl->node->client || !tl->node->client->flags.shown)
-			continue;
-		if (!tl->node->output || tl->node->output != output)
-			continue;
-		if (!tl->rounded || !tl->rounded->corner_mask_node)
-			continue;
-		client_t *c = tl->node->client;
-		if (c->border_radius <= 0.0f || c->state == STATE_FULLSCREEN)
-			continue;
-		struct wlr_box r = get_animated_client_rect(tl);
-		r.x -= output->lx;
-		r.y -= output->ly;
-		pixman_region32_union_rect(region, region, r.x, r.y, r.width, r.height);
-	}
-
 	if (pixman_region32_empty(region))
 		return false;
 
@@ -2455,7 +2966,7 @@ static bool effects_pending_update(output_t *output) {
 			tl->glow->glow_dirty || tl->glow->glow_geometry_dirty ||
 			tl->glow->glow_state != view_border_state(tl)))
 			return true;
-		if (tl->rounded && tl->rounded->corner_mask_dirty)
+		if (tl->rounded && tl->rounded->round_dirty)
 			return true;
 	}
 	for (int i = 0; i < 4; i++) {
@@ -2542,40 +3053,10 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 		}
 	}
 
-	// when both window and layer blur are active, one capture with blur toplevels
-	// visible feeds both backdrops
-	bool unified = settings.blur_enabled && has_window_blur && has_layer_blur;
-
-	// check if corner masks need rendering
-	bool any_cm = false;
-	bool any_cm_dirty = false;
-	{
-		view_t *tl;
-		wl_list_for_each(tl, &server.views, link) {
-			if (tl->rounded && tl->rounded->corner_mask_node && tl->node && tl->node->client &&
-					tl->node->client->border_radius > 0.0f && tl->node->client->state != STATE_FULLSCREEN &&
-					tl->node->output && tl->node->output == output) {
-				any_cm = true;
-				if (tl->rounded->corner_mask_dirty)
-					any_cm_dirty = true;
-
-				if (!any_cm_dirty && tl->node->client->flags.shown) {
-					struct wlr_box mask_r = rounded_frame_rect(tl);
-					if (mask_r.width > 0 && mask_r.height > 0 && (mask_r.x != tl->rounded->corner_mask_rect.x ||
-							mask_r.y != tl->rounded->corner_mask_rect.y ||
-							mask_r.width != tl->rounded->corner_mask_rect.width ||
-							mask_r.height != tl->rounded->corner_mask_rect.height)) {
-						tl->rounded->corner_mask_dirty = true;
-						any_cm_dirty = true;
-					}
-				}
-			}
-		}
-	}
-
-	// layer blur and corner masks still need updating each frame during the slide.
+	const bool unified = settings.blur_enabled && has_window_blur && has_layer_blur;
+	const bool rounded_dirty = rounded_is_dirty(output);
 	if (workspace_switch && !workspace_warmup) {
-		if (!has_layer_blur && !any_cm)
+		if (!has_layer_blur && !rounded_dirty)
 			return;
 		goto layer_only_frame;
 	}
@@ -2597,10 +3078,14 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 	bool blur_stale = settings.blur_enabled && has_window_blur && (!ctx->blur_buf ||
 		!ctx->blur_native[0] || ctx->blur_gen != ctx->backdrop_gen);
 	bool effects_work = bg_damaged || mica_dirty || blur_stale;
-	if (!effects_work && !effects_border_pending(output) && !settings.screen_shader_enabled)
+	if (!effects_work && !effects_border_pending(output) && !settings.screen_shader_enabled &&
+		!rounded_dirty)
 		return;
 
+	if (rounded_dirty && effects_backend->flush_staging)
+		effects_backend->flush_staging();
 	effects_backend->frame_begin();
+	process_rounded_surfaces(output);
 
 	// only the border / screen shader needs the context this frame
 	if (!effects_work)
@@ -2728,9 +3213,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 		}
 	}
 
-	// apply mica before corner masks; rebuild whenever the backdrop changed
-	// (mica windows show the live desktop behind them, not a one-shot capture:
-	// they map after startup, when the one-shot capture was still empty/black)
+	// apply mica before corner masks, rebuild whenever backdrop changes
 	if (mica_dirty || (settings.mica_enabled && bg_damaged)) {
 		be_effect_resource_t mica_bg = shared_bg.valid ? shared_bg : capture_bg_to_tex1(output, ctx, true,
 			NULL, NULL);
@@ -2740,7 +3223,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 			ctx->mica_dirty = false;
 	}
 
-	// apply corner masks and blur if needed
+	// apply layer blur if needed
 	if (has_layer_blur) {
 		if (unified) {
 			be_effect_resource_t layer_bg = capture_bg_combined(output, ctx);
@@ -2749,40 +3232,15 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 			else if (settings.blur_enabled)
 				rebuild_live_blur_layers(output, (be_effect_resource_t){0}, &scene_output->damage_ring.current);
 			push_blur_to_layers(output, ctx->layer_blur_buf);
-			if (any_cm_dirty)
-				rebuild_corner_masks(output);
-			push_corner_masks_to_toplevels(output, any_cm_dirty);
-			goto cm_done;
-		}
-		bool any_layer_needs_blur = settings.blur_enabled && layer_blur_needs_rebuild(output,
-			&scene_output->damage_ring.current);
-
-		if (any_layer_needs_blur && any_cm) {
-			be_effect_resource_t bg_tex = capture_bg_combined(output, ctx);
-			if (bg_tex.valid && settings.blur_enabled) {
-				rebuild_live_blur_layers(output, bg_tex, &scene_output->damage_ring.current);
-				push_blur_to_layers(output, ctx->layer_blur_buf);
-			} else if (settings.blur_enabled) {
+		} else {
+			bool any_layer_needs_blur = settings.blur_enabled && layer_blur_needs_rebuild(output,
+				&scene_output->damage_ring.current);
+			if (any_layer_needs_blur) {
 				rebuild_live_blur_layers(output, (be_effect_resource_t){0}, &scene_output->damage_ring.current);
 				push_blur_to_layers(output, ctx->layer_blur_buf);
 			}
-			if (any_cm_dirty)
-				rebuild_corner_masks(output);
-			push_corner_masks_to_toplevels(output, any_cm_dirty);
-		} else if (any_layer_needs_blur) {
-			rebuild_live_blur_layers(output, (be_effect_resource_t){0}, &scene_output->damage_ring.current);
-			push_blur_to_layers(output, ctx->layer_blur_buf);
-		} else if (any_cm) {
-			if (any_cm_dirty)
-				rebuild_corner_masks(output);
-			push_corner_masks_to_toplevels(output, any_cm_dirty);
 		}
-	} else if (any_cm) {
-		if (any_cm_dirty)
-			rebuild_corner_masks(output);
-		push_corner_masks_to_toplevels(output, any_cm_dirty);
 	}
-cm_done:
 
 	if (settings.mica_enabled && ctx->mica_buf)
 		push_mica_to_toplevels(output);
@@ -2805,7 +3263,6 @@ after_capture:
 			bool has_gradient = (tl->rounded->gradient_count >= 2);
 			if (c->border_radius <= 0.0f && !has_gradient) {
 				tl->rounded->border_dirty = false;
-				tl->rounded->corner_mask_dirty = false;
 				continue;
 			}
 
@@ -2814,7 +3271,6 @@ after_capture:
 				if (tl->rounded->border_shader_node)
 					wlr_scene_node_set_enabled(&tl->rounded->border_shader_node->node, false);
 				tl->rounded->border_dirty = false;
-				tl->rounded->corner_mask_dirty = false;
 				continue;
 			}
 
@@ -2837,7 +3293,6 @@ after_capture:
 
 			blur_render_border(tl, content);
 			tl->rounded->border_dirty = false;
-			tl->rounded->corner_mask_dirty = false;
 		}
 	}
 
@@ -2863,33 +3318,18 @@ layer_only_frame:
 			effects_output_resize(ctx, output->width, output->height, output);
 	}
 
+	if (rounded_dirty && effects_backend->flush_staging)
+		effects_backend->flush_staging();
 	effects_backend->frame_begin();
+	process_rounded_surfaces(output);
 
-	// apply corner masks and layer blur if needed
 	if (has_layer_blur) {
 		bool any_layer_needs_blur = settings.blur_enabled && layer_blur_needs_rebuild(output,
 			&scene_output->damage_ring.current);
-
-		if (any_layer_needs_blur && any_cm) {
-			be_effect_resource_t bg_tex = capture_bg_combined(output, ctx);
-			if (bg_tex.valid && settings.blur_enabled) {
-				rebuild_live_blur_layers(output, bg_tex, &scene_output->damage_ring.current);
-				push_blur_to_layers(output, ctx->layer_blur_buf);
-			} else if (settings.blur_enabled) {
-				rebuild_live_blur_layers(output, (be_effect_resource_t){0}, &scene_output->damage_ring.current);
-				push_blur_to_layers(output, ctx->layer_blur_buf);
-			}
-			goto cm_bg_tex_lo_cap;
-		} else if (any_layer_needs_blur) {
+		if (any_layer_needs_blur) {
 			rebuild_live_blur_layers(output, (be_effect_resource_t){0}, &scene_output->damage_ring.current);
 			push_blur_to_layers(output, ctx->layer_blur_buf);
-		} else if (any_cm)
-			goto cm_bg_tex_lo_cap;
-	} else if (any_cm) {
-	cm_bg_tex_lo_cap:
-		if (any_cm_dirty)
-			rebuild_corner_masks(output);
-		push_corner_masks_to_toplevels(output, any_cm_dirty);
+		}
 	}
 
 	effects_backend->frame_end();

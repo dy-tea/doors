@@ -298,27 +298,18 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 		(instruction->previous_tiled_rectangle.width > 0 &&
 		(instruction->previous_tiled_rectangle.width != rect->width ||
 		instruction->previous_tiled_rectangle.height != rect->height))))
-		effects_dirty_corner_masks(node->output);
+		effects_dirty_rounded(node->output);
 
-	bool snapshot_resize = false;
 	if (!interactive && node->client->view && instruction->previous_tiled_rectangle.width > 0 &&
 			instruction->previous_tiled_rectangle.height > 0 &&
 			(instruction->previous_tiled_rectangle.width != rect->width ||
 			instruction->previous_tiled_rectangle.height != rect->height)) {
-		snapshot_resize = animation_start_resize(node->client->view, instruction->previous_tiled_rectangle,
-			*rect);
-		wlr_log(WLR_DEBUG, "Started resize animation for node %u: from=(%dx%d) to=(%dx%d) active=%d",
-			node->id, instruction->previous_tiled_rectangle.width,
-			instruction->previous_tiled_rectangle.height, rect->width, rect->height, snapshot_resize);
+		animation_start_resize(node->client->view, instruction->previous_tiled_rectangle, *rect);
 	}
 
-	const bool resizing = snapshot_resize || animation_is_resizing(node);
-	const bool shrinking = instruction->previous_tiled_rectangle.width > 0 &&
-		instruction->previous_tiled_rectangle.height > 0 &&
-		rect->width <= instruction->previous_tiled_rectangle.width &&
-		rect->height <= instruction->previous_tiled_rectangle.height;
+	const bool resizing = animation_is_resizing(node);
 
-	if (node->client->view && node->client->view->saved_surface_tree && !(resizing && shrinking)) {
+	if (node->client->view && node->client->view->saved_surface_tree && !resizing) {
 		view_remove_saved_buffer(node->client->view);
 		wlr_log(WLR_DEBUG, "Removed saved buffer for node %u", node->id);
 	}
@@ -374,7 +365,7 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 							const int pfh = (int)((double)new_fh * scale + 0.5);
 							if (rounded->border_shader_buf_w != pfw || rounded->border_shader_buf_h != pfh) {
 								rounded->border_dirty = true;
-								rounded->corner_mask_dirty = true;
+								rounded->round_dirty = true;
 							}
 							wlr_scene_buffer_set_dest_size(rounded->border_shader_node, new_fw, new_fh);
 						}

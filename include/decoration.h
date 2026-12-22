@@ -81,6 +81,7 @@ const decoration_impl_t *decoration_active(void);
 // per-view lifecycle
 void decoration_view_sync(view_t *view);
 void decoration_view_update(const view_t *view);
+bool decoration_titlebar_appearance(const view_t *view, int *height, float color[4]);
 void decoration_arrange(view_t *view, struct wlr_box frame);
 void decoration_update_all(void);
 void decoration_reflow_all(void);

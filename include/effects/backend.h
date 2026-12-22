@@ -6,6 +6,7 @@
 #include <wlr/types/wlr_buffer.h>
 struct wlr_renderer;
 struct wlr_allocator;
+struct wlr_texture;
 struct wlr_scene;
 struct wlr_scene_output;
 struct wlr_output_state;
@@ -132,6 +133,22 @@ struct be_corner_mask_params {
 	bool pre_blit;
 };
 
+struct be_round_layer {
+	struct wlr_texture *tex;
+	float dst[4];
+	float uv_affine[8];
+	float solid_color[4];
+	bool solid;
+};
+
+struct be_round_params {
+	int buf_w, buf_h;
+	float radii[4];
+	float aa;
+	int layer_count;
+	const struct be_round_layer *layers;
+};
+
 struct be_acrylic_params {
 	float tint[4];
 	float tint_strength;
@@ -172,6 +189,7 @@ typedef struct effects_backend_t {
 
 	void (*frame_begin)(void);
 	void (*frame_end)(void);
+	void (*flush_staging)(void);
 
 	bool (*blit)(be_effect_resource_t src, be_effect_resource_t dst, int w, int h,
 		const pixman_box32_t *scissor, int n_scissor);
@@ -194,6 +212,8 @@ typedef struct effects_backend_t {
 
 	bool (*apply_corner_mask)(be_output_state_t *state, be_effect_resource_t dst,
 		be_effect_resource_t bg, struct be_corner_mask_params *p);
+
+	bool (*apply_rounding)(be_effect_resource_t dst, struct be_round_params *p);
 
 	bool (*apply_screen_shader)(be_effect_resource_t src, be_effect_resource_t dst, int w, int h,
 		struct be_screen_shader_params *p);

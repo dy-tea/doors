@@ -190,7 +190,7 @@ static void apply_float_rect(node_t *n, struct wlr_box r) {
 	r = float_frame_apply_limits(n, r);
 	const struct wlr_scene_tree *st = client_get_scene_tree(c);
 	if (st != NULL && (st->node.x != r.x || st->node.y != r.y))
-		effects_dirty_corner_masks(n->output);
+		effects_dirty_rounded(n->output);
 
 	c->floating_rectangle = r;
 	c->arranged_rectangle = r;
@@ -230,12 +230,7 @@ void float_node_set_rect(node_t *n, struct wlr_box r) {
 		return;
 	}
 
-	struct wlr_scene_tree *scene_tree = client_get_scene_tree(n->client);
 	apply_float_rect(n, r);
-	if (scene_tree != NULL)
-		wlr_scene_node_set_position(&scene_tree->node, r.x, r.y);
-	if (n->client->view != NULL)
-		view_center_and_clip_surface(n->client->view);
 
 	transaction_commit_dirty();
 }

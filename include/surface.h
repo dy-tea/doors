@@ -39,6 +39,11 @@ typedef struct surface_blur_t {
 	uint64_t blur_native[2];
 	struct wlr_buffer *acrylic_buf;
 	uint64_t acrylic_native[2];
+	struct wlr_buffer *mica_win_buf;
+	uint64_t mica_win_native[2];
+	bool mica_win_valid;
+	uint32_t mica_win_gen;
+	struct be_corner_mask_params mica_win_params;
 	pixman_region32_t blur_region;
 	bool blur_region_dirty, blur_mask_valid;
 	struct be_corner_mask_params blur_mask_params;
@@ -76,7 +81,11 @@ static inline void blur_destroy_nodes(surface_blur_t *b) {
 void surface_blur_region_clip(pixman_region32_t *dst, const pixman_region32_t *region, int surface_w,
 	int surface_h);
 
-typedef struct surface_rounded_t {
+typedef struct surface_rounded_t surface_rounded_t;
+typedef struct surface_round_watch surface_round_watch_t;
+typedef struct surface_round_hidden surface_round_hidden_t;
+
+struct surface_rounded_t {
 	struct wlr_scene_buffer *border_shader_node;
 	struct wlr_buffer *border_shader_buf;
 	uint64_t border_shader_native[2];
@@ -85,7 +94,7 @@ typedef struct surface_rounded_t {
 	int border_shader_origin_x;
 	int border_shader_origin_y;
 	bool border_dirty;
-	bool corner_mask_dirty;
+	bool round_dirty;
 	float border_color[4];
 
 	float gradient_colors[BORDER_GRADIENT_MAX_STOPS * 4];
@@ -96,16 +105,51 @@ typedef struct surface_rounded_t {
 	float gradient2_angle;
 	float gradient_lerp;
 
-	struct wlr_scene_buffer *corner_mask_node;
-	struct wlr_buffer *corner_mask_buf;
-	uint64_t corner_mask_native[2];
-	struct wlr_box corner_mask_rect;
+	view_t *view;
+	struct wlr_surface *round_surface;
+	struct wlr_scene_buffer *round_overlay;
+	struct wlr_buffer *round_buf;
+	uint64_t round_native[2];
+	int round_buf_w, round_buf_h;
+	struct wlr_scene_buffer *round_raw_buf;
+	struct wl_listener round_commit;
+	struct wl_listener round_raw_destroy;
+	bool round_commit_registered;
+	bool round_raw_destroy_registered;
+	float round_saved_opacity;
+	bool round_has_saved_opacity;
+	pixman_region32_t round_raw_opaque;
+	bool round_raw_opaque_valid;
+	bool round_active;
+	bool round_deco_synced;
+	bool round_params_valid;
+	uint64_t round_hash;
+	struct wl_list round_watches;
+	struct wl_list round_hidden;
+	bool round_lists_init;
 	float cached_radius;
 
 	struct be_border_params cached_border_params;
 	struct wlr_buffer *cached_border_buf;
 	bool border_cache_valid;
-} surface_rounded_t;
+};
+
+struct surface_round_watch {
+	struct wl_list link;
+	surface_rounded_t *rounded;
+	struct wlr_surface *surface;
+	struct wl_listener commit;
+	struct wl_listener new_subsurface;
+	struct wl_listener destroy;
+};
+
+struct surface_round_hidden {
+	struct wl_list link;
+	surface_rounded_t *rounded;
+	struct wlr_scene_buffer *buffer;
+	float saved_opacity;
+	struct wl_listener destroy;
+};
 
 typedef struct surface_shadow_t {
 	struct wlr_scene_buffer *shadow_node;
@@ -153,3 +197,11 @@ void surface_client_set_glow(struct client_t *client, bool enabled);
 void surface_set_opacity(struct wlr_scene_node *node, float opacity);
 void rounded_mark_border_size(struct surface_rounded_t *rounded, int content_w, int content_h,
 	int border_w, float scale);
+void surface_rounded_clear_buffers(view_t *view);
+void surface_rounded_fini(surface_rounded_t *rounded);
+void surface_rounded_damage_output(view_t *view);
+void surface_rounded_watch_surface(surface_rounded_t *rounded, struct wlr_surface *surface);
+surface_round_hidden_t *surface_rounded_hidden_find(surface_rounded_t *rounded,
+	struct wlr_scene_buffer *buffer);
+surface_round_hidden_t *surface_rounded_hide_buffer(surface_rounded_t *rounded,
+	struct wlr_scene_buffer *buffer);
