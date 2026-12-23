@@ -1810,8 +1810,8 @@ static bool scroller_resize_edges(const desktop_t *d, const node_t *n, uint32_t 
 	return true;
 }
 
-static bool scroller_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n, const uint32_t edges,
-		double *initial) {
+static bool scroller_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n,
+		const uint32_t edges) {
 	(void)m;
 	if (d == NULL || n == NULL || n->client == NULL)
 		return false;
@@ -1829,16 +1829,12 @@ static bool scroller_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n, 
 		s->drag_col--;
 	if (s->drag_col < 0 || s->drag_col >= s->column_count) {
 		s->drag_col = -1;
-		if (initial != NULL)
-			*initial = 0.0;
 		return true;
 	}
 
 	const double area_w = MAX(1.0, (double)s->working_area.width);
 	const double gap = s->gap > 0.0 ? s->gap : 0.0;
 	s->drag_initial_width = resolve_size(s->columns[s->drag_col].width, gap, area_w);
-	if (initial != NULL)
-		*initial = s->drag_initial_width;
 	return true;
 }
 

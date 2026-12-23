@@ -344,23 +344,26 @@ static void resize_release_view(view_t *view) {
 	view_remove_saved_buffer(view);
 }
 
+static void animation_entry_cancel(animation_entry_t *entry) {
+	if (entry->node != NULL && entry->node->client && entry->scene_tree)
+		surface_set_opacity(&entry->scene_tree->node, entry->node->client->opacity);
+	else if (entry->from_opacity != entry->to_opacity && entry->scene_tree)
+		surface_set_opacity(&entry->scene_tree->node, entry->to_opacity);
+
+	if (entry->kind == ANIM_KIND_RESIZE)
+		resize_release_view(entry->view);
+
+	wl_list_remove(&entry->link);
+	free(entry);
+}
+
 void animation_cancel_node(const node_t *node) {
 	animation_entry_t *entry = find_animation(node);
 	if (!entry)
 		return;
 
 	wlr_log(WLR_DEBUG, "Cancel node %u entry=%p", node ? node->id : 0, (void *)entry);
-
-	if (entry->kind == ANIM_KIND_RESIZE)
-		resize_release_view(entry->view);
-
-	if (entry->node != NULL && entry->node->client && entry->scene_tree)
-		surface_set_opacity(&entry->scene_tree->node, entry->node->client->opacity);
-	else if (entry->from_opacity != entry->to_opacity && entry->scene_tree)
-		surface_set_opacity(&entry->scene_tree->node, entry->to_opacity);
-
-	wl_list_remove(&entry->link);
-	free(entry);
+	animation_entry_cancel(entry);
 }
 
 void animation_cancel_view(view_t *view) {
@@ -375,17 +378,7 @@ void animation_cancel_view(view_t *view) {
 
 		wlr_log(WLR_DEBUG, "Cancel toplevel entry=%p node=%u", (void *)entry,
 			entry->node ? entry->node->id : 0);
-
-		if (entry->kind == ANIM_KIND_RESIZE)
-			resize_release_view(entry->view);
-
-		if (entry->node != NULL && entry->node->client && entry->scene_tree)
-			surface_set_opacity(&entry->scene_tree->node, entry->node->client->opacity);
-		else if (entry->from_opacity != entry->to_opacity && entry->scene_tree)
-			surface_set_opacity(&entry->scene_tree->node, entry->to_opacity);
-
-		wl_list_remove(&entry->link);
-		free(entry);
+		animation_entry_cancel(entry);
 	}
 }
 
@@ -721,11 +714,7 @@ bool animation_start_resize(view_t *view, struct wlr_box from, struct wlr_box to
 		return false;
 
 	// skip trivially small size changes
-	int max_change = from.width > to.width ? from.width - to.width : to.width - from.width;
-	int h_change = from.height > to.height ? from.height - to.height : to.height - from.height;
-	if (max_change < h_change)
-		max_change = h_change;
-	if (max_change < 10)
+	if (abs(to.width - from.width) < 10 && abs(to.height - from.height) < 10)
 		return false;
 
 	if (node_has_fade(view->node)) {

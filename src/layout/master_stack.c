@@ -939,7 +939,7 @@ static bool master_stack_resize_edges(const desktop_t *d, const node_t *n, uint3
 }
 
 static bool master_stack_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n,
-		const uint32_t edges, double *initial) {
+		const uint32_t edges) {
 	if (d == NULL || n == NULL || n->client == NULL || !IS_TILED(n->client) || edges == 0)
 		return false;
 
@@ -979,9 +979,6 @@ static bool master_stack_pointer_resize_begin(output_t *m, desktop_t *d, node_t 
 	s->drag_initial_ratio = ms_ratio(d);
 	s->drag_extent = extent;
 	s->drag_sign = sign;
-
-	if (initial != NULL)
-		*initial = s->drag_initial_ratio;
 	return true;
 }
 

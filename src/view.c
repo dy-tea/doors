@@ -843,9 +843,9 @@ void view_center_and_clip_surface(view_t *view) {
 
 	wlr_scene_node_set_position(&view->content_tree->node, x, y);
 
-	// when a tiled or floating surface is smaller than its container, the
-	// border wraps the actual surface instead of the full allocated space
-	if ((tiled || floating) && view->border_tree) {
+	// when surface is smaller than its container, its border wraps the
+	// the smaller size
+	if (view->border_tree) {
 		if (bw > 0) {
 			update_borders(view->border_tree, view->border_rects, border_size, (unsigned int)bw,
 				border_offset.x, border_offset.y);

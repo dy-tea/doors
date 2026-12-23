@@ -41,6 +41,14 @@ typedef enum {
 
 struct ime_relay_t;
 
+// one axis of a tiled pointer resize
+typedef struct {
+	node_t *parent; // split node whose ratio moves
+	double initial_ratio;
+	double extent;
+	int fence;
+} tiled_resize_axis_t;
+
 typedef struct server_t {
 	struct wl_display *wl_display;
 	struct wlr_backend *backend;
@@ -212,11 +220,7 @@ typedef struct server_t {
 	// tiled resize state
 	struct {
 		node_t *node;
-		node_t *parent_vertical;
-		node_t *parent_horizontal;
-		double initial_ratio_v, initial_ratio_h;
-		double initial_width, initial_height;
-		int fence_v, fence_h;
+		tiled_resize_axis_t x, y;
 	} tiled_resize;
 
 	// tiling drag state

@@ -26,6 +26,7 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <wayland-server-core.h>
 #include <wayland-util.h>
@@ -64,28 +65,24 @@ static uint32_t get_time_ms(void) {
 	return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
 }
 
+static void tiled_resize_clear(void) {
+	memset(&server.tiled_resize, 0, sizeof(server.tiled_resize));
+}
+
 static void reset_cursor_mode(void) {
 	if (server.cursor_mode == CURSOR_RESIZE && server.grabbed_view != NULL)
 		view_drag_resize_release(server.grabbed_view);
 
-	if (server.tiled_resize.node) {
-		const node_t *node = server.tiled_resize.node;
-		output_t *m = node->output;
-		desktop_t *d = node->desktop;
+	const node_t *resized = server.tiled_resize.node;
+	output_t *m = resized ? resized->output : NULL;
+	desktop_t *d = resized ? resized->desktop : NULL;
 
-		server.tiled_resize.node = NULL;
-		server.tiled_resize.parent_vertical = NULL;
-		server.tiled_resize.parent_horizontal = NULL;
-
-		if (m && d)
-			arrange(m, d, true);
-	}
+	tiled_resize_clear();
+	if (m && d)
+		arrange(m, d, true);
 
 	server.cursor_mode = CURSOR_PASSTHROUGH;
 	server.grabbed_view = NULL;
-	server.tiled_resize.node = NULL;
-	server.tiled_resize.parent_vertical = NULL;
-	server.tiled_resize.parent_horizontal = NULL;
 }
 
 void *desktop_type_at(const double lx, const double ly, struct wlr_surface **surface, double *sx,
@@ -120,24 +117,21 @@ void *desktop_type_at(const double lx, const double ly, struct wlr_surface **sur
 	return tree->node.data;
 }
 
-static node_t *find_vertical_ancestor(node_t *node) {
+static node_t *find_split_ancestor(node_t *node, const split_type_t split_type) {
 	if (!node || !node->parent)
 		return NULL;
 	node_t *p = node->parent;
-	while (p && p->split_type != TYPE_VERTICAL)
+	while (p && p->split_type != split_type)
 		p = p->parent;
 	return p;
 }
 
-static node_t *find_horizontal_ancestor(node_t *node) {
-	if (!node || !node->parent)
-		return NULL;
-	node_t *p = node->parent;
-
-	while (p && p->split_type != TYPE_HORIZONTAL)
-		p = p->parent;
-
-	return p;
+// child of `ancestor` that contains `node`, or NULL when it is not below it
+static node_t *split_child(node_t *node, const node_t *ancestor) {
+	node_t *child = node;
+	while (child && child->parent != ancestor)
+		child = child->parent;
+	return child;
 }
 
 static void tiled_ratio_bounds(const node_t *parent, const double total, double *lo, double *hi) {
@@ -186,26 +180,28 @@ static double tiled_clamp_ratio(const node_t *parent, const double total, double
 	return ratio;
 }
 
-static void tiled_begin_axis(const node_t *parent, const node_t *node, double *ratio, double *extent,
-		int *fence) {
-	if (parent == NULL) {
-		*extent = 1.0;
-		*ratio = 0.5;
-		*fence = 0;
-		return;
-	}
+static tiled_resize_axis_t tiled_begin_axis(node_t *parent, const node_t *node) {
+	tiled_resize_axis_t axis = {
+		.initial_ratio = 0.5,
+		.extent = 1.0,
+	};
+	if (parent == NULL)
+		return axis;
 
 	const bool horiz = parent->split_type == TYPE_HORIZONTAL;
 	const output_t *m = node != NULL ? node->output : NULL;
 
-	*extent = horiz ? (double)parent->rectangle.height : (double)parent->rectangle.width;
-	if (*extent <= 0.0 && m != NULL)
-		*extent = horiz ? (double)m->usable_area.height : (double)m->usable_area.width;
-	if (*extent <= 0.0)
-		*extent = 1.0;
+	double extent = horiz ? (double)parent->rectangle.height : (double)parent->rectangle.width;
+	if (extent <= 0.0 && m != NULL)
+		extent = horiz ? (double)m->usable_area.height : (double)m->usable_area.width;
+	if (extent <= 0.0)
+		extent = 1.0;
 
-	*ratio = tiled_clamp_ratio(parent, *extent, parent->split_ratio);
-	*fence = (int)(*ratio **extent);
+	axis.parent = parent;
+	axis.initial_ratio = tiled_clamp_ratio(parent, extent, parent->split_ratio);
+	axis.extent = extent;
+	axis.fence = (int)(axis.initial_ratio * extent);
+	return axis;
 }
 
 static uint32_t get_tiled_resizable_edges(node_t *node) {
@@ -214,46 +210,33 @@ static uint32_t get_tiled_resizable_edges(node_t *node) {
 	if (!node || !node->parent)
 		return 0;
 
-	const node_t *v_ancestor = find_vertical_ancestor(node);
+	node_t *v_ancestor = find_split_ancestor(node, TYPE_VERTICAL);
 	if (v_ancestor) {
-		node_t *child = node;
-		while (child && child->parent != v_ancestor)
-			child = child->parent;
-
-		if (child == v_ancestor->first_child)
-			edges |= WLR_EDGE_RIGHT;
-		else
-			edges |= WLR_EDGE_LEFT;
+		node_t *child = split_child(node, v_ancestor);
+		edges |= child == v_ancestor->first_child ? WLR_EDGE_RIGHT : WLR_EDGE_LEFT;
 	}
 
-	const node_t *h_ancestor = find_horizontal_ancestor(node);
+	node_t *h_ancestor = find_split_ancestor(node, TYPE_HORIZONTAL);
 	if (h_ancestor) {
-		node_t *child = node;
-		while (child && child->parent != h_ancestor)
-			child = child->parent;
-
-		if (child == h_ancestor->first_child)
-			edges |= WLR_EDGE_BOTTOM;
-		else
-			edges |= WLR_EDGE_TOP;
+		node_t *child = split_child(node, h_ancestor);
+		edges |= child == h_ancestor->first_child ? WLR_EDGE_BOTTOM : WLR_EDGE_TOP;
 	}
 
 	return edges;
 }
 
-// move fence of `parent` to ratio, return true if any movement happened
-static bool tiled_move_split(node_t *parent, const double initial_ratio, const double total,
-		const double delta, int *fence_out) {
-	if (parent == NULL || total <= 0.0)
+// move fence of one axis, return true if it moved
+static bool tiled_move_split(node_t *parent, const double initial_ratio, const double extent,
+		const double delta, int *fence) {
+	if (parent == NULL || extent <= 0.0)
 		return false;
 
-	const double ratio = tiled_clamp_ratio(parent, total, initial_ratio + delta / total);
-
-	const int fence = (int)(ratio * total);
-	if (fence == *fence_out)
+	const double ratio = tiled_clamp_ratio(parent, extent, initial_ratio + delta / extent);
+	const int new_fence = (int)(ratio * extent);
+	if (new_fence == *fence)
 		return false;
 
-	*fence_out = fence;
+	*fence = new_fence;
 	node_set_split_ratio(parent, ratio);
 	return true;
 }
@@ -280,13 +263,11 @@ static void process_cursor_tiled_resize(void) {
 	}
 
 	bool moved = false;
-	if (horiz && tiled_move_split(server.tiled_resize.parent_vertical,
-		server.tiled_resize.initial_ratio_v, server.tiled_resize.initial_width, dx,
-		&server.tiled_resize.fence_v))
+	if (horiz && tiled_move_split(server.tiled_resize.x.parent, server.tiled_resize.x.initial_ratio,
+		server.tiled_resize.x.extent, dx, &server.tiled_resize.x.fence))
 		moved = true;
-	if (vert && tiled_move_split(server.tiled_resize.parent_horizontal,
-		server.tiled_resize.initial_ratio_h, server.tiled_resize.initial_height, dy,
-		&server.tiled_resize.fence_h))
+	if (vert && tiled_move_split(server.tiled_resize.y.parent, server.tiled_resize.y.initial_ratio,
+		server.tiled_resize.y.extent, dy, &server.tiled_resize.y.fence))
 		moved = true;
 
 	if (!moved)
@@ -400,25 +381,7 @@ static void apply_floating_frame(view_t *view, const struct wlr_box frame) {
 		}
 	}
 
-	c->content_rectangle = view_content_rectangle(view, c->floating_rectangle);
-
-	// update borders
-	const unsigned int bw = (unsigned int)node_border_width(view->node);
-	if (bw != 0) {
-		const struct wlr_box geo = {
-			0,
-			0,
-			frame.width,
-			frame.height
-		};
-		update_borders(view->border_tree, view->border_rects, geo, bw, 0, 0);
-		update_border_colors(c);
-		if (c->border_radius > 0.0f && view->rounded) {
-			rounded_mark_border_size(view->rounded, frame.width, frame.height, (int)bw,
-				view->node->output ? view->node->output->wlr_output->scale : 1.0f);
-		}
-	}
-
+	// borders, surface position and clip follow new floating frame
 	view_center_and_clip_surface(view);
 }
 
@@ -426,11 +389,7 @@ void view_drag_resize_cancel(view_t *view) {
 	if (view == NULL)
 		return;
 
-	view->drag_resize.active = false;
-	view->drag_resize.settling = false;
-	view->drag_resize.edges = 0;
-	view->drag_resize.target = (struct wlr_box){0};
-	view->drag_resize.applied = (struct wlr_box){0};
+	memset(&view->drag_resize, 0, sizeof(view->drag_resize));
 }
 
 static bool drag_resize_reached_target(const view_t *view, const decoration_insets_t insets) {
@@ -585,11 +544,6 @@ static void process_cursor_resize(void) {
 		frame.y = new_bottom - limited.height;
 	frame.width = limited.width;
 	frame.height = limited.height;
-
-	new_left = frame.x;
-	new_top = frame.y;
-	new_width = frame.width;
-	new_height = frame.height;
 
 	// frame, shadow and blur must not run ahead of client draw
 	if (view->impl->resize_on_commit) {
@@ -769,13 +723,10 @@ void cursor_view_unmapped(view_t *view) {
 		return;
 
 	const node_t *parent = node->parent;
-	if (server.tiled_resize.node == node || server.tiled_resize.parent_vertical == node ||
-			server.tiled_resize.parent_horizontal == node || (parent != NULL &&
-			(server.tiled_resize.parent_vertical == parent ||
-			server.tiled_resize.parent_horizontal == parent))) {
-		server.tiled_resize.node = NULL;
-		server.tiled_resize.parent_vertical = NULL;
-		server.tiled_resize.parent_horizontal = NULL;
+	if (server.tiled_resize.node == node || server.tiled_resize.x.parent == node ||
+			server.tiled_resize.y.parent == node || (parent != NULL &&
+			(server.tiled_resize.x.parent == parent || server.tiled_resize.y.parent == parent))) {
+		tiled_resize_clear();
 		if (server.cursor_mode == CURSOR_RESIZE)
 			server.cursor_mode = CURSOR_PASSTHROUGH;
 	}
@@ -789,12 +740,7 @@ void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges)
 	server.cursor_mode = mode;
 	view_drag_resize_cancel(view);
 
-	// clear tiled resize state
-	server.tiled_resize.node = NULL;
-	server.tiled_resize.parent_vertical = NULL;
-	server.tiled_resize.parent_horizontal = NULL;
-	server.tiled_resize.initial_width = 0;
-	server.tiled_resize.initial_height = 0;
+	tiled_resize_clear();
 
 	if (mode == CURSOR_MOVE) {
 		if (view->node && view->node->client) {
@@ -803,27 +749,16 @@ void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges)
 		}
 	} else if (mode == CURSOR_RESIZE) {
 		if (view->node && view->node->client && IS_TILED(view->node->client)) {
-			// init tiled resize state
 			server.tiled_resize.node = view->node;
-			server.tiled_resize.parent_vertical = find_vertical_ancestor(view->node);
-			server.tiled_resize.parent_horizontal = find_horizontal_ancestor(view->node);
-
-			if (server.tiled_resize.parent_vertical)
-				tiled_begin_axis(server.tiled_resize.parent_vertical, view->node,
-					&server.tiled_resize.initial_ratio_v, &server.tiled_resize.initial_width,
-					&server.tiled_resize.fence_v);
-
-			if (server.tiled_resize.parent_horizontal)
-				tiled_begin_axis(server.tiled_resize.parent_horizontal, view->node,
-					&server.tiled_resize.initial_ratio_h, &server.tiled_resize.initial_height,
-					&server.tiled_resize.fence_h);
+			server.tiled_resize.x = tiled_begin_axis(find_split_ancestor(view->node, TYPE_VERTICAL),
+				view->node);
+			server.tiled_resize.y = tiled_begin_axis(find_split_ancestor(view->node, TYPE_HORIZONTAL),
+				view->node);
 
 			desktop_t *d = view->node->desktop;
 			if (d != NULL)
-				layout_pointer_resize_begin(view->node->output, d, view->node, edges,
-					&server.tiled_resize.initial_width);
+				layout_pointer_resize_begin(view->node->output, d, view->node, edges);
 
-			// store grab position
 			server.grab_x = server.cursor->x;
 			server.grab_y = server.cursor->y;
 			server.resize_edges = edges;

@@ -78,9 +78,8 @@ typedef struct layout_impl_t {
 	bool (*resize_edges)(const desktop_t *d, const node_t *n, uint32_t *edges);
 
 	// called when pointer resize of node starts with the grabbed edges (returns true when the
-	// layout owns the drag and has written the size the drag starts from to `initial`)
-	bool (*pointer_resize_begin)(output_t *m, desktop_t *d, node_t *n, uint32_t edges,
-		double *initial);
+	// layout owns the drag)
+	bool (*pointer_resize_begin)(output_t *m, desktop_t *d, node_t *n, uint32_t edges);
 
 	// called on pointer resizes updates, with the pointer delta since the grab started
 	// (returns true when handled by layout)
@@ -244,8 +243,7 @@ bool layout_single_visible(const desktop_t *d);
 bool layout_resize_edges(const desktop_t *d, const node_t *n, uint32_t *edges);
 
 // pointer resize hooks
-bool layout_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n, uint32_t edges,
-	double *initial);
+bool layout_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n, uint32_t edges);
 bool layout_pointer_resize_update(output_t *m, desktop_t *d, node_t *n, double delta);
 
 // scroll distance to bring `n` into view, used by focus follows mouse

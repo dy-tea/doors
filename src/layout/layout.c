@@ -414,13 +414,12 @@ bool layout_resize_edges(const desktop_t *d, const node_t *n, uint32_t *edges) {
 	return impl->resize_edges(d, n, edges);
 }
 
-bool layout_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n, const uint32_t edges,
-		double *initial) {
+bool layout_pointer_resize_begin(output_t *m, desktop_t *d, node_t *n, const uint32_t edges) {
 	const layout_impl_t *impl = active_impl(d);
 	if (impl == NULL || impl->pointer_resize_begin == NULL)
 		return false;
 
-	return impl->pointer_resize_begin(m, d, n, edges, initial);
+	return impl->pointer_resize_begin(m, d, n, edges);
 }
 
 bool layout_pointer_resize_update(output_t *m, desktop_t *d, node_t *n, const double delta) {

@@ -202,6 +202,16 @@ static void copy_node_current_state(node_t *node, transaction_inst_t *instructio
 	instruction->applied = true;
 }
 
+// rectangle applied by instruction to node, NULL for a fullscreen node without output
+static struct wlr_box *instruction_rect(node_t *node, transaction_inst_t *instruction,
+		const int state) {
+	if (state == STATE_FULLSCREEN)
+		return node->output ? &node->output->rectangle : NULL;
+	if (state == STATE_FLOATING)
+		return &instruction->floating_rectangle;
+	return &instruction->tiled_rectangle;
+}
+
 static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction) {
 	if (!node || !instruction)
 		return;
@@ -228,18 +238,9 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 	if (interactive)
 		animation_cancel_node(node);
 
-	struct wlr_box *rect;
-	if (instruction->state == STATE_FULLSCREEN) {
-		output_t *m = node->output;
-
-		if (m)
-			rect = &m->rectangle;
-		else
-			return;
-	} else if (instruction->state == STATE_FLOATING)
-		rect = &instruction->floating_rectangle;
-	else
-		rect = &instruction->tiled_rectangle;
+	struct wlr_box *rect = instruction_rect(node, instruction, instruction->state);
+	if (rect == NULL)
+		return;
 
 	if (rect->width < 1 || rect->height < 1) {
 		wlr_log(WLR_DEBUG, "Node %u content area too small (%dx%d), hiding", node->id, rect->width,
@@ -264,12 +265,7 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 	wlr_log(WLR_DEBUG, "Arranging geometry for node %u: pos=(%d,%d) size=(%dx%d) serial=%u", node->id,
 		rect->x, rect->y, rect->width, rect->height, instruction->serial);
 
-	struct wlr_scene_tree *scene_tree = NULL;
-	bool configured = false;
-
-	scene_tree = client_get_scene_tree(node->client);
-	configured = node->client->view ? node->client->view->configured : true;
-
+	struct wlr_scene_tree *scene_tree = client_get_scene_tree(node->client);
 	if (!scene_tree) {
 		wlr_log(WLR_ERROR, "Node %u has no scene tree (xdg toplevel or xwayland surface)", node->id);
 		return;
@@ -344,53 +340,7 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 		}
 	}
 
-	// skip border/clip updates during resize animation (handled by animation tick)
-	if (!resizing) {
-		struct wlr_scene_tree *border_tree = client_border_tree(node->client);
-		if (node_border_width(node) != 0) {
-			unsigned int bw = (unsigned int)node_border_width(node);
-			struct wlr_scene_rect **border_rects = client_border_rects(node->client);
-
-			if (node->client->view) {
-				view_t *tl = node->client->view;
-				const int bwi = (int)bw;
-				const struct wlr_box container = {
-					0,
-					0,
-					rect->width,
-					rect->height
-				};
-				struct wlr_box content_offset = {0};
-				struct wlr_box border_size = {0};
-				view_resolve_content_layout(tl, container, &content_offset, &border_size);
-
-				update_borders(border_tree, border_rects, border_size, bw, content_offset.x, content_offset.y);
-				update_border_colors(node->client);
-				surface_rounded_t *rounded = client_get_rounded(node->client);
-				if (rounded && (node->client->border_radius > 0.0f || rounded->gradient_count >= 2)) {
-					if (rounded->border_shader_node) {
-						const int new_fw = border_size.width + 2 * bwi;
-						const int new_fh = border_size.height + 2 * bwi;
-						if (new_fw > 0 && new_fh > 0) {
-							const float scale = node->client->view && node->client->view->node &&
-								node->client->view->node->output ? node->client->view->node->output->wlr_output->scale :
-								1.0f;
-							const int pfw = (int)((double)new_fw * scale + 0.5);
-							const int pfh = (int)((double)new_fh * scale + 0.5);
-							if (rounded->border_shader_buf_w != pfw || rounded->border_shader_buf_h != pfh) {
-								rounded->border_dirty = true;
-								rounded->round_dirty = true;
-							}
-							wlr_scene_buffer_set_dest_size(rounded->border_shader_node, new_fw, new_fh);
-						}
-					}
-				}
-			}
-		} else if (border_tree && border_tree->node.enabled) {
-			wlr_scene_node_set_enabled(&border_tree->node, false);
-		}
-	}
-
+	// borders, clip and decoration are updated together by view
 	if (!resizing && node->client->view)
 		view_center_and_clip_surface(node->client->view);
 
@@ -398,8 +348,8 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 		wlr_scene_node_set_enabled(&scene_tree->node, true);
 		wlr_log(WLR_INFO, "Arranged layout for node %u [already shown]", node->id);
 	} else {
-		wlr_log(WLR_DEBUG, "Arranged layout for node %u [waiting to be shown] configured=%d shown=%d",
-			node->id, configured, node->client->flags.shown);
+		wlr_log(WLR_DEBUG, "Arranged layout for node %u [waiting to be shown] shown=%d", node->id,
+			node->client->flags.shown);
 	}
 }
 
@@ -473,25 +423,14 @@ static bool should_configure(node_t *node, transaction_inst_t *instruction) {
 	}
 
 	// determine target size based on state
-	struct wlr_box target_rect;
-	if (node->client->state == STATE_FULLSCREEN) {
-		output_t *m = node->output;
-
-		if (!m)
-			return false;
-
-		target_rect = m->rectangle;
-	} else if (node->client->state == STATE_FLOATING)
-		target_rect = instruction->floating_rectangle;
-	else
-		target_rect = instruction->tiled_rectangle;
+	struct wlr_box *target_rect = instruction_rect(node, instruction, node->client->state);
 
 	// don't configure windows that are too small to show
-	if (target_rect.width < 1 || target_rect.height < 1)
+	if (target_rect == NULL || target_rect->width < 1 || target_rect->height < 1)
 		return false;
 
 	// compare the content size against the client's committed geometry
-	struct wlr_box content_rect = view_content_rectangle(node->client->view, target_rect);
+	struct wlr_box content_rect = view_content_rectangle(node->client->view, *target_rect);
 	int client_w = node->client->view->geometry.width;
 	int client_h = node->client->view->geometry.height;
 	bool size_changed = client_w != content_rect.width || client_h != content_rect.height;
@@ -588,17 +527,9 @@ static void transaction_commit(transaction_t *txn) {
 			if (node->client && node->client->view && view_is_ready(node->client->view)) {
 
 				// determine the correct rectangle based on client state
-				struct wlr_box *rect;
-				if (node->client->state == STATE_FULLSCREEN) {
-					output_t *m = node->output;
-					if (m)
-						rect = &m->rectangle;
-					else
-						rect = &instruction->rectangle;
-				} else if (node->client->state == STATE_FLOATING)
-					rect = &instruction->floating_rectangle;
-				else
-					rect = &instruction->tiled_rectangle;
+				struct wlr_box *rect = instruction_rect(node, instruction, node->client->state);
+				if (rect == NULL)
+					rect = &instruction->rectangle;
 
 				// send configure with the content size, inside the frame
 				struct wlr_box configure_rect = configure_box(node->client->view, rect);
