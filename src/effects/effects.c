@@ -1801,6 +1801,11 @@ static bool blur_render_shadow(view_t *tl) {
 		tl->shadow->shadow_node->point_accepts_input = scene_buffer_no_input;
 	}
 
+	int tree_x = 0, tree_y = 0;
+	wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y);
+	int local_x = frame.x - tree_x;
+	int local_y = frame.y - tree_y;
+
 	float scale = tl->node->output ? tl->node->output->wlr_output->scale : 1.0f;
 	int phys_buf_w = (int)ceil((double)buf_w * scale);
 	int phys_buf_h = (int)ceil((double)buf_h * scale);
@@ -1817,8 +1822,8 @@ static bool blur_render_shadow(view_t *tl) {
 		.border_radius = c->border_radius * scale,
 		.inner_width = (frame.width + 2 * bw_i) * scale,
 		.inner_height = (frame.height + 2 * bw_i) * scale,
-		.hole_x = (frame.x - settings.shadow_offset_x + size) * scale,
-		.hole_y = (frame.y - settings.shadow_offset_y + size) * scale,
+		.hole_x = (size - settings.shadow_offset_x) * scale,
+		.hole_y = (size - settings.shadow_offset_y) * scale,
 		.hole_width = (frame.width + 2 * bw_i) * scale,
 		.hole_height = (frame.height + 2 * bw_i) * scale,
 		.scale = scale,
@@ -1846,8 +1851,8 @@ static bool blur_render_shadow(view_t *tl) {
 	wlr_scene_buffer_set_dest_size(tl->shadow->shadow_node, buf_w, buf_h);
 
 	wlr_scene_node_set_position(&tl->shadow->shadow_node->node,
-		frame.x + settings.shadow_offset_x - bw_i - size,
-		frame.y + settings.shadow_offset_y - bw_i - size);
+		local_x + settings.shadow_offset_x - bw_i - size,
+		local_y + settings.shadow_offset_y - bw_i - size);
 	wlr_scene_node_set_enabled(&tl->shadow->shadow_node->node, true);
 
 	return true;
@@ -1974,7 +1979,9 @@ static bool blur_render_glow(view_t *tl) {
 	wlr_scene_buffer_set_source_box(tl->glow->glow_node, &src_box);
 	wlr_scene_buffer_set_dest_size(tl->glow->glow_node, frame.width, frame.height);
 
-	wlr_scene_node_set_position(&tl->glow->glow_node->node, frame.x, frame.y);
+	int tree_x = 0, tree_y = 0;
+	wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y);
+	wlr_scene_node_set_position(&tl->glow->glow_node->node, frame.x - tree_x, frame.y - tree_y);
 	wlr_scene_node_set_enabled(&tl->glow->glow_node->node, true);
 	tl->glow->glow_state = state;
 
@@ -3098,15 +3105,18 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 				int size = (int)settings.shadow_size;
 				if (tl->shadow->shadow_node && size > 0) {
 					int bw_i = node_border_width(tl->node);
-					struct wlr_box client_r = get_client_rect(tl);
-					int buf_w = client_r.width + 2 * (bw_i + size);
-					int buf_h = client_r.height + 2 * (bw_i + size);
+					const struct wlr_box frame = rounded_frame_rect(tl);
+					int buf_w = frame.width + 2 * (bw_i + size);
+					int buf_h = frame.height + 2 * (bw_i + size);
 					if (buf_w > 0 && buf_h > 0) {
 						float scale = tl->node->output ? tl->node->output->wlr_output->scale : 1.0f;
-						if (tl->shadow->shadow_buf_w == (int)(buf_w * scale) &&
-								tl->shadow->shadow_buf_h == (int)(buf_h * scale)) {
+						if (tl->shadow->shadow_buf_w == (int)ceil((double)buf_w * scale) &&
+								tl->shadow->shadow_buf_h == (int)ceil((double)buf_h * scale)) {
+							int tree_x = 0, tree_y = 0;
+							wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y);
 							wlr_scene_node_set_position(&tl->shadow->shadow_node->node,
-								settings.shadow_offset_x - bw_i - size, settings.shadow_offset_y - bw_i - size);
+								frame.x - tree_x + settings.shadow_offset_x - bw_i - size,
+								frame.y - tree_y + settings.shadow_offset_y - bw_i - size);
 							if (!tl->shadow->shadow_node->node.enabled)
 								wlr_scene_node_set_enabled(&tl->shadow->shadow_node->node, true);
 							tl->shadow->shadow_geometry_dirty = false;

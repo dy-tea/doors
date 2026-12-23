@@ -857,13 +857,17 @@ static void update_resize_entry(animation_entry_t *entry) {
 				content.height >= content_area.height;
 			const int anchor_x = resize_entry_anchor(entry, true);
 			const int anchor_y = resize_entry_anchor(entry, false);
+			int ax = 0, ay = 0;
+			int eff_w = content.width, eff_h = content.height;
 			if (live_covers &&
 					(resize_entry_crosses_axes(entry) ? entry->resize_grow_phase :
 					(view->content_tree->node.enabled || !saved_covers))) {
 				// reveal live client buffer
 				view_set_resize_content(view, true);
-				const int ax = view_anchor_offset(anchor_x, content_area.width, geo_w);
-				const int ay = view_anchor_offset(anchor_y, content_area.height, geo_h);
+				eff_w = geo_w;
+				eff_h = geo_h;
+				ax = view_anchor_offset(anchor_x, content_area.width, geo_w);
+				ay = view_anchor_offset(anchor_y, content_area.height, geo_h);
 				struct wlr_box clip = {
 					.x = view->geometry.x - ax,
 					.y = view->geometry.y - ay,
@@ -872,11 +876,11 @@ static void update_resize_entry(animation_entry_t *entry) {
 				};
 				wlr_scene_subsurface_tree_set_clip(&view->content_tree->node, &clip);
 				wlr_scene_node_set_position(&view->content_tree->node, inset_l + ax, inset_t + ay);
-			} else if (saved_covers) {
-				// crop snapshot to animated frame, keeping native aspect ratio
+			} else {
+				// crop snapshot to animated frame at native scale
 				view_set_resize_content(view, false);
-				const int ax = view_anchor_offset(anchor_x, content_area.width, content.width);
-				const int ay = view_anchor_offset(anchor_y, content_area.height, content.height);
+				ax = view_anchor_offset(anchor_x, content_area.width, content.width);
+				ay = view_anchor_offset(anchor_y, content_area.height, content.height);
 				const struct wlr_box crop = {
 					.x = content.x - ax,
 					.y = content.y - ay,
@@ -889,16 +893,14 @@ static void update_resize_entry(animation_entry_t *entry) {
 					wlr_scene_node_set_position(&view->saved_surface_tree->node, inset_l + ax - content.x,
 						inset_t + ay - content.y);
 				}
-			} else {
-				// neither source covers the animated frame, scale the snapshot
-				// to cover it so no empty space shows while the client resizes
-				view_set_resize_content(view, false);
-				wlr_scene_node_set_position(&view->saved_surface_tree->node, 0, 0);
-				view_scale_saved_buffer(view, content, content_area, inset_l, inset_t);
 			}
-			// border follows animated frame
-			border_size.width = content_area.width + inset_l + inset_r;
-			border_size.height = content_area.height + inset_t + inset_b;
+			// border wraps shown surface
+			const int surf_w = eff_w < content_area.width ? eff_w : content_area.width;
+			const int surf_h = eff_h < content_area.height ? eff_h : content_area.height;
+			content_offset.x = ax > 0 ? ax : 0;
+			content_offset.y = ay > 0 ? ay : 0;
+			border_size.width = surf_w + inset_l + inset_r;
+			border_size.height = surf_h + inset_t + inset_b;
 		}
 	} else {
 		const client_t *c = entry->node ? entry->node->client : NULL;
@@ -988,8 +990,13 @@ static void update_resize_entry(animation_entry_t *entry) {
 		entry->view->rounded->round_dirty = true;
 	}
 
-	// keep the decoration on the animated frame instead of the final one, which
-	// otherwise makes the border/titlebar jump when the transaction lands
+	// follow animated frame with shadow and glow too
+	if (entry->view->shadow)
+		entry->view->shadow->shadow_geometry_dirty = true;
+	if (entry->view->glow)
+		entry->view->glow->glow_geometry_dirty = true;
+
+	// keep decoration on animated frame
 	decoration_arrange(entry->view, (struct wlr_box){
 		.x = content_offset.x,
 		.y = content_offset.y,
