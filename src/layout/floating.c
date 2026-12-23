@@ -393,8 +393,15 @@ static void float_node_impl(output_t *m, desktop_t *d, node_t *n, const struct w
 
 	client_apply_layer(c);
 
-	if (c->view != NULL)
+	if (c->view != NULL) {
+		// keep old content for resize animation before new container clips
+		// content tree to target size
+		if (settings.enable_animations && !c->flags.anim_disabled && c->view->geometry.width > 0 &&
+			c->view->geometry.height > 0 && (c->view->geometry.width != target.width ||
+			c->view->geometry.height != target.height))
+			view_save_buffer(c->view);
 		view_center_and_clip_surface(c->view);
+	}
 
 	node_set_dirty(n);
 	if (announce)

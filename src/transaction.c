@@ -190,6 +190,11 @@ static void copy_node_current_state(node_t *node, transaction_inst_t *instructio
 		return;
 	}
 
+	// start next animation from last applied layout
+	if (node->client->committed_tiled_rectangle.width > 0 &&
+		node->client->committed_tiled_rectangle.height > 0)
+		instruction->previous_tiled_rectangle = node->client->committed_tiled_rectangle;
+
 	node->client->state = instruction->state;
 	node->client->tiled_rectangle = instruction->tiled_rectangle;
 	node->client->floating_rectangle = instruction->floating_rectangle;
@@ -278,6 +283,15 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 
 	// don't wait for roundtrip with xwayland toplevels
 	if (view_to_xwayland(view)) {
+		const bool resize_anim = !interactive && settings.enable_animations &&
+			!node->client->flags.anim_disabled && instruction->previous_tiled_rectangle.width > 0 &&
+			instruction->previous_tiled_rectangle.height > 0 &&
+			(instruction->previous_tiled_rectangle.width != rect->width ||
+			instruction->previous_tiled_rectangle.height != rect->height) &&
+			((int)configure_rect.width != (int)view->geometry.width ||
+			(int)configure_rect.height != (int)view->geometry.height);
+		if (resize_anim)
+			view_save_buffer(view);
 		wlr_log(WLR_INFO, "Transaction xwayland node %u: frame=(%d,%d %dx%d) content=(%dx%d) "
 			"current=(%dx%d) state=%d", node->id, rect->x, rect->y, rect->width, rect->height,
 				configure_rect.width, configure_rect.height, view->geometry.width, view->geometry.height,

@@ -36,6 +36,7 @@ struct view_t {
 	struct wlr_scene_tree *saved_surface_tree; // Saved buffer snapshot
 	saved_surface_buffer_t *saved_buffers;
 	size_t saved_buffer_count;
+	struct wlr_box saved_content; // window geometry inside the saved snapshot
 	struct wlr_scene_buffer *output_handler; // For tracking output enter/leave events
 
 	surface_blur_t *blur;
@@ -153,8 +154,9 @@ void view_create_foreign_toplevels(view_t *view, const char *app_id, const char 
 void view_destroy_foreign_toplevels(view_t *view);
 
 void view_save_buffer(view_t *view);
-bool view_saved_buffer_bounds(const view_t *view, struct wlr_box *bounds);
 void view_crop_saved_buffer(view_t *view, struct wlr_box box, struct wlr_box *visible);
+void view_scale_saved_buffer(view_t *view, struct wlr_box content, struct wlr_box target, int off_x,
+	int off_y);
 void view_set_resize_content(view_t *view, bool live);
 void view_remove_saved_buffer(view_t *view);
 void view_send_frame_done(view_t *view);
