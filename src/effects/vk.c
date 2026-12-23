@@ -1608,79 +1608,61 @@ static void vk_fini(void) {
 	vk = NULL;
 }
 
+static void vk_output_fini(be_output_state_t *state);
+
+static bool vk_state_fbo_create(be_buffer_t *buf, int w, int h) {
+	struct vk_fbo *fbo = calloc(1, sizeof(*fbo));
+	if (!fbo)
+		return false;
+	if (!vk_create_fbo(w, h, vk->vk_fmt, fbo)) {
+		free(fbo);
+		return false;
+	}
+	buf->native_handle[0] = (uint64_t)(intptr_t)fbo;
+	buf->native_handle[1] = (uint64_t)fbo->img.image;
+	buf->width = w;
+	buf->height = h;
+	buf->state = BE_RESOURCE_SHADER_READ;
+	return true;
+}
+
 static bool vk_output_init(be_output_state_t *state, int width, int height, int blur_w,
 		int blur_h) {
-	struct vk_fbo *capture = calloc(1, sizeof(*capture));
-	struct vk_fbo *combined = calloc(1, sizeof(*combined));
-	struct vk_fbo *ping = calloc(1, sizeof(*ping));
-	struct vk_fbo *pong = calloc(1, sizeof(*pong));
-	if (!capture || !combined || !ping || !pong) {
-		free(capture);
-		free(combined);
-		free(ping);
-		free(pong);
+	(void)width;
+	(void)height;
+	if (!vk_state_fbo_create(&state->capture, blur_w,
+			blur_h) || !vk_state_fbo_create(&state->combined_capture, blur_w,
+			blur_h) || !vk_state_fbo_create(&state->ping, blur_w,
+			blur_h) || !vk_state_fbo_create(&state->pong, blur_w,
+			blur_h) || !vk_state_fbo_create(&state->blur_scratch, blur_w, blur_h)) {
+		vk_output_fini(state);
 		return false;
 	}
-	if (!vk_create_fbo(blur_w, blur_h, vk->vk_fmt, capture) || !vk_create_fbo(blur_w, blur_h,
-			vk->vk_fmt, combined) || !vk_create_fbo(blur_w, blur_h, vk->vk_fmt,
-			ping) || !vk_create_fbo(blur_w, blur_h, vk->vk_fmt, pong)) {
-		vk_destroy_fbo(capture);
-		free(capture);
-		vk_destroy_fbo(combined);
-		free(combined);
-		vk_destroy_fbo(ping);
-		free(ping);
-		vk_destroy_fbo(pong);
-		free(pong);
-		return false;
-	}
-	state->capture.native_handle[0] = (uint64_t)(intptr_t)capture;
-	state->capture.native_handle[1] = (uint64_t)capture->img.image;
-	state->capture.width = blur_w;
-	state->capture.height = blur_h;
-	state->capture.state = BE_RESOURCE_SHADER_READ;
 	state->capture.owned = true;
-	state->combined_capture.native_handle[0] = (uint64_t)(intptr_t)combined;
-	state->combined_capture.native_handle[1] = (uint64_t)combined->img.image;
-	state->combined_capture.width = blur_w;
-	state->combined_capture.height = blur_h;
-	state->combined_capture.state = BE_RESOURCE_SHADER_READ;
 	state->combined_capture.owned = true;
-	state->ping.native_handle[0] = (uint64_t)(intptr_t)ping;
-	state->ping.native_handle[1] = (uint64_t)ping->img.image;
-	state->ping.width = blur_w;
-	state->ping.height = blur_h;
-	state->ping.state = BE_RESOURCE_SHADER_READ;
-	state->pong.native_handle[0] = (uint64_t)(intptr_t)pong;
-	state->pong.native_handle[1] = (uint64_t)pong->img.image;
-	state->pong.width = blur_w;
-	state->pong.height = blur_h;
-	state->pong.state = BE_RESOURCE_SHADER_READ;
-	struct vk_fbo *scratch = calloc(1, sizeof(*scratch));
-	if (!scratch || !vk_create_fbo(blur_w, blur_h, vk->vk_fmt, scratch)) {
-		vk_destroy_fbo(scratch);
-		free(scratch);
-		return false;
-	}
-	state->blur_scratch.native_handle[0] = (uint64_t)(intptr_t)scratch;
-	state->blur_scratch.native_handle[1] = (uint64_t)scratch->img.image;
-	state->blur_scratch.width = blur_w;
-	state->blur_scratch.height = blur_h;
-	state->blur_scratch.state = BE_RESOURCE_SHADER_READ;
 	state->blur_scratch.owned = true;
 	vk->blur_w = blur_w;
 	vk->blur_h = blur_h;
+	// screen_shader buffer is allocated on first use
+	return true;
+}
 
-	struct vk_fbo *ss = calloc(1, sizeof(*ss));
-	if (ss && vk_create_fbo(width, height, vk->vk_fmt, ss)) {
-		state->screen_shader.native_handle[0] = (uint64_t)(intptr_t)ss;
-		state->screen_shader.native_handle[1] = (uint64_t)ss->img.image;
-		state->screen_shader.width = width;
-		state->screen_shader.height = height;
-		state->screen_shader.state = BE_RESOURCE_SHADER_READ;
-	} else {
-		free(ss);
-		wlr_log(WLR_ERROR, "Screen shader FBO failed (non-fatal)");
+static bool vk_ensure_screen_shader(be_output_state_t *state, int width, int height) {
+	if (!vk)
+		return false;
+	if (state->screen_shader.native_handle[0] && state->screen_shader.width == width &&
+		state->screen_shader.height == height)
+		return true;
+	if (state->screen_shader.native_handle[0]) {
+		struct vk_fbo *old = vk_fbo_of(state->screen_shader.native_handle[0]);
+		vkQueueWaitIdle(vk->queue);
+		vk_destroy_fbo(old);
+		free(old);
+		memset(&state->screen_shader, 0, sizeof(state->screen_shader));
+	}
+	if (!vk_state_fbo_create(&state->screen_shader, width, height)) {
+		wlr_log(WLR_ERROR, "Screen shader FBO creation failed (non-fatal)");
+		return false;
 	}
 	return true;
 }
@@ -1807,10 +1789,6 @@ static bool vk_shared_get_dmabuf(struct wlr_buffer *wlr_buf,
 static void vk_flush_pending_fbo_destroys(void);
 static void vk_flush_pending_sb_destroys(void);
 static void vk_free_fbo_resources(struct vk_fbo *fbo);
-
-static void vk_free_fbo_resources(struct vk_fbo *fbo);
-static void vk_flush_pending_fbo_destroys(void);
-static void vk_flush_pending_sb_destroys(void);
 static void vk_shared_destroy(struct wlr_buffer *wlr_buf);
 
 static void vk_flush_pending_sb_destroys(void) {
@@ -2303,6 +2281,18 @@ static bool vk_blur(be_output_state_t *state, be_effect_resource_t src, int src_
 			cur_img = dimg;
 		}
 
+		// free pyramid levels left over from a previous, deeper blur
+		for (int i = passes; i < BLUR_MAX_LEVELS; i++) {
+			be_buffer_t *lv = &state->blur_levels[i];
+			if (!lv->native_handle[0])
+				continue;
+			struct vk_fbo *old = vk_fbo_of(lv->native_handle[0]);
+			if ((vk->cb_begun || vk->cb_pending) && vk->n_pending_fbo_destroys < 256)
+				vk->pending_fbo_destroys[vk->n_pending_fbo_destroys++] = old;
+			else
+				vk_free_fbo_resources(old);
+			memset(lv, 0, sizeof(*lv));
+		}
 		if (dst.valid) {
 			vk_after_draw(dst_img);
 			if (out_resource)
@@ -2470,8 +2460,6 @@ static bool vk_apply_mica_tint(be_output_state_t *state, be_effect_resource_t bg
 		return false;
 	uint64_t dst_fbo = dst.handle;
 	int w = dst.width, h = dst.height;
-	if (!bg.valid || !bg.handle)
-		return false;
 	struct vk_fbo *dst_fbo_obj = vk_fbo_of(dst_fbo);
 	if (!dst_fbo_obj)
 		return false;
@@ -2492,8 +2480,6 @@ static bool vk_apply_acrylic(be_output_state_t *state, be_effect_resource_t bg,
 		return false;
 	uint64_t dst_fbo = dst.handle;
 	int w = dst.width, h = dst.height;
-	if (!bg.valid || !bg.handle)
-		return false;
 	VkImage blurred = vk_img_of(bg.handle);
 	struct vk_fbo *fbo0 = vk_fbo_of(state->ping.native_handle[0]);
 	struct vk_fbo *fbo1 = vk_fbo_of(state->pong.native_handle[0]);
@@ -3145,6 +3131,7 @@ const effects_backend_t vk_backend = {
 	.output_init = vk_output_init,
 	.output_fini = vk_output_fini,
 	.output_resize = vk_output_resize,
+	.ensure_screen_shader = vk_ensure_screen_shader,
 	.ensure_buffer = vk_ensure_buffer,
 	.destroy_buffer = vk_destroy_buffer,
 	.frame_begin = vk_frame_begin,

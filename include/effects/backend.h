@@ -182,6 +182,7 @@ typedef struct effects_backend_t {
 	bool (*output_init)(be_output_state_t *state, int width, int height, int blur_w, int blur_h);
 	void (*output_fini)(be_output_state_t *state);
 	void (*output_resize)(be_output_state_t *state, int width, int height, int blur_w, int blur_h);
+	bool (*ensure_screen_shader)(be_output_state_t *state, int width, int height);
 
 	bool (*ensure_buffer)(struct wlr_buffer **buf, uint64_t native[2], int w, int h,
 		struct wlr_renderer *r, struct wlr_allocator *a);

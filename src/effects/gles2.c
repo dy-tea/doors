@@ -689,50 +689,60 @@ static void gles2_fini(void) {
 
 static bool gles2_output_init(be_output_state_t *state, int width, int height, int blur_w,
 		int blur_h) {
+	(void)width;
+	(void)height;
 	egl_make_current();
-	bool ok = create_fbo(blur_w, blur_h, (GLuint *)&state->capture.native_handle[0],
-		(GLuint *)&state->capture.native_handle[1]) && create_fbo(blur_w, blur_h,
-		(GLuint *)&state->combined_capture.native_handle[0],
-		(GLuint *)&state->combined_capture.native_handle[1]) && create_fbo(blur_w, blur_h,
-		(GLuint *)&state->ping.native_handle[0],
-		(GLuint *)&state->ping.native_handle[1]) && create_fbo(blur_w, blur_h,
-		(GLuint *)&state->pong.native_handle[0],
-		(GLuint *)&state->pong.native_handle[1]) && create_fbo(blur_w, blur_h,
-		(GLuint *)&state->blur_scratch.native_handle[0], (GLuint *)&state->blur_scratch.native_handle[1]);
-	state->capture.width = blur_w;
-	state->capture.height = blur_h;
-	state->capture.state = BE_RESOURCE_SHADER_READ;
+	be_buffer_t *bufs[] = {
+		&state->capture,
+		&state->combined_capture,
+		&state->ping,
+		&state->pong,
+		&state->blur_scratch,
+	};
+	bool ok = true;
+	for (size_t i = 0; i < sizeof(bufs) / sizeof(bufs[0]); i++) {
+		if (!create_fbo(blur_w, blur_h, (GLuint *)&bufs[i]->native_handle[0],
+				(GLuint *)&bufs[i]->native_handle[1])) {
+			ok = false;
+			break;
+		}
+		bufs[i]->width = blur_w;
+		bufs[i]->height = blur_h;
+		bufs[i]->state = BE_RESOURCE_SHADER_READ;
+	}
+	if (!ok) {
+		for (size_t i = 0; i < sizeof(bufs) / sizeof(bufs[0]); i++)
+			destroy_fbo((GLuint *)&bufs[i]->native_handle[0], (GLuint *)&bufs[i]->native_handle[1]);
+		egl_unset_current();
+		return false;
+	}
 	state->capture.owned = true;
-	state->combined_capture.width = blur_w;
-	state->combined_capture.height = blur_h;
-	state->combined_capture.state = BE_RESOURCE_SHADER_READ;
 	state->combined_capture.owned = true;
-	state->ping.width = blur_w;
-	state->ping.height = blur_h;
-	state->ping.state = BE_RESOURCE_SHADER_READ;
-	state->pong.width = blur_w;
-	state->pong.height = blur_h;
-	state->pong.state = BE_RESOURCE_SHADER_READ;
-	state->blur_scratch.width = blur_w;
-	state->blur_scratch.height = blur_h;
-	state->blur_scratch.state = BE_RESOURCE_SHADER_READ;
+	state->blur_scratch.owned = true;
 
-	// Staging texture (no FBO needed)
-	create_fbo(width, height, (GLuint *)&state->staging.native_handle[0],
-		(GLuint *)&state->staging.native_handle[1]);
-	state->staging.width = width;
-	state->staging.height = height;
-	state->staging.state = BE_RESOURCE_SHADER_READ;
+	// staging and screen_shader buffers are allocated on first use
+	egl_unset_current();
+	return true;
+}
 
+static bool gles2_ensure_screen_shader(be_output_state_t *state, int width, int height) {
+	if (state->screen_shader.native_handle[0] && state->screen_shader.width == width &&
+		state->screen_shader.height == height)
+		return true;
+	// called during a frame, keep the EGL context current
+	egl_make_current();
+	if (state->screen_shader.native_handle[0])
+		destroy_fbo((GLuint *)&state->screen_shader.native_handle[0],
+			(GLuint *)&state->screen_shader.native_handle[1]);
 	if (!create_fbo(width, height, (GLuint *)&state->screen_shader.native_handle[0],
-		(GLuint *)&state->screen_shader.native_handle[1]))
+			(GLuint *)&state->screen_shader.native_handle[1])) {
 		wlr_log(WLR_ERROR, "Screen shader FBO creation failed (non-fatal)");
+		return false;
+	}
 	state->screen_shader.width = width;
 	state->screen_shader.height = height;
 	state->screen_shader.state = BE_RESOURCE_SHADER_READ;
-
-	egl_unset_current();
-	return ok;
+	return true;
 }
 
 static void gles2_output_fini(be_output_state_t *state) {
@@ -930,6 +940,14 @@ static bool gles2_blur(be_output_state_t *state, be_effect_resource_t src, int s
 				cur_tex = level_tex[i - 1];
 		}
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		// free pyramid levels left over from a previous, deeper blur
+		for (int i = passes; i < BLUR_MAX_LEVELS; i++) {
+			if (!state->blur_levels[i].native_handle[0])
+				continue;
+			destroy_fbo((GLuint *)&state->blur_levels[i].native_handle[0],
+				(GLuint *)&state->blur_levels[i].native_handle[1]);
+			memset(&state->blur_levels[i], 0, sizeof(state->blur_levels[i]));
+		}
 		glFlush();
 		if (out_resource)
 			*out_resource = dst.valid ? (be_effect_resource_t){0} : (be_effect_resource_t){
@@ -1473,6 +1491,7 @@ const effects_backend_t gles2_backend = {
 	.output_init = gles2_output_init,
 	.output_fini = gles2_output_fini,
 	.output_resize = gles2_output_resize,
+	.ensure_screen_shader = gles2_ensure_screen_shader,
 	.ensure_buffer = gles2_ensure_buffer,
 	.destroy_buffer = gles2_destroy_buffer,
 	.frame_begin = gles2_frame_begin,

@@ -653,16 +653,26 @@ bool animation_start_overlay_slide(output_t *output, node_t *node, struct wlr_sc
 
 static void update_resize_entry(animation_entry_t *entry);
 
+static bool resize_entry_crosses_axes(const animation_entry_t *entry);
+
 static bool anim_entry_box(const animation_entry_t *entry, struct wlr_box *out) {
 	if (!entry)
 		return false;
 
 	double e = entry->eased;
+	double ew = e, eh = e;
+	if (entry->kind == ANIM_KIND_RESIZE && resize_entry_crosses_axes(entry)) {
+		const bool grow_w = entry->to.width > entry->from.width;
+		const double shrink_e = e * 2.0 > 1.0 ? 1.0 : e * 2.0;
+		const double grow_e = e * 2.0 - 1.0 < 0.0 ? 0.0 : e * 2.0 - 1.0;
+		ew = grow_w ? grow_e : shrink_e;
+		eh = grow_w ? shrink_e : grow_e;
+	}
 	struct wlr_box r = {
 		.x = (int)(entry->from.x + (entry->to.x - entry->from.x) * e),
 		.y = (int)(entry->from.y + (entry->to.y - entry->from.y) * e),
-		.width = (int)(entry->from.width + (entry->to.width - entry->from.width) * e),
-		.height = (int)(entry->from.height + (entry->to.height - entry->from.height) * e),
+		.width = (int)(entry->from.width + (entry->to.width - entry->from.width) * ew),
+		.height = (int)(entry->from.height + (entry->to.height - entry->from.height) * eh),
 	};
 	if (r.width < 1)
 		r.width = 1;
@@ -783,6 +793,11 @@ static int resize_entry_anchor(const animation_entry_t *entry, bool horizontal) 
 	return 0;
 }
 
+static bool resize_entry_crosses_axes(const animation_entry_t *entry) {
+	return (entry->to.width > entry->from.width && entry->to.height < entry->from.height) ||
+		(entry->to.width < entry->from.width && entry->to.height > entry->from.height);
+}
+
 static void update_resize_entry(animation_entry_t *entry) {
 	if (!entry->view || !entry->view->content_tree)
 		return;
@@ -823,14 +838,18 @@ static void update_resize_entry(animation_entry_t *entry) {
 			view_t *view = entry->view;
 			const int geo_w = (int)view->geometry.width;
 			const int geo_h = (int)view->geometry.height;
-			const bool live_covers = geo_w > 0 && geo_h > 0 && geo_w >= content_area.width &&
-				geo_h >= content_area.height;
 			const bool saved_covers = full.width >= content_area.width && full.height >= content_area.height;
-			const bool live_now = view->content_tree->node.enabled;
-			const int anchor_x = resize_entry_anchor(entry, true);
-			const int anchor_y = resize_entry_anchor(entry, false);
-
-			if (live_covers && (live_now || !saved_covers)) {
+			int anchor_x = resize_entry_anchor(entry, true);
+			int anchor_y = resize_entry_anchor(entry, false);
+			const bool crosses = resize_entry_crosses_axes(entry);
+			const bool grow_phase = crosses && entry->eased >= 0.5;
+			// keep top and left edge fixed
+			if (crosses) {
+				anchor_x = -1;
+				anchor_y = -1;
+			}
+			const bool live_preferred = crosses ? grow_phase : (view->content_tree->node.enabled || !saved_covers);
+			if (geo_w > 0 && geo_h > 0 && live_preferred) {
 				// reveal live client buffer
 				view_set_resize_content(view, true);
 				const int ax = view_anchor_offset(anchor_x, content_area.width, geo_w);
@@ -845,8 +864,8 @@ static void update_resize_entry(animation_entry_t *entry) {
 				wlr_scene_node_set_position(&view->content_tree->node, inset_l + ax, inset_t + ay);
 				border_size.width = content_area.width + inset_l + inset_r;
 				border_size.height = content_area.height + inset_t + inset_b;
-			} else if (saved_covers) {
-				// crop snapshot
+			} else {
+				// crop snapshot to animated frame, keeping native aspect ratio
 				view_set_resize_content(view, false);
 				const int ax = view_anchor_offset(anchor_x, content_area.width, full.width);
 				const int ay = view_anchor_offset(anchor_y, content_area.height, full.height);
@@ -861,14 +880,8 @@ static void update_resize_entry(animation_entry_t *entry) {
 				if (visible.width > 0 && visible.height > 0) {
 					wlr_scene_node_set_position(&view->saved_surface_tree->node, inset_l + ax - full.x,
 						inset_t + ay - full.y);
-					border_size.width = visible.width + inset_l + inset_r;
-					border_size.height = visible.height + inset_t + inset_b;
 				}
-			} else {
-				// no source covers whole frame
-				view_set_resize_content(view, false);
-				wlr_scene_node_set_position(&view->saved_surface_tree->node, 0, 0);
-				view_scale_saved_buffer(view, full, content_area, inset_l, inset_t);
+				// border follows animated frame
 				border_size.width = content_area.width + inset_l + inset_r;
 				border_size.height = content_area.height + inset_t + inset_b;
 			}

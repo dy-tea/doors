@@ -1165,28 +1165,6 @@ void view_crop_saved_buffer(view_t *view, struct wlr_box box, struct wlr_box *vi
 		*visible = union_box;
 }
 
-void view_scale_saved_buffer(view_t *view, struct wlr_box full, struct wlr_box target, int off_x,
-		int off_y) {
-	if (!view || !view->saved_surface_tree || full.width <= 0 || full.height <= 0 || target.width <= 0 ||
-		target.height <= 0)
-		return;
-
-	const double kx = (double)target.width / (double)full.width;
-	const double ky = (double)target.height / (double)full.height;
-
-	for (size_t i = 0; i < view->saved_buffer_count; i++) {
-		saved_surface_buffer_t *state = &view->saved_buffers[i];
-		wlr_scene_node_set_enabled(&state->buffer->node, true);
-		const int x = (int)((double)off_x + (double)(state->x - full.x) * kx + 0.5);
-		const int y = (int)((double)off_y + (double)(state->y - full.y) * ky + 0.5);
-		const int w = (int)((double)state->dst_width * kx + 0.5);
-		const int h = (int)((double)state->dst_height * ky + 0.5);
-		wlr_scene_node_set_position(&state->buffer->node, x, y);
-		wlr_scene_buffer_set_source_box(state->buffer, &state->src_box);
-		wlr_scene_buffer_set_dest_size(state->buffer, w > 0 ? w : 1, h > 0 ? h : 1);
-	}
-}
-
 void view_set_resize_content(view_t *view, bool live) {
 	if (!view || !view->saved_surface_tree || !view->content_tree)
 		return;
