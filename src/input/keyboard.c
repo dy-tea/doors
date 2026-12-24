@@ -82,9 +82,6 @@ keyboard_t *keyboard_create(struct wlr_input_device *device) {
 		wlr_keyboard_set_repeat_info(wlr_keyboard, 25, 600);
 	}
 
-	keyboard->repeat_rate = wlr_keyboard->repeat_info.rate;
-	keyboard->repeat_delay = wlr_keyboard->repeat_info.delay;
-
 	keyboard->destroy.notify = keyboard_destroy;
 	wl_signal_add(&device->events.destroy, &keyboard->destroy);
 
@@ -622,17 +619,6 @@ void swap_dir(const direction_t dir) {
 		impl->swap(focused, focused->desk, dir);
 }
 
-void close_focused(void) {
-	const output_t *focused = output_focused();
-
-	if (focused == NULL || focused->desk == NULL || focused->desk->focus == NULL)
-		return;
-
-	kill_node(focused->desk, focused->desk->focus);
-
-	wlr_log(WLR_INFO, "Closing focused window");
-}
-
 void toggle_block_out_from_screenshare(void) {
 	output_t *focused = output_focused();
 
@@ -1024,46 +1010,6 @@ void toggle_monocle(void) {
 		return;
 
 	monocle_toggle(output_focused(), output_focused()->desk);
-}
-
-void set_tiled_layout(void) {
-	if (output_focused() == NULL || output_focused()->desk == NULL)
-		return;
-	desktop_t *d = output_focused()->desk;
-
-	layout_t target;
-	if (!layout_find_by_name("tiled", &target))
-		return;
-
-	layout_set(d, target);
-	d->user_layout = target;
-
-	arrange(output_focused(), d, true);
-	ipc_put_status(SUB_MASK_DESKTOP_LAYOUT, "desktop_layout[%s,%c]\n", d->name,
-		layout_to_char(d->layout));
-
-	if (d->focus != NULL)
-		focus_node(output_focused(), d, d->focus);
-}
-
-void toggle_master_stack(void) {
-	if (output_focused() == NULL || output_focused()->desk == NULL)
-		return;
-
-	desktop_t *d = output_focused()->desk;
-
-	layout_t target;
-	if (!layout_find_by_name("master_stack", &target))
-		return;
-
-	layout_toggle(d, target);
-
-	arrange(output_focused(), d, true);
-	ipc_put_status(SUB_MASK_DESKTOP_LAYOUT, "desktop_layout[%s,%c]\n", d->name,
-		layout_to_char(d->layout));
-
-	if (d->focus != NULL)
-		focus_node(output_focused(), d, d->focus);
 }
 
 void toggle_floating_layout(void) {

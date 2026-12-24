@@ -301,7 +301,6 @@ typedef struct {
 
 extern settings_t settings;
 
-void settings_init(void);
 void refresh_border_color_cache(void);
 void refresh_glow_color_cache(void);
 

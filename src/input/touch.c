@@ -13,7 +13,7 @@
 #include <wlr/types/wlr_xdg_shell.h>
 
 static void handle_touch_down(struct wl_listener *listener, void *data) {
-	touch_t *touch = wl_container_of(listener, touch, down);
+	(void)listener;
 	struct wlr_touch_down_event *event = data;
 
 	double lx, ly;
@@ -91,10 +91,7 @@ static void handle_touch_frame(struct wl_listener *listener, void *data) {
 	wlr_seat_touch_notify_frame(server.seat);
 }
 
-static void handle_touch_destroy(struct wl_listener *listener, void *data) {
-	(void)data;
-	touch_t *t = wl_container_of(listener, t, destroy);
-
+static void touch_remove(touch_t *t) {
 	wl_list_remove(&t->down.link);
 	wl_list_remove(&t->up.link);
 	wl_list_remove(&t->motion.link);
@@ -102,6 +99,13 @@ static void handle_touch_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&t->destroy.link);
 	wl_list_remove(&t->link);
 	free(t);
+}
+
+static void handle_touch_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	touch_t *t = wl_container_of(listener, t, destroy);
+
+	touch_remove(t);
 
 	if (server.num_touches > 0)
 		server.num_touches--;
@@ -144,12 +148,6 @@ void touch_fini(void) {
 	ONCE();
 	touch_t *t, *next;
 	wl_list_for_each_safe(t, next, &server.touches, link) {
-		wl_list_remove(&t->down.link);
-		wl_list_remove(&t->up.link);
-		wl_list_remove(&t->motion.link);
-		wl_list_remove(&t->frame.link);
-		wl_list_remove(&t->destroy.link);
-		wl_list_remove(&t->link);
-		free(t);
+		touch_remove(t);
 	}
 }

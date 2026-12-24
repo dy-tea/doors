@@ -161,7 +161,6 @@ void view_send_frame_done(view_t *view);
 void view_send_frame_done_iterator(struct wlr_scene_buffer *scene_buffer, int x, int y, void *data);
 void view_freeze_sibling_buffers(desktop_t *d, node_t *n);
 
-bool view_output_handler_point_accepts_input(struct wlr_scene_buffer *buffer, double *x, double *y);
 void view_handle_outputs_update(struct wl_listener *listener, void *data);
 
 bool view_init(view_t *view, view_type_t type);

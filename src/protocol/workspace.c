@@ -346,44 +346,38 @@ static void update_window_visibility(node_t *node, output_t *m, desktop_t *curre
 	if (!node_mon || node_mon != m)
 		return;
 
-	bool should_show = false;
-	bool found = false;
 	desktop_t *node_desk = NULL;
 	desktop_t *d;
 	wl_list_for_each(d, &m->desk_list, link) {
-		if (d->root != NULL) {
-			node_t *parent = node;
-			while (parent != NULL) {
-				if (parent == d->root) {
-					// this node belongs to desktop d
-					node_desk = d;
-					should_show = (d == current_desktop) || (d == under);
-					found = true;
-					goto found_desktop;
-				}
-				parent = parent->parent;
+		if (d->root == NULL)
+			continue;
+		node_t *parent = node;
+		while (parent != NULL) {
+			if (parent == d->root) {
+				// this node belongs to desktop d
+				node_desk = d;
+				break;
 			}
+			parent = parent->parent;
 		}
+		if (node_desk != NULL)
+			break;
 	}
 
-	if (!found) {
-		if (node->scratchpad) {
-			node_desk = node->desktop;
-			should_show = (node->desktop == current_desktop) || (node->desktop == under);
-			found = true;
-		} else if (node->client && (node->client->state == STATE_FLOATING ||
-				node->client->state == STATE_FULLSCREEN) && node->desktop != NULL) {
-			// a pinned window stays on screen on every desktop of its output
-			node_desk = node->desktop;
-			should_show = (node->desktop == current_desktop) || (node->desktop == under) ||
-				node_is_pinned(node);
-			found = true;
-		} else {
-			should_show = false;
-		}
+	bool should_show = false;
+	if (node_desk != NULL) {
+		should_show = (node_desk == current_desktop) || (node_desk == under);
+	} else if (node->scratchpad) {
+		node_desk = node->desktop;
+		should_show = (node->desktop == current_desktop) || (node->desktop == under);
+	} else if (node->client && (node->client->state == STATE_FLOATING ||
+			node->client->state == STATE_FULLSCREEN) && node->desktop != NULL) {
+		// a pinned window stays on screen on every desktop of its output
+		node_desk = node->desktop;
+		should_show = (node->desktop == current_desktop) || (node->desktop == under) ||
+			node_is_pinned(node);
 	}
 
-found_desktop:
 	// a layout can choose to reveal only part of the toplevels on its desktops
 	if (should_show && !layout_wants_visible(node_desk != NULL ? node_desk : current_desktop, node))
 		should_show = false;

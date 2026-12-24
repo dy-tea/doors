@@ -170,7 +170,6 @@ enum screen_shader_type {
 
 struct be_screen_shader_params {
 	enum screen_shader_type type;
-	const char *custom_glsl;
 	float time;
 	float scale;
 };

@@ -20,7 +20,6 @@ void diag_log_tail_write(int fd);
 void diag_stage_enter(diag_stage_t stage);
 void diag_stage_leave(void);
 
-const char *diag_stage_name(diag_stage_t stage);
 // stalls reported since startup
 size_t diag_stall_count(void);
 

@@ -283,7 +283,6 @@ struct vk_data {
 	int n_cached_views[3];
 
 	struct vk_fbo *scratch_fbo;
-	int scratch_w, scratch_h;
 
 #define VK_MAX_DRAW_CALLS 256
 	VkDescriptorSet desc_sets[3][VK_MAX_DRAW_CALLS];
@@ -2248,11 +2247,8 @@ static bool vk_blur(be_output_state_t *state, be_effect_resource_t src, int src_
 		}
 
 		struct vk_fbo *final_fbo = dst_fbo;
-		VkImage final_img = dst_img;
 		if (!final_fbo)
 			final_fbo = fbo0;
-		if (!final_img)
-			final_img = tex0;
 		for (int i = passes - 1; i >= 0; i--) {
 			bool final = (i == 0);
 			int uw = final ? src_w : lw[i - 1];

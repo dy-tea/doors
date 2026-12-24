@@ -167,7 +167,7 @@ bool list_rules(char *buf, size_t buf_size) {
 		if (r->consequence.has & RULE_TYPE_MONITOR)
 			ipc_buff(&b, "monitor=%s ", r->consequence.monitor);
 		if (r->consequence.has & RULE_TYPE_STATE) {
-			const char *state_str = "unknown";
+			const char *state_str;
 			switch (r->consequence.state) {
 			case STATE_TILED:
 				state_str = "tiled";
@@ -180,6 +180,9 @@ bool list_rules(char *buf, size_t buf_size) {
 				break;
 			case STATE_PSEUDO_TILED:
 				state_str = "pseudo_tiled";
+				break;
+			default:
+				state_str = "unknown";
 				break;
 			}
 			ipc_buff(&b, "state=%s ", state_str);

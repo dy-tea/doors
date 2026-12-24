@@ -968,10 +968,6 @@ bool scroller_view_offset_gesture_end(desktop_t *d) {
 	if (!s || s->column_count == 0)
 		return false;
 
-	double area_w = s->working_area.width;
-	if (area_w <= 1.0)
-		area_w = 1.0;
-
 	scroller_view_t v;
 	if (!scroller_view_setup(s, &v))
 		return false;

@@ -56,7 +56,6 @@ typedef struct effects_output_t {
 	uint32_t backdrop_gen;
 	uint32_t blur_gen;
 	uint32_t mica_gen;
-	uint32_t acrylic_gen;
 	uint32_t layer_blur_gen;
 	bool applying_effect_nodes;
 	bool effect_nodes_updated;
@@ -65,7 +64,6 @@ typedef struct effects_output_t {
 typedef struct effects_state_t {
 	bool available;
 	const effects_backend_t *backend;
-	void *backend_data;
 	int eviction_counter;
 } effects_state_t;
 

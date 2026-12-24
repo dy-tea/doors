@@ -21,17 +21,12 @@ typedef struct keyboard_t {
 
 	struct keyboard_group_t *group;
 	bool is_representative;
-
-	int repeat_rate;
-	int repeat_delay;
 } keyboard_t;
 
 typedef struct keyboard_group_t {
 	struct wlr_keyboard_group *wlr_group;
 	keyboard_t *representative;
 	struct wl_list link;
-	struct wl_listener keyboard_key;
-	struct wl_listener keyboard_modifiers;
 	struct wl_listener enter;
 	struct wl_listener leave;
 } keyboard_group_t;
@@ -53,7 +48,6 @@ void keyboard_group_remove_invalid(keyboard_t *keyboard);
 void focus_dir(direction_t dir);
 
 // window manipulation
-void close_focused(void);
 void toggle_floating(void);
 void tile_focused(void);
 void toggle_fullscreen(void);
@@ -74,10 +68,8 @@ void send_to_desktop(int desktop_index);
 void send_to_desktop_by_name(const char *name);
 void send_to_next_desktop(void);
 void send_to_prev_desktop(void);
-void set_tiled_layout(void);
 void toggle_monocle(void);
 void monocle_toggle(struct output_t *m, desktop_t *d);
-void toggle_master_stack(void);
 void toggle_floating_layout(void);
 
 // layout
