@@ -51,9 +51,6 @@ typedef struct effects_output_t {
 	struct wlr_swapchain *blur_swapchain;
 	struct wlr_swapchain *full_swapchain;
 
-	uint64_t cached_bg_tex;
-	bool bg_cache_valid;
-
 	bool shared_bg_valid;
 	bool combined_bg_valid;
 	uint32_t backdrop_gen;
@@ -61,7 +58,6 @@ typedef struct effects_output_t {
 	uint32_t mica_gen;
 	uint32_t acrylic_gen;
 	uint32_t layer_blur_gen;
-	uint32_t layer_region_generation;
 	bool applying_effect_nodes;
 	bool effect_nodes_updated;
 } effects_output_t;
@@ -80,7 +76,7 @@ void effects_fini(void);
 
 effects_output_t *effects_output_init(int width, int height);
 void effects_output_fini(effects_output_t *ctx);
-void effects_output_resize(effects_output_t *ctx, int width, int height, output_t *output);
+void effects_output_resize(effects_output_t *ctx, int width, int height);
 
 void effects_invalidate_mica(effects_output_t *ctx);
 

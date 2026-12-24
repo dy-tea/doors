@@ -85,7 +85,7 @@ static void on_blur_downsample(void) {
 	output_t *m;
 	wl_list_for_each(m, &mon_list, link) {
 		if (m && m->effects)
-			effects_output_resize(m->effects, m->width, m->height, m);
+			effects_output_resize(m->effects, m->width, m->height);
 	}
 }
 

@@ -96,6 +96,18 @@ static void transaction_destroy(transaction_t *txn) {
 	free(txn);
 }
 
+// true when tiled node has previous rect and new rect has differing size
+static bool tiled_rect_resized(const transaction_inst_t *instruction, const struct wlr_box *rect) {
+	const struct wlr_box *prev = &instruction->previous_tiled_rectangle;
+	return prev->width > 0 && prev->height > 0 && (prev->width != rect->width ||
+		prev->height != rect->height);
+}
+
+static bool view_content_size_changed(const view_t *view, const struct wlr_box *content) {
+	return (int)content->width != (int)view->geometry.width ||
+		(int)content->height != (int)view->geometry.height;
+}
+
 static struct wlr_box configure_box(view_t *view, const struct wlr_box *frame) {
 	struct wlr_box content = view_content_rectangle(view, *frame);
 	content.x = frame->x;
@@ -277,23 +289,20 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 	configure_rect.x = rect->x;
 	configure_rect.y = rect->y;
 
+	const bool tiled_resized = tiled_rect_resized(instruction, rect);
+
 	// don't wait for roundtrip with xwayland toplevels
 	if (view_to_xwayland(view)) {
+		const bool content_changed = view_content_size_changed(view, &configure_rect);
 		const bool resize_anim = !interactive && settings.enable_animations &&
-			!node->client->flags.anim_disabled && instruction->previous_tiled_rectangle.width > 0 &&
-			instruction->previous_tiled_rectangle.height > 0 &&
-			(instruction->previous_tiled_rectangle.width != rect->width ||
-			instruction->previous_tiled_rectangle.height != rect->height) &&
-			((int)configure_rect.width != (int)view->geometry.width ||
-			(int)configure_rect.height != (int)view->geometry.height);
+			!node->client->flags.anim_disabled && tiled_resized && content_changed;
 		if (resize_anim)
 			view_save_buffer(view);
 		wlr_log(WLR_INFO, "Transaction xwayland node %u: frame=(%d,%d %dx%d) content=(%dx%d) "
 			"current=(%dx%d) state=%d", node->id, rect->x, rect->y, rect->width, rect->height,
 				configure_rect.width, configure_rect.height, view->geometry.width, view->geometry.height,
 				instruction->state);
-		if ((int)configure_rect.width != (int)view->geometry.width ||
-				(int)configure_rect.height != (int)view->geometry.height) {
+		if (content_changed) {
 			view_configure(view, configure_rect);
 			view->geometry.width = configure_rect.width;
 			view->geometry.height = configure_rect.height;
@@ -305,17 +314,11 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 	}
 
 	if (node->output && scene_tree && (scene_tree->node.x != rect->x || scene_tree->node.y != rect->y ||
-		(instruction->previous_tiled_rectangle.width > 0 &&
-		(instruction->previous_tiled_rectangle.width != rect->width ||
-		instruction->previous_tiled_rectangle.height != rect->height))))
+		tiled_resized))
 		effects_dirty_rounded(node->output);
 
-	if (!interactive && node->client->view && instruction->previous_tiled_rectangle.width > 0 &&
-			instruction->previous_tiled_rectangle.height > 0 &&
-			(instruction->previous_tiled_rectangle.width != rect->width ||
-			instruction->previous_tiled_rectangle.height != rect->height)) {
+	if (!interactive && node->client->view && tiled_resized)
 		animation_start_resize(node->client->view, instruction->previous_tiled_rectangle, *rect);
-	}
 
 	const bool resizing = animation_is_resizing(node);
 

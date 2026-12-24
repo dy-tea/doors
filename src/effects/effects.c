@@ -321,8 +321,7 @@ void effects_output_fini(effects_output_t *ctx) {
 	free(ctx);
 }
 
-void effects_output_resize(effects_output_t *ctx, int width, int height, output_t *output) {
-	(void)output;
+void effects_output_resize(effects_output_t *ctx, int width, int height) {
 	if (!ctx || !effects_state.available)
 		return;
 	int new_bw, new_bh;
@@ -446,8 +445,8 @@ static struct wlr_box rounded_frame_rect(view_t *tl);
 static struct wlr_box get_animated_visible_rect(view_t *tl);
 
 // union of rects hidden during shared backdrop capture
-static void collect_hidden_blur_rects(output_t *output, effects_output_t *ctx,
-	pixman_region32_t *out, bool include_toplevels);
+static void collect_hidden_blur_rects(output_t *output, pixman_region32_t *out,
+	bool include_toplevels);
 
 // returns true when the damaged area reaches any visible surface that is not
 // hidden during the backdrop capture
@@ -477,6 +476,24 @@ static void scene_set_dest_size_guarded(struct wlr_scene_buffer *b, int w, int h
 static bool src_box_fits(const struct wlr_fbox *src, const struct wlr_buffer *buf) {
 	return src->x >= 0.0f && src->y >= 0.0f && src->x + src->width <= (float)buf->width &&
 		src->y + src->height <= (float)buf->height;
+}
+
+// offset needed to clip a rect that starts before output's left or top edge
+static int output_clip_offset(const int pos, const int output_origin) {
+	return pos < output_origin ? output_origin - pos : 0;
+}
+
+// map source box from output coordinates into downscaled blur buffer
+static struct wlr_fbox scale_blur_src_box(const struct wlr_fbox src, const effects_output_t *ctx,
+		const output_t *output) {
+	const float sx = (float)ctx->blur_w / (float)output->width;
+	const float sy = (float)ctx->blur_h / (float)output->height;
+	return (struct wlr_fbox){
+		.x = src.x * sx,
+		.y = src.y * sy,
+		.width = src.width * sx,
+		.height = src.height * sy,
+	};
 }
 
 // capture scene with all blur/mica/acrylic toplevel scene trees hidden
@@ -513,7 +530,7 @@ static be_effect_resource_t capture_bg_to_tex1_ex(output_t *output, effects_outp
 		struct wlr_scene_output *real_so = wlr_scene_get_scene_output(server.scene, output->wlr_output);
 		if (real_so && !pixman_region32_empty(&real_so->damage_ring.current)) {
 			pixman_region32_copy(&ctx->scratch_region_b, &real_so->damage_ring.current);
-			collect_hidden_blur_rects(output, ctx, &ctx->scratch_region_a, hide_blur_toplevels);
+			collect_hidden_blur_rects(output, &ctx->scratch_region_a, hide_blur_toplevels);
 			pixman_region32_subtract(&ctx->scratch_region_c, &ctx->scratch_region_b, &ctx->scratch_region_a);
 			// damage fully inside hidden rects may still change the backdrop when
 			// it reaches a visible surface stacked behind a blurred one
@@ -774,6 +791,19 @@ static bool blur_into_retained(effects_output_t *ctx, be_effect_resource_t src,
 		ctx->blur_h, NULL, 0);
 }
 
+static void clear_view_blur_buffers(output_t *output) {
+	view_t *tl;
+	wl_list_for_each(tl, &server.views, link) {
+		if (!tl->blur || blur_count(tl->blur) == 0 || !tl->node || !tl->node->client)
+			continue;
+		if (!tl->node->client->flags.shown)
+			continue;
+		if (!tl->node->output || tl->node->output != output)
+			continue;
+		blur_set_buffer_null(tl->blur);
+	}
+}
+
 static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blurred,
 		pixman_region32_t *damage, bool only_missing) {
 	effects_output_t *ctx = output->effects;
@@ -797,16 +827,7 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 		if (!shared_blurred.valid) {
 			shared_blurred = capture_bg_to_tex1(output, ctx, false, NULL, NULL);
 			if (!shared_blurred.valid) {
-				view_t *tl;
-				wl_list_for_each(tl, &server.views, link) {
-					if (!tl->blur || blur_count(tl->blur) == 0 || !tl->node || !tl->node->client)
-						continue;
-					if (!tl->node->client->flags.shown)
-						continue;
-					if (!tl->node->output || tl->node->output != output)
-						continue;
-					blur_set_buffer_null(tl->blur);
-				}
+				clear_view_blur_buffers(output);
 				return false;
 			}
 		}
@@ -815,16 +836,7 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 		// buffer stays at blur resolution, scene upscales it when drawing
 		if (!ensure_sized_buf(&ctx->blur_buf, ctx->blur_native, &ctx->blur_buf_w, &ctx->blur_buf_h,
 				ctx->blur_w, ctx->blur_h)) {
-			view_t *tl;
-			wl_list_for_each(tl, &server.views, link) {
-				if (!tl->blur || blur_count(tl->blur) == 0 || !tl->node || !tl->node->client)
-					continue;
-				if (!tl->node->client->flags.shown)
-					continue;
-				if (!tl->node->output || tl->node->output != output)
-					continue;
-				blur_set_buffer_null(tl->blur);
-			}
+			clear_view_blur_buffers(output);
 			return false;
 		}
 
@@ -918,6 +930,29 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 	return any;
 }
 
+// clip blur region rect to window frame, relative to frame
+static struct wlr_box clip_blur_rect_to_frame(const pixman_box32_t *box, const int rel_x,
+		const int rel_y, const struct wlr_box frame) {
+	int x0 = rel_x + box->x1;
+	int y0 = rel_y + box->y1;
+	int x1 = rel_x + box->x2;
+	int y1 = rel_y + box->y2;
+	if (x0 < 0)
+		x0 = 0;
+	if (y0 < 0)
+		y0 = 0;
+	if (x1 > frame.width)
+		x1 = frame.width;
+	if (y1 > frame.height)
+		y1 = frame.height;
+	return (struct wlr_box){
+		.x = x0,
+		.y = y0,
+		.width = x1 > x0 ? x1 - x0 : 0,
+		.height = y1 > y0 ? y1 - y0 : 0,
+	};
+}
+
 static void update_masked_blur_window(view_t *tl, output_t *output, struct wlr_buffer *buf,
 		const pixman_box32_t *boxes, int n_rects) {
 	struct wlr_box frame = rounded_frame_rect(tl);
@@ -936,44 +971,22 @@ static void update_masked_blur_window(view_t *tl, output_t *output, struct wlr_b
 		// one node per blur region rectangle, clipped to frame
 		int visible = 0;
 		for (int i = 0; i < n_rects; i++) {
-			int x0 = rel_x + boxes[i].x1;
-			int y0 = rel_y + boxes[i].y1;
-			int x1 = rel_x + boxes[i].x2;
-			int y1 = rel_y + boxes[i].y2;
-			if (x0 < 0)
-				x0 = 0;
-			if (y0 < 0)
-				y0 = 0;
-			if (x1 > frame.width)
-				x1 = frame.width;
-			if (y1 > frame.height)
-				y1 = frame.height;
-			if (x1 > x0 && y1 > y0)
+			struct wlr_box r = clip_blur_rect_to_frame(&boxes[i], rel_x, rel_y, frame);
+			if (r.width > 0 && r.height > 0)
 				visible++;
 		}
 		blur_set_node_count(tl->blur, tl->scene_tree, visible);
 		blur_set_buffer(tl->blur, visible > 0 ? buf : NULL);
 		int out_i = 0;
 		for (int i = 0; i < n_rects && out_i < visible; i++) {
-			int x0 = rel_x + boxes[i].x1;
-			int y0 = rel_y + boxes[i].y1;
-			int x1 = rel_x + boxes[i].x2;
-			int y1 = rel_y + boxes[i].y2;
-			if (x0 < 0)
-				x0 = 0;
-			if (y0 < 0)
-				y0 = 0;
-			if (x1 > frame.width)
-				x1 = frame.width;
-			if (y1 > frame.height)
-				y1 = frame.height;
-			if (x1 <= x0 || y1 <= y0)
+			struct wlr_box r = clip_blur_rect_to_frame(&boxes[i], rel_x, rel_y, frame);
+			if (r.width <= 0 || r.height <= 0)
 				continue;
 			struct wlr_fbox src = {
-				x0,
-				y0,
-				x1 - x0,
-				y1 - y0
+				r.x,
+				r.y,
+				r.width,
+				r.height
 			};
 			struct wlr_scene_buffer *node = blur_get(tl->blur, out_i++);
 			if (!node)
@@ -982,9 +995,9 @@ static void update_masked_blur_window(view_t *tl, output_t *output, struct wlr_b
 				blur_set_buffer_null(tl->blur);
 				break;
 			}
-			scene_set_pos_guarded(&node->node, frame_lx + x0, frame_ly + y0);
+			scene_set_pos_guarded(&node->node, frame_lx + r.x, frame_ly + r.y);
 			scene_set_source_box_guarded(node, &src);
-			scene_set_dest_size_guarded(node, x1 - x0, y1 - y0);
+			scene_set_dest_size_guarded(node, r.width, r.height);
 		}
 		return;
 	}
@@ -995,8 +1008,8 @@ static void update_masked_blur_window(view_t *tl, output_t *output, struct wlr_b
 		blur_set_buffer_null(tl->blur);
 		return;
 	}
-	int off_x = (frame.x < output->lx) ? (output->lx - frame.x) : 0;
-	int off_y = (frame.y < output->ly) ? (output->ly - frame.y) : 0;
+	int off_x = output_clip_offset(frame.x, output->lx);
+	int off_y = output_clip_offset(frame.y, output->ly);
 	src = (struct wlr_fbox){
 		off_x,
 		off_y,
@@ -1024,9 +1037,6 @@ static void update_region_blur_nodes(output_t *output, effects_output_t *ctx, vi
 		blur_set_buffer_null(tl->blur);
 		return;
 	}
-	float src_scale_x = (float)ctx->blur_w / (float)output->width;
-	float src_scale_y = (float)ctx->blur_h / (float)output->height;
-
 	blur_set_node_count(tl->blur, tl->scene_tree, n_rects);
 	blur_set_buffer(tl->blur, buf);
 	for (int i = 0; i < n_rects; i++) {
@@ -1048,13 +1058,10 @@ static void update_region_blur_nodes(output_t *output, effects_output_t *ctx, vi
 				wlr_scene_buffer_set_buffer(node, NULL);
 			continue;
 		}
-		int offset_x = (blur_rect.x < output->lx) ? (output->lx - blur_rect.x) : 0;
-		int offset_y = (blur_rect.y < output->ly) ? (output->ly - blur_rect.y) : 0;
+		int offset_x = output_clip_offset(blur_rect.x, output->lx);
+		int offset_y = output_clip_offset(blur_rect.y, output->ly);
 		scene_set_pos_guarded(&node->node, sox + bx + offset_x, soy + by + offset_y);
-		src.x *= src_scale_x;
-		src.y *= src_scale_y;
-		src.width *= src_scale_x;
-		src.height *= src_scale_y;
+		src = scale_blur_src_box(src, ctx, output);
 		scene_set_source_box_guarded(node, &src);
 		scene_set_dest_size_guarded(node, dw, dh);
 	}
@@ -1091,11 +1098,6 @@ static void push_blur_to_toplevels(output_t *output) {
 			continue;
 		}
 
-		// source box lives in the buffer's coordinate space
-		// shared buffer is at blur resolution (upscaled by the scene)
-		float src_scale_x = (float)ctx->blur_w / (float)output->width;
-		float src_scale_y = (float)ctx->blur_h / (float)output->height;
-
 		if (boxes) {
 			update_region_blur_nodes(output, ctx, tl, buf, boxes, n_rects);
 			continue;
@@ -1118,15 +1120,11 @@ static void push_blur_to_toplevels(output_t *output) {
 			blur_set_buffer_null(tl->blur);
 			continue;
 		}
-
-		int node_ox = (r.x < output->lx) ? (output->lx - r.x) : 0;
-		int node_oy = (r.y < output->ly) ? (output->ly - r.y) : 0;
+		src = scale_blur_src_box(src, ctx, output);
+		int node_ox = output_clip_offset(r.x, output->lx);
+		int node_oy = output_clip_offset(r.y, output->ly);
 		blur_set_buffer(tl->blur, buf);
 		scene_set_pos_guarded(&node->node, (r.x - lx) + node_ox, (r.y - ly) + node_oy);
-		src.x *= src_scale_x;
-		src.y *= src_scale_y;
-		src.width *= src_scale_x;
-		src.height *= src_scale_y;
 		scene_set_source_box_guarded(node, &src);
 		scene_set_dest_size_guarded(node, dw, dh);
 	}
@@ -1156,8 +1154,6 @@ void effects_update_slide_blur(output_t *output, view_t *tl) {
 			blur_set_buffer_null(tl->blur);
 			return;
 		}
-		float src_scale_x = (float)ctx->blur_w / (float)output->width;
-		float src_scale_y = (float)ctx->blur_h / (float)output->height;
 		if (boxes) {
 			update_region_blur_nodes(output, ctx, tl, ctx->blur_buf, boxes, n_rects);
 			return;
@@ -1168,12 +1164,9 @@ void effects_update_slide_blur(output_t *output, view_t *tl) {
 			blur_set_buffer_null(tl->blur);
 			return;
 		}
-		int off_x = (r.x < output->lx) ? (output->lx - r.x) : 0;
-		int off_y = (r.y < output->ly) ? (output->ly - r.y) : 0;
-		src.x *= src_scale_x;
-		src.y *= src_scale_y;
-		src.width *= src_scale_x;
-		src.height *= src_scale_y;
+		src = scale_blur_src_box(src, ctx, output);
+		int off_x = output_clip_offset(r.x, output->lx);
+		int off_y = output_clip_offset(r.y, output->ly);
 		blur_set_node_count(tl->blur, tl->scene_tree, 1);
 		struct wlr_scene_buffer *node = blur_get(tl->blur, 0);
 		if (!node || !src_box_fits(&src, ctx->blur_buf)) {
@@ -1195,9 +1188,7 @@ void effects_update_slide_blur(output_t *output, view_t *tl) {
 	update_masked_blur_window(tl, output, buf, boxes, n_rects);
 }
 
-static bool rebuild_live_blur_layers(output_t *output, be_effect_resource_t bg_tex,
-		pixman_region32_t *damage) {
-	(void)damage;
+static bool rebuild_live_blur_layers(output_t *output, be_effect_resource_t bg_tex) {
 	effects_output_t *ctx = output->effects;
 
 	struct be_blur_params bp;
@@ -1258,8 +1249,6 @@ static bool layer_blur_needs_rebuild(output_t *output, pixman_region32_t *damage
 static void push_blur_to_layers(output_t *output, struct wlr_buffer *buf) {
 	effects_output_t *ctx = output->effects;
 	ctx->applying_effect_nodes = true;
-	float src_scale_x = (float)ctx->blur_w / (float)output->width;
-	float src_scale_y = (float)ctx->blur_h / (float)output->height;
 	for (int i = 0; i < 4; i++) {
 		layer_surface_t *ls;
 		wl_list_for_each(ls, &output->layers[i], link) {
@@ -1311,15 +1300,12 @@ static void push_blur_to_layers(output_t *output, struct wlr_buffer *buf) {
 					continue;
 				}
 
-				int offset_x = (r.x < output->lx) ? (output->lx - r.x) : 0;
-				int offset_y = (r.y < output->ly) ? (output->ly - r.y) : 0;
+				int offset_x = output_clip_offset(r.x, output->lx);
+				int offset_y = output_clip_offset(r.y, output->ly);
 
 				// position at blur region offset within surface
 				scene_set_pos_guarded(&node->node, blur_r_x + offset_x, blur_r_y + offset_y);
-				src.x *= src_scale_x;
-				src.y *= src_scale_y;
-				src.width *= src_scale_x;
-				src.height *= src_scale_y;
+				src = scale_blur_src_box(src, ctx, output);
 				scene_set_source_box_guarded(node, &src);
 				scene_set_dest_size_guarded(node, dw, dh);
 			}
@@ -1463,8 +1449,8 @@ static void push_acrylic_to_toplevels(output_t *output) {
 			continue;
 		}
 
-		int node_ox = (r.x < output->lx) ? (output->lx - r.x) : 0;
-		int node_oy = (r.y < output->ly) ? (output->ly - r.y) : 0;
+		int node_ox = output_clip_offset(r.x, output->lx);
+		int node_oy = output_clip_offset(r.y, output->ly);
 		scene_set_pos_guarded(&tl->blur->acrylic_node->node, r.x - tree_x + node_ox,
 			r.y - tree_y + node_oy);
 		scene_set_source_box_guarded(tl->blur->acrylic_node, &src);
@@ -1581,8 +1567,8 @@ static void push_mica_to_toplevels(output_t *output) {
 				wlr_scene_buffer_set_buffer(tl->blur->mica_node, NULL);
 				continue;
 			}
-			int off_x = (frame.x < output->lx) ? (output->lx - frame.x) : 0;
-			int off_y = (frame.y < output->ly) ? (output->ly - frame.y) : 0;
+			int off_x = output_clip_offset(frame.x, output->lx);
+			int off_y = output_clip_offset(frame.y, output->ly);
 			src = (struct wlr_fbox){
 				off_x,
 				off_y,
@@ -1614,20 +1600,15 @@ static void push_mica_to_toplevels(output_t *output) {
 			scene_set_pos_guarded(&tl->blur->mica_node->node, 0, 0);
 			continue;
 		}
-		float src_scale_x = (float)ctx->blur_w / (float)output->width;
-		float src_scale_y = (float)ctx->blur_h / (float)output->height;
-		src.x *= src_scale_x;
-		src.y *= src_scale_y;
-		src.width *= src_scale_x;
-		src.height *= src_scale_y;
+		src = scale_blur_src_box(src, ctx, output);
 
 		int tree_x = 0, tree_y = 0;
 		if (!wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y)) {
 			wlr_scene_buffer_set_buffer(tl->blur->mica_node, NULL);
 			continue;
 		}
-		int node_ox = (r.x < output->lx) ? (output->lx - r.x) : 0;
-		int node_oy = (r.y < output->ly) ? (output->ly - r.y) : 0;
+		int node_ox = output_clip_offset(r.x, output->lx);
+		int node_oy = output_clip_offset(r.y, output->ly);
 		scene_set_pos_guarded(&tl->blur->mica_node->node, r.x - tree_x + node_ox, r.y - tree_y + node_oy);
 		scene_set_source_box_guarded(tl->blur->mica_node, &src);
 		scene_set_dest_size_guarded(tl->blur->mica_node, dw, dh);
@@ -1672,9 +1653,8 @@ static struct wlr_box get_animated_visible_rect(view_t *tl) {
 }
 
 // union of rects hidden during backdrop capture
-static void collect_hidden_blur_rects(output_t *output, effects_output_t *ctx,
-		pixman_region32_t *out, bool include_toplevels) {
-	(void)ctx;
+static void collect_hidden_blur_rects(output_t *output, pixman_region32_t *out,
+		bool include_toplevels) {
 	pixman_region32_clear(out);
 
 	if (include_toplevels) {
@@ -3057,7 +3037,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 	blur_output_sizes(output->width, output->height, &want_bw, &want_bh);
 	if (ctx->width != output->width || ctx->height != output->height || ctx->blur_w != want_bw ||
 		ctx->blur_h != want_bh)
-		effects_output_resize(ctx, output->width, output->height, output);
+		effects_output_resize(ctx, output->width, output->height);
 
 	bool bg_damaged = workspace_warmup || effect_regions_damaged(output,
 		scene_output) || effects_pending_update(output);
@@ -3223,15 +3203,15 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 		if (unified) {
 			be_effect_resource_t layer_bg = capture_bg_combined(output, ctx);
 			if (layer_bg.valid && settings.blur_enabled)
-				rebuild_live_blur_layers(output, layer_bg, &scene_output->damage_ring.current);
+				rebuild_live_blur_layers(output, layer_bg);
 			else if (settings.blur_enabled)
-				rebuild_live_blur_layers(output, (be_effect_resource_t){0}, &scene_output->damage_ring.current);
+				rebuild_live_blur_layers(output, (be_effect_resource_t){0});
 			push_blur_to_layers(output, ctx->layer_blur_buf);
 		} else {
 			bool any_layer_needs_blur = settings.blur_enabled && layer_blur_needs_rebuild(output,
 				&scene_output->damage_ring.current);
 			if (any_layer_needs_blur) {
-				rebuild_live_blur_layers(output, (be_effect_resource_t){0}, &scene_output->damage_ring.current);
+				rebuild_live_blur_layers(output, (be_effect_resource_t){0});
 				push_blur_to_layers(output, ctx->layer_blur_buf);
 			}
 		}
@@ -3310,7 +3290,7 @@ layer_only_frame:
 		blur_output_sizes(output->width, output->height, &want_bw, &want_bh);
 		if (ctx->width != output->width || ctx->height != output->height || ctx->blur_w != want_bw ||
 			ctx->blur_h != want_bh)
-			effects_output_resize(ctx, output->width, output->height, output);
+			effects_output_resize(ctx, output->width, output->height);
 	}
 
 	if (rounded_dirty && effects_backend->flush_staging)
@@ -3322,7 +3302,7 @@ layer_only_frame:
 		bool any_layer_needs_blur = settings.blur_enabled && layer_blur_needs_rebuild(output,
 			&scene_output->damage_ring.current);
 		if (any_layer_needs_blur) {
-			rebuild_live_blur_layers(output, (be_effect_resource_t){0}, &scene_output->damage_ring.current);
+			rebuild_live_blur_layers(output, (be_effect_resource_t){0});
 			push_blur_to_layers(output, ctx->layer_blur_buf);
 		}
 	}
