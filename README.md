@@ -7,7 +7,7 @@ _Tiling Wayland compositor_
 [Highlights](#highlights) · [Screenshots](#screenshots) · [Building](#building) · [Configuration](#configuration) · [Packages](#packages)
 
 <br>
-<img alt="Tiled layout" src="https://dawn.wine/api/v1/repos/CreeperFace/doors/media/repository/tiled_layout.png">
+<img alt="Tiled layout" src="assets/screenshots/tiled_layout.png">
 </div>
 <br>
 
@@ -24,10 +24,10 @@ _Tiling Wayland compositor_
 ## Screenshots
 
 
-| ![Resized window with presel](https://dawn.wine/api/v1/repos/CreeperFace/doors/media/repository/resized_windows_with_presel.png) | ![Scroller Layout](https://dawn.wine/api/v1/repos/StarTwi/doors/media/repository/scroller_layout.png) |
+| ![Resized window with presel] | ![Scroller Layout] |
 | :---: | :---: |
 | *Resized windows with presel* | *Scroller Layout* |
-| ![Floating window with blur and rounding](https://dawn.wine/api/v1/repos/CreeperFace/doors/media/repository/floating_window_blur_rounding.png) | ![Master stack layout](https://dawn.wine/api/v1/repos/CreeperFace/doors/media/repository/master_stack_layout.png) |
+| ![Floating window with blur and rounding] | ![Master stack layout] |
 | *Floating window with blur and rounding* | *Master stack layout* |
 
 _Above screenshots are a laptop running doors with noctalia 5.1.0._
@@ -78,3 +78,10 @@ See [docs](docs) for more information.
 |---|---|
 | **Arch Linux** | [`doors-git`](https://aur.archlinux.org/packages/doors-git) on the AUR |
 | **Nix** | A flake maintained by [foxtrottt](https://github.com/duckysocks22) |
+
+<!----------------------------------------------------------------------------->
+
+[Resized window with presel]: ./assets/screenshots/resized_windows_with_presel.png
+[Scroller Layout]: ./assets/screenshots/scroller_layout.png
+[Floating window with blur and rounding]: ./assets/screenshots/floating_window_blur_rounding.png
+[Master stack layout]: ./assets/screenshots/master_stack_layout.png
