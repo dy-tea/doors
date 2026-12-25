@@ -45,7 +45,7 @@ pkgs.runCommand "doors-config-parity" {
     | grep -oE '\{"[a-z0-9_]+"' | sed -E 's/^\{"//; s/"$//' > "$work/specials.txt"
 
   # settings a layout declares, e.g. .name = "pan_fingers"
-  sed -n '/const setting_t [a-z_]*\[\] = {/,/^};/p' ${src}/src/layout/*.c \
+  sed -n '/const setting_t [a-z_]*\[[A-Za-z0-9_]*\] = {/,/^};/p' ${src}/src/layout/*.c \
     | grep -oE '\.name = "[a-z0-9_]+"' | sed -E 's/^\.name = "//; s/"$//' > "$work/layout-settings.txt"
 
   # scroller options the layout exposes as commands rather than table entries

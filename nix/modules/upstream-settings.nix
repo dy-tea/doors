@@ -515,6 +515,11 @@ in
       (mkFloat "dim_scratchpad" [ "dim" "scratchpad" ] unit "Opacity of the scrim over the desktop below the shown scratchpad, in place of dim_special." 0.2)
       (mkRgba "dim_color" [ "dim" "color" ] "Colour of the dim scrim." [ 0.0 0.0 0.0 1.0 ])
 
+      # opacity
+      (mkFloat "active_opacity" [ "opacity" "active" ] unit "Opacity of the focused window, multiplied with the window's own opacity." 1.0)
+      (mkFloat "inactive_opacity" [ "opacity" "inactive" ] unit "Opacity of unfocused windows, multiplied with the window's own opacity." 1.0)
+      (mkFloat "fullscreen_opacity" [ "opacity" "fullscreen" ] unit "Opacity of fullscreen windows, multiplied with the window's own opacity." 1.0)
+
       # borders
       (mkFloat "border_radius" [ "border" "radius" ] (between 0.0 1000.0) "Corner radius of windows, in pixels. A border_radius window rule overrides it. 0 draws square corners." 8.0)
       (mkStr "normal_border_color" [ "border" "normal" "color" ] hexColor "Border colour of unfocused windows, or the base colour when a gradient is set." "444444")
@@ -667,6 +672,7 @@ in
       })
 
       # input
+      (mkEnum "keyboard_grouping" [ "input" "keyboard-grouping" ] [ "default" "none" "smart" ] "How keyboards are grouped into one wlr keyboard group." "default")
       (mkIntBetween 0 1000 "hotcorner_threshold" [ "input" "hotcorner-threshold" ] "Distance from an output corner that counts as being in a hot corner, in pixels." 20)
       (mkIntBetween 0 60000 "hotcorner_cooldown_ms" [ "input" "hotcorner-cooldown-ms" ] "Minimum time between hot corner triggers, in milliseconds." 300)
       (mkIntBetween 1 10000 "long_press_ms" [ "input" "long-press-ms" ] "Time a long-press keybind must be held before it runs, in milliseconds." 500)
