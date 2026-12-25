@@ -6,6 +6,7 @@
 #include "settings.h"
 #include <limits.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #define CFG_DEFAULTS_ARENA (32 * 1024)

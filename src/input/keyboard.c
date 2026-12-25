@@ -7,6 +7,7 @@
 #include "ipc/ipc.h"
 #include "layout/floating.h"
 #include "layout/layout.h"
+#include "layout/scroller.h"
 #include "macros.h"
 #include "output/output.h"
 #include "protocol/global_shortcuts.h"
@@ -824,7 +825,7 @@ void focus_last_desktop(void) {
 }
 
 static void send_focused_node_to_desktop(desktop_t *target, const bool apply_initial_polarity,
-		const bool clamp_float) {
+		const bool clamp_float, const bool whole_column, const bool follow) {
 	if (output_focused() == NULL || target == NULL)
 		return;
 
@@ -833,8 +834,8 @@ static void send_focused_node_to_desktop(desktop_t *target, const bool apply_ini
 	if (output_focused()->desk == NULL || output_focused()->desk->focus == NULL)
 		return;
 
-	node_t *n = output_focused()->desk->focus;
-	if (n == NULL || n->client == NULL)
+	node_t *focused = output_focused()->desk->focus;
+	if (focused == NULL || focused->client == NULL)
 		return;
 
 	desktop_t *src_desk = output_focused()->desk;
@@ -845,103 +846,145 @@ static void send_focused_node_to_desktop(desktop_t *target, const bool apply_ini
 		return;
 	}
 
-	n->destroying = false;
-	n->ntxnrefs = 0;
+	node_t **column_nodes = NULL;
+	int column_count = 0;
+	bool use_column = whole_column && src_desk->layout == LAYOUT_SCROLLER &&
+		scroller_is_tiled(focused->client) && (column_count = scroller_active_column_nodes(src_desk,
+		&column_nodes)) > 0;
+	if (use_column) {
+		bool has_focused = false;
+		for (int i = 0; i < column_count; i++)
+			if (column_nodes[i] == focused)
+				has_focused = true;
+		if (!has_focused) {
+			free(column_nodes);
+			column_nodes = NULL;
+			column_count = 0;
+			use_column = false;
+		}
+	}
 
-	client_set_visible(n->client, false);
-	// remove from source desktop
-	remove_node(src_desk, n);
+	if (use_column)
+		src_desk->focus = NULL;
+
+	node_t *single = focused;
+	node_t **nodes = use_column ? column_nodes : &single;
+	const int count = use_column ? column_count : 1;
+
+	for (int i = 0; i < count; i++) {
+		node_t *n = nodes[i];
+		if (n == NULL || n->client == NULL)
+			continue;
+
+		n->destroying = false;
+		n->ntxnrefs = 0;
+
+		client_set_visible(n->client, false);
+
+		// remove from source desktop
+		remove_node(src_desk, n);
+
+		// floating toplevels live outside tree
+		if (IS_FLOATING(n->client))
+			n->desktop = target;
+		else
+			insert_node(target, n, find_public(target));
+		n->output = target_mon;
+		target->focus = n;
+
+		if (clamp_float)
+			float_node_clamp(target_mon, target, n);
+
+		// ensure the moved node respects initial_polarity (only where requested)
+		if (apply_initial_polarity && n->parent != NULL) {
+			if (settings.initial_polarity == FIRST_CHILD && n->parent->second_child == n) {
+				// node is second child but should be first, swap them
+				node_t *p = n->parent;
+				node_t *sibling = p->first_child;
+				p->first_child = n;
+				p->second_child = sibling;
+				n->parent = p;
+
+				if (sibling != NULL)
+					sibling->parent = p;
+			} else if (settings.initial_polarity == SECOND_CHILD && n->parent->first_child == n) {
+				// node is first child but should be second, swap them
+				node_t *p = n->parent;
+				node_t *sibling = p->second_child;
+				p->second_child = n;
+				p->first_child = sibling;
+				n->parent = p;
+
+				if (sibling != NULL)
+					sibling->parent = p;
+			}
+		}
+	}
+
+	free(column_nodes);
+	if (use_column && target->layout == LAYOUT_SCROLLER)
+		scroller_transfer_active_column(src_desk, target);
+	target->focus = focused;
 
 	// update focus on source desktop
-	if (src_desk->focus == n) {
-		if (src_desk->root != NULL) {
-			node_t *new_focus = first_extrema(src_desk->root);
-			if (new_focus != NULL) {
-				src_desk->focus = new_focus;
-				focus_node(output_focused(), src_desk, new_focus);
-			} else {
-				src_desk->focus = NULL;
-			}
+	if (src_desk->root != NULL) {
+		node_t *new_focus = first_extrema(src_desk->root);
+		if (new_focus != NULL) {
+			src_desk->focus = new_focus;
+			focus_node(output_focused(), src_desk, new_focus);
 		} else {
 			src_desk->focus = NULL;
 		}
-	}
-
-	// floating toplevels live outside the tree
-	if (IS_FLOATING(n->client)) {
-		n->desktop = target;
 	} else {
-		insert_node(target, n, find_public(target));
-	}
-	target->focus = n;
-
-	// ensure the moved node respects initial_polarity (only where requested)
-	if (apply_initial_polarity && n->parent != NULL) {
-		if (settings.initial_polarity == FIRST_CHILD && n->parent->second_child == n) {
-			// node is second child but should be first, swap them
-			node_t *p = n->parent;
-			node_t *sibling = p->first_child;
-			p->first_child = n;
-			p->second_child = sibling;
-			n->parent = p;
-
-			if (sibling != NULL)
-				sibling->parent = p;
-		} else if (settings.initial_polarity == SECOND_CHILD && n->parent->first_child == n) {
-			// node is first child but should be second, swap them
-			node_t *p = n->parent;
-			node_t *sibling = p->second_child;
-			p->second_child = n;
-			p->first_child = sibling;
-			n->parent = p;
-
-			if (sibling != NULL)
-				sibling->parent = p;
-		}
+		src_desk->focus = NULL;
 	}
 
 	arrange(output_focused(), src_desk, true);
-	swallow_release(src_desk, n);
+	swallow_release(src_desk, focused);
 	arrange(target_mon, target, false);
 
-	n->output = target_mon;
-
-	if (clamp_float)
-		float_node_clamp(target_mon, target, n);
+	if (follow && target->focus != NULL) {
+		workspace_switch_to_desktop(target->name);
+		focus_node(target_mon, target, target->focus);
+	}
 
 	wlr_log(WLR_INFO, "Sent window to desktop: %s (n->output=%p target_mon=%p)", target->name,
-		(void *)n->output, (void *)target_mon);
+		(void *)target->focus, (void *)target_mon);
 
 	// a special desktop with no windows left goes away
 	desktop_special_close_if_empty(src_desk);
 }
 
-void send_to_desktop(const int desktop_index) {
+static bool send_desktop_by_index(const int desktop_index, desktop_t **out) {
 	if (output_focused() == NULL)
-		return;
+		return false;
 
-	// get index of desktop
-	desktop_t *target = NULL, *d;
 	int idx = 0;
+	desktop_t *d;
 	wl_list_for_each(d, &output_focused()->desk_list, link) {
 		if (d->special)
 			continue;
 		if (idx == desktop_index) {
-			target = d;
-			break;
+			*out = d;
+			return true;
 		}
 		++idx;
 	}
 
-	if (!target) {
-		wlr_log(WLR_ERROR, "Desktop not found at index: %d", desktop_index);
-		return;
-	}
-
-	send_focused_node_to_desktop(target, false, true);
+	wlr_log(WLR_ERROR, "Desktop not found at index: %d", desktop_index);
+	return false;
 }
 
-void send_to_desktop_by_name(const char *name) {
+void send_to_desktop(const int desktop_index) {
+	desktop_t *target = NULL;
+	if (!send_desktop_by_index(desktop_index, &target))
+		return;
+
+	send_focused_node_to_desktop(target, false, true, false, false);
+}
+
+static void send_to_desktop_by_name_opts_impl(const char *name, const bool whole_column,
+		const bool follow) {
 	if (output_focused() == NULL)
 		return;
 
@@ -951,33 +994,56 @@ void send_to_desktop_by_name(const char *name) {
 		return;
 	}
 
-	send_focused_node_to_desktop(target, true, false);
+	send_focused_node_to_desktop(target, true, false, whole_column, follow);
+}
+
+void send_to_desktop_by_name_opts(const char *name, const bool follow) {
+	send_to_desktop_by_name_opts_impl(name, false, follow);
+}
+
+void send_to_desktop_by_name(const char *name) {
+	send_to_desktop_by_name_opts(name, false);
+}
+
+void send_column_to_desktop_by_name(const char *name, const bool follow) {
+	send_to_desktop_by_name_opts_impl(name, true, follow);
+}
+
+static void send_to_relative_desktop(const bool next, const bool whole_column, const bool follow) {
+	const output_t *focused = output_focused();
+
+	if (focused == NULL || focused->desk == NULL)
+		return;
+
+	desktop_t *target = desktop_next_normal(focused->desk, next);
+	if (target != NULL) {
+		send_to_desktop_by_name_opts_impl(target->name, whole_column, follow);
+		wlr_log(WLR_INFO, "Sent window to %s desktop", next ? "next" : "previous");
+	}
+}
+
+void send_to_next_desktop_opts(const bool follow) {
+	send_to_relative_desktop(true, false, follow);
 }
 
 void send_to_next_desktop(void) {
-	const output_t *focused = output_focused();
+	send_to_next_desktop_opts(false);
+}
 
-	if (focused == NULL || focused->desk == NULL)
-		return;
+void send_column_to_next_desktop(const bool follow) {
+	send_to_relative_desktop(true, true, follow);
+}
 
-	desktop_t *next = desktop_next_normal(focused->desk, true);
-	if (next != NULL) {
-		send_to_desktop_by_name(next->name);
-		wlr_log(WLR_INFO, "Sent window to next desktop");
-	}
+void send_to_prev_desktop_opts(const bool follow) {
+	send_to_relative_desktop(false, false, follow);
 }
 
 void send_to_prev_desktop(void) {
-	const output_t *focused = output_focused();
+	send_to_prev_desktop_opts(false);
+}
 
-	if (focused == NULL || focused->desk == NULL)
-		return;
-
-	desktop_t *prev = desktop_next_normal(focused->desk, false);
-	if (prev != NULL) {
-		send_to_desktop_by_name(prev->name);
-		wlr_log(WLR_INFO, "Sent window to previous desktop");
-	}
+void send_column_to_prev_desktop(const bool follow) {
+	send_to_relative_desktop(false, true, follow);
 }
 
 void monocle_toggle(output_t *m, desktop_t *d) {

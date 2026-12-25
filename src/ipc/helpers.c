@@ -1,4 +1,5 @@
 #include "ipc/helpers.h"
+#include "parse.h"
 #include "protocol/workspace.h"
 #include "server.h"
 #include "str.h"
@@ -118,6 +119,29 @@ desktop_t *ipc_desktop_by_name(ipc_args_t *a, const char *name) {
 	if (!d)
 		ipc_fail(a, "Desktop \"%s\" not found\n", name);
 	return d;
+}
+
+desktop_t *ipc_desktop_by_arg(ipc_args_t *a, const char *name) {
+	desktop_t *target = find_desktop_by_name(name);
+	if (target != NULL)
+		return target;
+
+	long idx;
+	output_t *focused = server.focused_output;
+	if (focused != NULL && parse_long(name, &idx) && idx >= 1 && idx <= 10) {
+		int count = 0;
+		desktop_t *d;
+		wl_list_for_each(d, &focused->desk_list, link) {
+			if (d->special)
+				continue;
+			if (count == (int)(idx - 1))
+				return d;
+			count++;
+		}
+	}
+
+	ipc_fail(a, "Desktop \"%s\" not found\n", name);
+	return NULL;
 }
 
 // shared by "node -o" and "tree presel_ratio"

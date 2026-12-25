@@ -1,9 +1,7 @@
 #pragma once
 
 #include "ipc/args.h"
-#include "ipc/ipc.h"
 #include "output/output.h"
-#include "types.h"
 
 #include <stdbool.h>
 
@@ -17,5 +15,6 @@ node_t *ipc_focused_nonvacant(ipc_args_t *a, output_t **out);
 desktop_t *ipc_focused_desk(ipc_args_t *a, output_t **out);
 output_t *ipc_output_by_name(ipc_args_t *a, const char *name);
 desktop_t *ipc_desktop_by_name(ipc_args_t *a, const char *name);
+desktop_t *ipc_desktop_by_arg(ipc_args_t *a, const char *name);
 void ipc_presel_ratio(ipc_args_t *a);
 void ipc_circulate(ipc_args_t *a);

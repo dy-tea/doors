@@ -78,6 +78,17 @@ typedef struct {
 	float proportion_single;
 } scroller_client_rules_t;
 
+static bool scroller_client_in_tree(const desktop_t *d, const client_t *c) {
+	if (d == NULL || d->root == NULL || c == NULL)
+		return false;
+
+	FOR_EACH_LEAF(n, d->root)
+		if (n->client == c)
+			return true;
+
+	return false;
+}
+
 // the width a rule asks this client's column to start at, 0 when it sets none
 static double scroller_client_rule_width(const client_t *c) {
 	const scroller_client_rules_t *rules = client_layout_state_peek(c, LAYOUT_SCROLLER);
@@ -481,12 +492,106 @@ bool scroller_add_tile(desktop_t *d, client_t *client, const bool activate) {
 
 	// adjust active_column_idx
 	if (activate) {
+		const int prev = s->active_column_idx;
 		s->active_column_idx = insert_col;
 		s->activate_prev_column_on_removal = true;
+		if (prev != insert_col && s->working_area.width > 0)
+			scroller_recenter_view(s, prev);
 	} else if (s->active_column_idx >= insert_col)
 		s->active_column_idx++;
 
+	const double rule_width = scroller_client_rule_width(client);
+	if (rule_width > 0.0)
+		new_col->width = (scroller_size_t){
+			SCROLLER_SIZE_PROPORTION,
+			rule_width
+		};
+
 	return true;
+}
+
+static bool scroller_insert_tile(scroller_column_t *col, const int idx, client_t *client) {
+	if (col == NULL || client == NULL || idx < 0 || idx > col->tile_count)
+		return false;
+
+	if (!tile_grow(col))
+		return false;
+
+	scroller_tile_t tile = {0};
+	tile.client = client;
+	tile.height.type = SCROLLER_HEIGHT_AUTO;
+	tile.height.value = 1.0;
+
+	memmove(&col->tiles[idx + 1], &col->tiles[idx],
+		(size_t)(col->tile_count - idx) * sizeof(scroller_tile_t));
+	col->tiles[idx] = tile;
+	col->tile_count++;
+	return true;
+}
+
+static int scroller_insert_column(scroller_state_t *s, const int pos, client_t *client,
+		scroller_size_t width) {
+	if (s == NULL || client == NULL)
+		return -1;
+
+	scroller_column_t col = {0};
+	col.width = width;
+	if (!tile_grow(&col))
+		return -1;
+
+	col.tiles[0].client = client;
+	col.tiles[0].height.type = SCROLLER_HEIGHT_AUTO;
+	col.tiles[0].height.value = 1.0;
+	col.tile_count = 1;
+	col.active_tile_idx = 0;
+
+	if (!column_grow(s)) {
+		free(col.tiles);
+		return -1;
+	}
+
+	const int insert = CLAMP(pos, 0, s->column_count);
+	memmove(&s->columns[insert + 1], &s->columns[insert],
+		(size_t)(s->column_count - insert) * sizeof(scroller_column_t));
+	s->columns[insert] = col;
+	s->column_count++;
+	return insert;
+}
+
+// keeps scroller columns in sync with tiled leaves of desktop
+static void scroller_reconcile_tiles(scroller_state_t *s, desktop_t *d) {
+	if (s == NULL || d == NULL)
+		return;
+
+	for (int i = s->column_count - 1; i >= 0; i--) {
+		for (int j = s->columns[i].tile_count - 1; j >= 0; j--) {
+			client_t *c = s->columns[i].tiles[j].client;
+			if (c != NULL && c->view != NULL && c->view->node != NULL && scroller_client_in_tree(d, c))
+				continue;
+
+			if (c != NULL)
+				scroller_remove_tile(d, c, NULL);
+		}
+	}
+
+	if (d->root != NULL) {
+		FOR_EACH_LEAF(n, d->root) {
+			client_t *c = n->client;
+			if (c == NULL || !scroller_is_tiled(c))
+				continue;
+			if (!find_tile(s, c, NULL, NULL))
+				scroller_add_tile(d, c, false);
+		}
+	}
+
+	if (s->column_count == 0) {
+		s->active_column_idx = 0;
+		s->activate_prev_column_on_removal = false;
+	} else if (s->active_column_idx >= s->column_count) {
+		s->active_column_idx = s->column_count - 1;
+	} else if (s->active_column_idx < 0) {
+		s->active_column_idx = 0;
+	}
 }
 
 bool scroller_add_tile_to_column(desktop_t *d, client_t *client, const int col_idx,
@@ -817,6 +922,8 @@ void scroller_arrange(struct output_t *m, desktop_t *d, struct wlr_box available
 	if (s->column_count == 0 && d->root)
 		populate_from_tree(s, d);
 
+	scroller_reconcile_tiles(s, d);
+
 	if (s->column_count == 0)
 		return;
 
@@ -1050,7 +1157,12 @@ static bool scroller_activate_column(desktop_t *d, int idx) {
 static int scroller_search_column(scroller_state_t *s, int from, int step) {
 	for (int i = 0; i < s->column_count; i++) {
 		int idx = from + step * (i + 1);
-		idx = (idx % s->column_count + s->column_count) % s->column_count;
+		if (!settings.focus_wrapping) {
+			if (idx < 0 || idx >= s->column_count)
+				return -1;
+		} else {
+			idx = (idx % s->column_count + s->column_count) % s->column_count;
+		}
 		if (scroller_column_focusable(&s->columns[idx]))
 			return idx == from ? -1 : idx;
 	}
@@ -1613,6 +1725,81 @@ bool scroller_expand_column_to_available_width(const desktop_t *d) {
 	return true;
 }
 
+int scroller_active_column_nodes(desktop_t *d, node_t ***out_nodes) {
+	if (out_nodes != NULL)
+		*out_nodes = NULL;
+
+	scroller_state_t *s = scroller_state(d);
+	if (s == NULL || s->column_count == 0)
+		return 0;
+
+	const scroller_column_t *col = &s->columns[CLAMP(s->active_column_idx, 0, s->column_count - 1)];
+	int count = 0;
+	for (int j = 0; j < col->tile_count; j++) {
+		client_t *c = col->tiles[j].client;
+		if (c != NULL && c->view != NULL && c->view->node != NULL)
+			count++;
+	}
+	if (count == 0)
+		return 0;
+
+	node_t **nodes = calloc((size_t)count, sizeof(*nodes));
+	if (nodes == NULL)
+		return 0;
+
+	int i = 0;
+	for (int j = 0; j < col->tile_count; j++) {
+		client_t *c = col->tiles[j].client;
+		if (c != NULL && c->view != NULL && c->view->node != NULL)
+			nodes[i++] = c->view->node;
+	}
+
+	if (out_nodes != NULL)
+		*out_nodes = nodes;
+	else
+		free(nodes);
+	return i;
+}
+
+bool scroller_transfer_active_column(desktop_t *src, desktop_t *dst) {
+	if (src == NULL || dst == NULL || src == dst)
+		return false;
+
+	scroller_state_t *ss = scroller_state(src);
+	if (ss == NULL || ss->column_count == 0)
+		return false;
+
+	scroller_state_t *ds = scroller_state_ensure(dst);
+	if (ds == NULL || !column_grow(ds))
+		return false;
+
+	const int col = CLAMP(ss->active_column_idx, 0, ss->column_count - 1);
+	const scroller_column_t moved = ss->columns[col];
+
+	memmove(&ss->columns[col], &ss->columns[col + 1],
+		(size_t)(ss->column_count - col - 1) * sizeof(scroller_column_t));
+	ss->column_count--;
+	if (ss->column_count == 0) {
+		ss->active_column_idx = 0;
+		ss->activate_prev_column_on_removal = false;
+	} else if (col == ss->active_column_idx) {
+		if (ss->activate_prev_column_on_removal && ss->active_column_idx > 0)
+			ss->active_column_idx--;
+		else if (ss->active_column_idx >= ss->column_count)
+			ss->active_column_idx = ss->column_count - 1;
+		ss->activate_prev_column_on_removal = false;
+	} else if (col < ss->active_column_idx) {
+		ss->active_column_idx--;
+	}
+
+	const int insert = ds->column_count;
+	ds->columns[insert] = moved;
+	ds->column_count++;
+	ds->active_column_idx = insert;
+	ds->activate_prev_column_on_removal = false;
+	return true;
+}
+
 static scroller_column_t *scroller_active_column(scroller_state_t *s) {
 	if (!s || s->column_count == 0)
 		return NULL;
@@ -1797,6 +1984,71 @@ static bool scroller_resize(output_t *m, desktop_t *d, const direction_t dir, co
 	return true;
 }
 
+static bool scroller_drag_drop(desktop_t *d, node_t *dragged, node_t *target, const uint32_t edge) {
+	if (d == NULL || dragged == NULL || target == NULL || dragged->client == NULL ||
+		target->client == NULL || dragged->desktop != d || target->desktop != d ||
+		!scroller_is_tiled(dragged->client) || !scroller_is_tiled(target->client))
+		return false;
+
+	scroller_state_t *s = scroller_state_ensure(d);
+	if (s == NULL)
+		return false;
+
+	scroller_reconcile_tiles(s, d);
+
+	int src_col, src_tile, dst_col, dst_tile;
+	if (!find_tile(s, dragged->client, &src_col, &src_tile) || !find_tile(s, target->client, &dst_col,
+		&dst_tile))
+		return false;
+
+	if (edge == WLR_EDGE_NONE) {
+		const scroller_tile_t tmp = s->columns[src_col].tiles[src_tile];
+		s->columns[src_col].tiles[src_tile] = s->columns[dst_col].tiles[dst_tile];
+		s->columns[dst_col].tiles[dst_tile] = tmp;
+
+		const int prev = s->active_column_idx;
+		s->active_column_idx = dst_col;
+		s->columns[dst_col].active_tile_idx = dst_tile;
+		s->activate_prev_column_on_removal = false;
+		if (prev != dst_col && s->working_area.width > 0)
+			scroller_recenter_view(s, prev);
+		return true;
+	}
+
+	const scroller_size_t width = s->columns[src_col].width;
+	scroller_remove_tile(d, dragged->client, NULL);
+
+	if (!find_tile(s, target->client, &dst_col, &dst_tile))
+		return false;
+
+	const int prev = s->active_column_idx;
+
+	if (edge == WLR_EDGE_LEFT || edge == WLR_EDGE_RIGHT) {
+		const int pos = edge == WLR_EDGE_LEFT ? dst_col : dst_col + 1;
+		const int idx = scroller_insert_column(s, pos, dragged->client, width);
+		if (idx < 0)
+			return false;
+
+		s->active_column_idx = idx;
+		s->columns[idx].active_tile_idx = 0;
+		s->activate_prev_column_on_removal = false;
+		if (prev != idx && s->working_area.width > 0)
+			scroller_recenter_view(s, prev);
+		return true;
+	}
+
+	const int tile_pos = edge == WLR_EDGE_BOTTOM ? dst_tile + 1 : dst_tile;
+	if (!scroller_insert_tile(&s->columns[dst_col], tile_pos, dragged->client))
+		return false;
+
+	s->active_column_idx = dst_col;
+	s->columns[dst_col].active_tile_idx = tile_pos;
+	s->activate_prev_column_on_removal = false;
+	if (prev != dst_col && s->working_area.width > 0)
+		scroller_recenter_view(s, prev);
+	return true;
+}
+
 static bool scroller_resize_edges(const desktop_t *d, const node_t *n, uint32_t *edges) {
 	(void)d;
 	(void)n;
@@ -1882,6 +2134,7 @@ const layout_impl_t scroller_impl = {
 	.on_focus = scroller_on_focus,
 	.focus = scroller_focus,
 	.swap = scroller_swap,
+	.drag_drop = scroller_drag_drop,
 	.enter = NULL,
 	.leave = scroller_leave,
 	.client_created = NULL,

@@ -341,6 +341,9 @@ void view_set_activated(view_t *view, const bool activated) {
 	}
 
 	struct wlr_seat *seat = server.seat;
+	if (seat == NULL)
+		return;
+
 	struct wlr_surface *surface = view_wlr_surface(view);
 	if (surface == NULL)
 		return;

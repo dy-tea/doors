@@ -2,6 +2,7 @@
 #include "effects/effects.h"
 #include "ipc/args.h"
 #include "ipc/helpers.h"
+#include "ipc/ipc.h"
 #include "ipc/registry.h"
 #include "layout/layout.h"
 #include "output/config.h"

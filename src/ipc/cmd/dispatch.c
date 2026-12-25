@@ -76,7 +76,7 @@ static const ipc_cmd_t commands[] = {
 	CMD_SUB("scratchpad", "show, hide and list scratchpad entries", NULL, ipc_cmd_scratchpad,
 		scratchpad_subs),
 	CMD_SUB("seat", "list seats", NULL, ipc_cmd_seat, seat_subs),
-	CMD("send", "send the focused window to another desktop", "send next|prev|previous",
+	CMD("send", "send the focused window to another desktop", "send next|prev|previous [--follow]",
 		ipc_cmd_actions),
 	CMD("sessions", "list application sessions", "sessions", ipc_cmd_sessions),
 	CMD("spring", "register a spring animation curve",

@@ -1396,6 +1396,24 @@ C<doorsctl layout scroller center_visible>
 
 Center visible columns.
 
+=item I<move_to_desktop>
+
+C<doorsctl layout scroller move_to_desktop I<desktop> [--follow]>
+
+Move the active column to desktop. With C<--follow>, switch to it.
+
+=item I<move_to_next_desktop>
+
+C<doorsctl layout scroller move_to_next_desktop [--follow]>
+
+Move the active column to the next desktop.
+
+=item I<move_to_prev_desktop>
+
+C<doorsctl layout scroller move_to_prev_desktop [--follow]>
+
+Move the active column to the previous desktop.
+
 =item I<action>
 
 C<doorsctl layout scroller action I<name>>
@@ -1522,9 +1540,10 @@ Set window state.
 
 =item I<--to-desktop>
 
-C<doorsctl node -d|--to-desktop I<desktop>>
+C<doorsctl node -d|--to-desktop I<desktop> [--follow]>
 
-Send window to desktop.
+Send window to desktop. With C<--follow>, switch to the target desktop
+afterwards.
 
 =item I<--flag>
 
@@ -2022,9 +2041,10 @@ List seats.
 
 =item send
 
-C<doorsctl send next|prev|previous>
+C<doorsctl send next|prev|previous [--follow]>
 
-Send focused window to another desktop.
+Send the focused window to the next or previous desktop. With C<--follow>,
+switch to the target desktop afterwards.
 
 =item sessions
 

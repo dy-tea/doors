@@ -181,21 +181,29 @@ static void node_state(ipc_args_t *a) {
 }
 
 static void node_to_desktop(ipc_args_t *a) {
-	const char *name;
-	if (!ipc_need(a, "desktop", &name))
-		return;
-
-	desktop_t *target = find_desktop_by_name(name);
-	if (!target) {
-		long idx;
-		if (parse_long(name, &idx) && idx >= 1 && idx <= 10) {
-			send_to_desktop((int)(idx - 1));
-			ipc_ok(a, "sent\n");
+	bool follow = false;
+	const char *name = NULL;
+	const char *arg;
+	while ((arg = ipc_peek(a)) != NULL) {
+		ipc_take(a);
+		if (streq(arg, "--follow"))
+			follow = true;
+		else if (!name)
+			name = arg;
+		else {
+			ipc_fail(a, "Unexpected argument \"%s\"\n", arg);
 			return;
 		}
-		ipc_fail(a, "Desktop \"%s\" not found\n", name);
+	}
+
+	if (!name) {
+		ipc_fail(a, "Missing desktop\n");
 		return;
 	}
+
+	desktop_t *target = ipc_desktop_by_arg(a, name);
+	if (!target)
+		return;
 
 	output_t *m = server.focused_output;
 	if (!m || !m->desk || !m->desk->focus) {
@@ -207,24 +215,35 @@ static void node_to_desktop(ipc_args_t *a) {
 		return;
 	}
 
-	node_t *n = m->desk->focus;
-	if (!n->client) {
+	node_t *focused_node = m->desk->focus;
+	if (!focused_node->client) {
 		ipc_fail(a, "Focused node has no client\n");
 		return;
 	}
 
 	desktop_t *src = m->desk;
-	unlink_and_refocus(n, src, m);
-	insert_node(target, n, find_public(target));
-	target->focus = n;
+	output_t *target_out = target->output ? target->output : m;
+
+	unlink_and_refocus(focused_node, src, m);
+	if (IS_FLOATING(focused_node->client))
+		focused_node->desktop = target;
+	else
+		insert_node(target, focused_node, find_public(target));
+	focused_node->output = target_out;
+	target->focus = focused_node;
 
 	hide_leaves(target);
-	arrange(m, target, false);
+	arrange(target_out, target, false);
 
 	unhide_leaves(src);
 	arrange(m, src, true);
-	swallow_release(src, n);
+	swallow_release(src, focused_node);
 	desktop_special_close_if_empty(src);
+
+	if (follow && target->focus != NULL) {
+		workspace_switch_to_desktop(target->name);
+		focus_node(target_out, target, target->focus);
+	}
 
 	ipc_ok(a, "node sent to desktop\n");
 }
@@ -1268,7 +1287,7 @@ const ipc_sub_t node_subs[] = {
 	IPC_SUB("-c", "--close", "node -c|--close", node_close),
 	IPC_SUB("-t", "--state",
 		"node -t|--state tiled|floating|pseudo_tiled|fullscreen|maximized|minimized", node_state),
-	IPC_SUB("-d", "--to-desktop", "node -d|--to-desktop <desktop>", node_to_desktop),
+	IPC_SUB("-d", "--to-desktop", "node -d|--to-desktop <desktop> [--follow]", node_to_desktop),
 	IPC_SUB("interactive_move", NULL, "node interactive_move", node_interactive_move),
 	IPC_SUB("interactive_resize", NULL, "node interactive_resize", node_interactive_resize),
 	IPC_SUB("tiling_drag", NULL, "node tiling_drag", node_tiling_drag),

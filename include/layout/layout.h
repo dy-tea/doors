@@ -24,6 +24,9 @@ typedef struct layout_impl_t {
 	// called when the swap bind is executed (returns true if swap succeeded)
 	bool (*swap)(output_t *m, desktop_t *d, direction_t dir);
 
+	// called when a tiling drag drops a window on another window (edge wlr_edges)
+	bool (*drag_drop)(desktop_t *d, node_t *dragged, node_t *target, uint32_t edge);
+
 	// called when the layout becomes active on a desktop, to adopt the toplevels it finds
 	void (*enter)(output_t *m, desktop_t *d);
 
@@ -217,6 +220,9 @@ bool layout_focus_after_unmap(output_t *m, desktop_t *d, node_t *removed);
 
 // lets the active layout resize the focused toplevel (true when it did)
 bool layout_resize(output_t *m, desktop_t *d, direction_t dir, double delta);
+
+// lets the active layout handle a tiling drag drop on a window (true when it did)
+bool layout_drag_drop(desktop_t *d, node_t *dragged, node_t *target, uint32_t edge);
 
 // true unless the active layout hides `n` from a visible desktop
 bool layout_wants_visible(const desktop_t *d, const node_t *n);

@@ -1088,7 +1088,7 @@ bool animation_apply_geometry_from(node_t *node, struct wlr_scene_tree *scene_tr
 		return false;
 
 	animation_entry_t *slide = find_animation(node);
-	if (slide && slide->kind == ANIM_KIND_WORKSPACE_SLIDE && slide->slide_out)
+	if (slide && slide->kind == ANIM_KIND_WORKSPACE_SLIDE)
 		return true;
 
 	// if the size changes, delegate to the resize animation system

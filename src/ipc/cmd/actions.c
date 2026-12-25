@@ -113,10 +113,22 @@ static void act_send(ipc_args_t *a) {
 	if (!ipc_enum(a, "direction", targets, &dir))
 		return;
 
+	bool follow = false;
+	const char *arg;
+	while ((arg = ipc_peek(a)) != NULL) {
+		if (streq(arg, "--follow"))
+			follow = true;
+		else
+			break;
+		ipc_take(a);
+	}
+	if (!ipc_end(a))
+		return;
+
 	if (dir > 0)
-		send_to_next_desktop();
+		send_to_next_desktop_opts(follow);
 	else
-		send_to_prev_desktop();
+		send_to_prev_desktop_opts(follow);
 	ipc_ok(a, "sent\n");
 }
 

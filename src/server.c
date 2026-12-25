@@ -468,10 +468,6 @@ void server_fini(void) {
 
 	wl_display_destroy_clients(server.wl_display);
 
-	seat_t *seat, *tmp_seat;
-	wl_list_for_each_safe(seat, tmp_seat, &server.seats, link)
-		seat_destroy(seat);
-
 	input_fini();
 	backend_fini();
 
@@ -500,6 +496,10 @@ void server_fini(void) {
 #endif
 
 	wlr_backend_destroy(server.backend);
+
+	seat_t *seat, *tmp_seat;
+	wl_list_for_each_safe(seat, tmp_seat, &server.seats, link)
+		seat_destroy(seat);
 
 	wl_event_loop_dispatch_idle(wl_display_get_event_loop(server.wl_display));
 

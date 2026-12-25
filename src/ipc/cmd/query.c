@@ -91,7 +91,7 @@ static bool query_parse_selectors(ipc_args_t *a, query_filter_t *f) {
 static bool view_selected(const view_t *view, const query_filter_t *f) {
 	if (f->node && view->node != f->node)
 		return false;
-	if (f->desk && view->node && view->node->output && view->node->output->desk != f->desk)
+	if (f->desk && view->node && view->node->desktop != f->desk)
 		return false;
 	if (f->mon && view->node && view->node->output != f->mon)
 		return false;

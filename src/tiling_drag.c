@@ -278,6 +278,18 @@ void tiling_drag_finish(void) {
 	desktop_t *src_desk = dragged->desktop;
 	output_t *src_out = dragged->output;
 
+	if (layout_drag_drop(dragged->desktop, dragged, target, (uint32_t)edge)) {
+		if (src_out != NULL)
+			arrange(src_out, src_desk, true);
+		server.focus_from_click = true;
+		focus_node(src_out, src_desk, dragged);
+		node_set_dirty(dragged);
+		if (src_out != NULL)
+			workspace_update_visibility(src_out, src_out->desk);
+		tiling_drag_abort();
+		return;
+	}
+
 	if (edge == WLR_EDGE_NONE) {
 		swap_nodes(dragged->output, dragged->desktop, dragged, target->output, target->desktop, target);
 		if (target->output != NULL)

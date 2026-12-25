@@ -132,8 +132,11 @@ void seat_destroy(seat_t *seat) {
 
 	wl_list_remove(&seat->link);
 
-	if (seat->wlr_seat)
+	if (seat->wlr_seat) {
+		if (server.seat == seat->wlr_seat)
+			server.seat = NULL;
 		wlr_seat_destroy(seat->wlr_seat);
+	}
 
 	wlr_log(WLR_INFO, "Destroyed seat '%s'", seat->name);
 	free(seat);

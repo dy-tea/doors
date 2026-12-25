@@ -24,7 +24,7 @@ void ipc_cmd_input(ipc_args_t *a) {
 	enum input_config_type type = INPUT_CONFIG_TYPE_ANY;
 
 	const char *first = ipc_peek(a);
-	if (first && !str_starts(first, "type:")) {
+	if (first && !str_starts(first, "type:") && !streq(first, "xcursor_size")) {
 		identifier = ipc_take(a);
 	}
 

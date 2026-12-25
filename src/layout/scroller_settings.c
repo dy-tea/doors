@@ -1,4 +1,6 @@
+#include "input/keyboard.h"
 #include "ipc/args.h"
+#include "ipc/helpers.h"
 #include "layout/layout.h"
 #include "layout/scroller.h"
 #include "layout/scroller_internal.h"
@@ -243,6 +245,55 @@ static void scr_center_visible(ipc_args_t *a) {
 
 	scroller_center_visible_columns(t.desk);
 	scr_commit(a, &t, "Visible columns centered\n");
+}
+
+static bool scr_parse_follow(ipc_args_t *a, bool *follow) {
+	*follow = false;
+	while (ipc_peek(a) != NULL) {
+		const char *arg = ipc_peek(a);
+		if (!streq(arg, "--follow")) {
+			ipc_fail(a, "Unexpected argument \"%s\"\n", arg);
+			return false;
+		}
+		ipc_take(a);
+		*follow = true;
+	}
+	return true;
+}
+
+static void scr_move_to_desktop(ipc_args_t *a) {
+	const char *name;
+	if (!ipc_need(a, "desktop", &name))
+		return;
+
+	bool follow;
+	if (!scr_parse_follow(a, &follow))
+		return;
+
+	desktop_t *target = ipc_desktop_by_arg(a, name);
+	if (!target)
+		return;
+
+	send_column_to_desktop_by_name(target->name, follow);
+	ipc_ok(a, "Column sent to desktop\n");
+}
+
+static void scr_move_to_next_desktop(ipc_args_t *a) {
+	bool follow;
+	if (!scr_parse_follow(a, &follow))
+		return;
+
+	send_column_to_next_desktop(follow);
+	ipc_ok(a, "Column sent to next desktop\n");
+}
+
+static void scr_move_to_prev_desktop(ipc_args_t *a) {
+	bool follow;
+	if (!scr_parse_follow(a, &follow))
+		return;
+
+	send_column_to_prev_desktop(follow);
+	ipc_ok(a, "Column sent to previous desktop\n");
 }
 
 typedef enum {
@@ -620,6 +671,11 @@ const command_t scroller_commands[] = {
 	{"reset_height", "layout scroller reset_height", scr_reset_height},
 	{"center", "layout scroller center", scr_center},
 	{"center_visible", "layout scroller center_visible", scr_center_visible},
+	{"move_to_desktop", "layout scroller move_to_desktop <desktop> [--follow]", scr_move_to_desktop},
+	{"move_to_next_desktop", "layout scroller move_to_next_desktop [--follow]",
+		scr_move_to_next_desktop},
+	{"move_to_prev_desktop", "layout scroller move_to_prev_desktop [--follow]",
+		scr_move_to_prev_desktop},
 	{"action", "layout scroller action <name>", scr_action_any},
 	{"focus", "layout scroller focus <name>", scr_action_focus},
 	{"move", "layout scroller move <name>", scr_action_move},
