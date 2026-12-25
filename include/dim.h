@@ -4,6 +4,7 @@
 
 struct wlr_scene_buffer;
 
+struct desktop_t;
 struct output_t;
 struct view_t;
 
@@ -31,5 +32,8 @@ bool dim_scrim_below_view(const struct view_t *view, const struct output_t *outp
 // release scrims owned by view or output
 void dim_destroy_view(struct view_t *view);
 void dim_destroy_output(struct output_t *output);
+
+// drop an output scrim that is parented to a desktop going away
+void dim_desktop_removed(const struct desktop_t *desk);
 
 bool dim_output_visible(const struct output_t *output);

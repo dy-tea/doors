@@ -1,5 +1,5 @@
 #include "decoration.h"
-#include "desktop_rule.h"
+#include "desktop/rule.h"
 #include "ipc/args.h"
 #include "layout/layout.h"
 #include "macros.h"

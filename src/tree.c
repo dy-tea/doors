@@ -398,6 +398,8 @@ node_t *insert_node(desktop_t *d, node_t *n, node_t *f) {
 		return NULL;
 
 	n->desktop = d;
+	if (n->client != NULL)
+		client_apply_layer(n->client);
 
 	if (n->parent != NULL) {
 		wlr_log(WLR_ERROR, "Node %u already has parent %u, inserting while still in tree", n->id,
@@ -751,11 +753,15 @@ void swap_nodes(output_t *m1, desktop_t *d1, node_t *n1, output_t *m2, desktop_t
 	n2->sticky = tmp_sticky;
 	n2->private_node = tmp_private;
 
-	if (c1 != NULL && c1->view != NULL)
+	if (c1 != NULL && c1->view != NULL) {
 		c1->view->node = n2;
+		client_apply_layer(c1);
+	}
 
-	if (c2 != NULL && c2->view != NULL)
+	if (c2 != NULL && c2->view != NULL) {
 		c2->view->node = n1;
+		client_apply_layer(c2);
+	}
 
 	// the tab labels belong to the leaves, so refresh both groups
 	node_t *tab1 = tabbed_ancestor(n1);

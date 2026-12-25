@@ -1,4 +1,4 @@
-#include "desktop_rule.h"
+#include "desktop/rule.h"
 #include "input/keyboard.h"
 #include "ipc/args.h"
 #include "ipc/helpers.h"

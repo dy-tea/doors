@@ -1,8 +1,8 @@
 #pragma once
 
+#include "../rule.h"
 #include "decoration.h"
-#include "rule.h"
-
+#include "types.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

@@ -182,6 +182,7 @@ bool swallow_take(node_t *child, desktop_t *desk, const rule_consequence_t *rule
 
 	if (IS_FLOATING(child->client)) {
 		child->desktop = desk;
+		client_apply_layer(child->client);
 		if (s->parent_tiled) {
 			const struct wlr_box tile = parent->client->tiled_rectangle;
 			struct wlr_box *rect = &child->client->floating_rectangle;
@@ -225,6 +226,7 @@ void swallow_release(desktop_t *desk, node_t *child) {
 	node_set_hidden(parent, false);
 	client_set_visible(parent->client, true);
 	parent->desktop = desk;
+	client_apply_layer(parent->client);
 	if (parent->output == NULL)
 		parent->output = desk->output;
 

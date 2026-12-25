@@ -1,4 +1,4 @@
-#include "desktop_rule.h"
+#include "desktop/rule.h"
 #include "effects/effects.h"
 #include "ipc/args.h"
 #include "ipc/helpers.h"
@@ -466,6 +466,19 @@ static void out_desktops(ipc_args_t *a) {
 		return;
 	}
 
+	// refuse before renaming or adding when a desktop to drop is not empty
+	const int keep = ipc_left(a);
+	int index = 0;
+	desktop_t *scan;
+	wl_list_for_each(scan, &mon->desk_list, link) {
+		if (index++ < keep)
+			continue;
+		if (desktop_has_toplevels(scan) || !wl_list_empty(&scan->minimized)) {
+			ipc_fail(a, "Cannot remove non-empty desktop \"%s\"\n", scan->name);
+			return;
+		}
+	}
+
 	desktop_t *d = wl_list_empty(&mon->desk_list) ? NULL : wl_container_of(mon->desk_list.next, d,
 		link);
 	ipc_foreach(a, name) {
@@ -495,6 +508,7 @@ static void out_desktops(ipc_args_t *a) {
 		wl_list_remove(&d->link);
 		desktop_minimized_clear(d);
 		layout_states_clear(d);
+		desktop_scene_fini(d);
 		free(d);
 		d = next;
 	}

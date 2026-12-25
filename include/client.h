@@ -21,6 +21,9 @@ surface_shadow_t **client_shadow_slot(const client_t *client);
 // flips a client between visible and hidden in the scene graph
 void client_set_visible(client_t *client, bool show);
 
+// update only logical visibility flag
+void client_set_shown(client_t *client, bool show);
+
 // tells the client to stop drawing when nothing of it can be seen
 void client_update_suspended(client_t *client);
 

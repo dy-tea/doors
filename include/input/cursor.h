@@ -31,6 +31,9 @@ bool cursor_tiling_drag(void);
 void cursor_view_unmapped(view_t *view);
 
 void cursor_rebase(void);
+
+// stop any active move, resize or tiling drag
+void cursor_cancel_interaction(void);
 void *desktop_type_at(double lx, double ly, struct wlr_surface **surface, double *sx, double *sy);
 bool cursor_set_size(uint32_t size);
 

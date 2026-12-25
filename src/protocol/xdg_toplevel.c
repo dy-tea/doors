@@ -194,10 +194,9 @@ static void xdg_view_impl_close(view_t *view) {
 }
 
 static void xdg_toplevel_set_floating(xdg_toplevel_t *toplevel, node_t *n, output_t *output) {
-	wlr_scene_node_reparent(&toplevel->view.scene_tree->node, server.float_tree);
 	struct wlr_box mon_rect = output->rectangle;
 	struct wlr_box base_rect = view_to_xdg(n->client->view)->xdg_toplevel->base->geometry;
-	// the floating rectangle is the frame, the client keeps the size it asked for
+	// floating rectangle is frame requested by client
 	const decoration_insets_t insets = decoration_insets_for(&toplevel->view);
 	const int frame_w = base_rect.width + insets.left + insets.right;
 	const int frame_h = base_rect.height + insets.top + insets.bottom;
@@ -402,6 +401,7 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 			insert_node(target_desktop, n, focus);
 		}
 	}
+	client_apply_layer(n->client);
 
 	// let layout adopt the new toplevel
 	layout_client_mapped(target_output, target_desktop, n->client, should_focus);

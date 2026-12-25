@@ -230,6 +230,7 @@ static void node_to_desktop(ipc_args_t *a) {
 	else
 		insert_node(target, focused_node, find_public(target));
 	focused_node->output = target_out;
+	client_apply_layer(focused_node->client);
 	target->focus = focused_node;
 
 	hide_leaves(target);
@@ -239,6 +240,10 @@ static void node_to_desktop(ipc_args_t *a) {
 	arrange(m, src, true);
 	swallow_release(src, focused_node);
 	desktop_special_close_if_empty(src);
+	if (target_out != m && m->desk != NULL)
+		workspace_update_visibility(m, m->desk);
+	if (target_out->desk != NULL)
+		workspace_update_visibility(target_out, target_out->desk);
 
 	if (follow && target->focus != NULL) {
 		workspace_switch_to_desktop(target->name);
@@ -257,6 +262,7 @@ static void pin_node_to_current_desktop(node_t *n, output_t *m) {
 
 	n->desktop = m->desk;
 	n->output = m;
+	client_apply_layer(n->client);
 	node_set_dirty(n);
 	transaction_commit_dirty();
 }

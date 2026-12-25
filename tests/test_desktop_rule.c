@@ -1,4 +1,4 @@
-#include "desktop_rule.h"
+#include "desktop/rule.h"
 #include "layout/layout.h"
 #include "output/output.h"
 #include "test.h"

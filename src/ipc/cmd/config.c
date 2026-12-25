@@ -2,7 +2,7 @@
 #include "client.h"
 #include "config_internal.h"
 #include "decoration.h"
-#include "desktop_rule.h"
+#include "desktop/rule.h"
 #include "dim.h"
 #include "effects/effects.h"
 #include "input/keyboard.h"
@@ -10,6 +10,7 @@
 #include "ipc/registry.h"
 #include "layout/layout.h"
 #include "output/output.h"
+#include "overview.h"
 #include "protocol/idle_power.h"
 #include "protocol/xdg_toplevel.h"
 #include "realtime.h"
@@ -93,6 +94,10 @@ static void on_mica(void) {
 	output_t *m;
 	wl_list_for_each(m, &mon_list, link)
 		effects_invalidate_mica(m->effects);
+}
+
+static void on_overview(void) {
+	overview_settings_changed();
 }
 
 static void on_screen_shader_enabled(void) {
@@ -290,6 +295,10 @@ const setting_t settings_table[] = {
 	F("glow_opacity", NULL, settings.glow_opacity, 0.0, 1.0, "%.2f\n", 0, on_glow),
 	F("glow_range", NULL, settings.glow_range, 0.0, 100.0, "%.1f\n", 0, on_glow),
 	F("glow_render_power", NULL, settings.glow_render_power, 1.0, 8.0, "%.1f\n", 0, on_glow),
+
+	/* overview */
+	F("overview_zoom", NULL, settings.overview_zoom, 0.1, 1.0, "%.2f\n", SETTING_CLAMP, on_overview),
+	C("overview_backdrop_color", NULL, settings.overview_backdrop_color, 0, on_overview),
 
 	/* screen shader */
 	B("screen_shader_enabled", NULL, settings.screen_shader_enabled, 0, on_screen_shader_enabled),

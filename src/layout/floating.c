@@ -272,6 +272,7 @@ static bool float_node_follow(node_t *n, output_t *m, desktop_t *d) {
 
 	n->output = m;
 	n->desktop = d;
+	client_apply_layer(n->client);
 
 	if (old_desk != NULL && old_desk != d && old_desk->focus == n)
 		old_desk->focus = old_desk->root != NULL ? first_extrema(old_desk->root) : NULL;
@@ -380,7 +381,8 @@ static void float_node_impl(output_t *m, desktop_t *d, node_t *n, const struct w
 	wlr_scene_node_set_position(&scene_tree->node, target.x, target.y);
 	apply_float_rect(n, target);
 
-	client_set_visible(c, true);
+	const bool desktop_visible = m == NULL || d == NULL || d == m->desk || d == m->desk_under;
+	client_set_visible(c, desktop_visible || n->sticky);
 
 	if (announce) {
 		set_state(m, d, n, STATE_FLOATING);

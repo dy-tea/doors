@@ -11,6 +11,7 @@
 #include "layout/layout.h"
 #include "macros.h"
 #include "output/output.h"
+#include "overview.h"
 #include "protocol/global_shortcuts.h"
 #include "protocol/idle_power.h"
 #include "protocol/layer.h"
@@ -85,8 +86,20 @@ static void reset_cursor_mode(void) {
 	server.grabbed_view = NULL;
 }
 
+void cursor_cancel_interaction(void) {
+	if (server.cursor_mode == CURSOR_TILING_DRAG)
+		tiling_drag_abort();
+	else
+		reset_cursor_mode();
+}
+
 void *desktop_type_at(const double lx, const double ly, struct wlr_surface **surface, double *sx,
 		double *sy) {
+	// bypass raw scene hits while the overview covers an output
+	output_t *overview_out = output_at(lx, ly);
+	if (overview_out != NULL && overview_is_active_on(overview_out))
+		return NULL;
+
 	struct wlr_scene_node *node = wlr_scene_node_at(&server.scene->tree.node, lx, ly, sx, sy);
 	if (node == NULL || node->type != WLR_SCENE_NODE_BUFFER)
 		return NULL;
@@ -616,6 +629,22 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 		break;
 	}
 
+	// overview takes per output pointer motion
+	output_t *overview_out = output_at(server.cursor->x, server.cursor->y);
+	if (overview_out != NULL && overview_is_active_on(overview_out)) {
+		wlr_idle_notifier_v1_notify_activity(server.idle_notifier, server.seat);
+		idle_power_notify_activity();
+		if (server.seat->drag && server.seat->drag->icon && server.seat->drag->icon->data) {
+			struct wlr_scene_node *node = server.seat->drag->icon->data;
+			wlr_scene_node_set_position(node, server.cursor->x, server.cursor->y);
+		}
+		overview_pointer_motion(overview_out, server.cursor->x - overview_out->lx,
+			server.cursor->y - overview_out->ly);
+		wlr_seat_pointer_clear_focus(server.seat);
+		output_schedule_frame(overview_out);
+		return;
+	}
+
 	// hot corner detection
 	if (server.focused_output && num_hotcornerbinds > 0) {
 		struct wlr_box output_box;
@@ -710,6 +739,8 @@ void cursor_view_unmapped(view_t *view) {
 	if (view == NULL)
 		return;
 
+	overview_pointer_cancel();
+
 	node_t *node = view->node;
 
 	if (server.grabbed_view == view) {
@@ -736,6 +767,10 @@ void cursor_view_unmapped(view_t *view) {
 }
 
 void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges) {
+	// overview blocks window move and resize
+	if (view != NULL && view->node != NULL && overview_is_active_on(view->node->output))
+		return;
+
 	server.grabbed_view = view;
 	server.cursor_mode = mode;
 	view_drag_resize_cancel(view);
@@ -949,6 +984,17 @@ void cursor_button(struct wl_listener *listener, void *data) {
 		return;
 	}
 
+	// overview takes per output pointer buttons
+	output_t *overview_out = output_at(server.cursor->x, server.cursor->y);
+	if (overview_out != NULL && overview_is_active_on(overview_out)) {
+		wlr_idle_notifier_v1_notify_activity(server.idle_notifier, server.seat);
+		idle_power_notify_activity();
+		if (event->button == BTN_LEFT)
+			overview_pointer_button(overview_out, event->state == WL_POINTER_BUTTON_STATE_PRESSED,
+				server.cursor->x - overview_out->lx, server.cursor->y - overview_out->ly);
+		return;
+	}
+
 	bind_event_result_t bind_result = {0};
 	bool claimed = false;
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
@@ -1093,6 +1139,15 @@ void cursor_axis(struct wl_listener *listener, void *data) {
 			idle_power_notify_activity();
 			return;
 		}
+	}
+
+	// overview scrolls desktops
+	output_t *overview_out = output_at(server.cursor->x, server.cursor->y);
+	if (overview_out != NULL && overview_is_active_on(overview_out)) {
+		overview_pointer_axis(overview_out, event->orientation, event->source, event->delta);
+		wlr_idle_notifier_v1_notify_activity(server.idle_notifier, server.seat);
+		idle_power_notify_activity();
+		return;
 	}
 
 	// cycle through tabs when cursor is over a tab bar

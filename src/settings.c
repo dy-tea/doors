@@ -138,6 +138,10 @@ settings_t settings = {
 	.acrylic_light_anchor = {0.5f, 0.5f},
 	.acrylic_blur_passes = 4,
 
+	// overview
+	.overview_zoom = 0.75f,
+	.overview_backdrop_color = {0.04f, 0.04f, 0.06f, 0.75f},
+
 	// screen shader
 	.screen_shader_enabled = false,
 	.screen_shader = "none",

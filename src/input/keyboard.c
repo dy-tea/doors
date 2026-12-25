@@ -890,6 +890,7 @@ static void send_focused_node_to_desktop(desktop_t *target, const bool apply_ini
 		else
 			insert_node(target, n, find_public(target));
 		n->output = target_mon;
+		client_apply_layer(n->client);
 		target->focus = n;
 
 		if (clamp_float)
@@ -939,9 +940,14 @@ static void send_focused_node_to_desktop(desktop_t *target, const bool apply_ini
 		src_desk->focus = NULL;
 	}
 
-	arrange(output_focused(), src_desk, true);
+	output_t *src_mon = output_focused();
+	arrange(src_mon, src_desk, true);
 	swallow_release(src_desk, focused);
 	arrange(target_mon, target, false);
+	if (src_mon != NULL && src_mon != target_mon && src_mon->desk != NULL)
+		workspace_update_visibility(src_mon, src_mon->desk);
+	if (target_mon->desk != NULL)
+		workspace_update_visibility(target_mon, target_mon->desk);
 
 	if (follow && target->focus != NULL) {
 		workspace_switch_to_desktop(target->name);

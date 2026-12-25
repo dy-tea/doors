@@ -274,9 +274,13 @@ static void dim_update_special(output_t *output) {
 		return;
 	}
 
+	struct wlr_scene_tree *tiles = desktop_scene_tree(output->desk_under, STACK_TILED);
+	if (tiles == NULL)
+		tiles = server.tile_tree;
+
 	struct wlr_scene_node *topmost = NULL;
 	struct wlr_scene_node *child;
-	wl_list_for_each(child, &server.tile_tree->children, link) {
+	wl_list_for_each(child, &tiles->children, link) {
 		if (child->type != WLR_SCENE_NODE_TREE)
 			continue;
 
@@ -310,6 +314,8 @@ static void dim_update_special(output_t *output) {
 
 	wlr_scene_node_set_position(&scrim->node->node, rect->x, rect->y);
 	wlr_scene_buffer_set_dest_size(scrim->node, rect->width, rect->height);
+	if (scrim->node->node.parent != topmost->parent)
+		wlr_scene_node_reparent(&scrim->node->node, topmost->parent);
 	wlr_scene_node_place_above(&scrim->node->node, topmost);
 	wlr_scene_node_set_enabled(&scrim->node->node, true);
 }
@@ -374,6 +380,42 @@ bool dim_scrim_below_view(const view_t *view, const output_t *output) {
 		return false;
 
 	return dim_can_dim((view_t *)view);
+}
+
+void dim_desktop_removed(const desktop_t *desk) {
+	if (desk == NULL)
+		return;
+
+	struct wlr_scene_tree *trees[] = {
+		desk->scene.bottom,
+		desk->scene.tile,
+		desk->scene.floating,
+		desk->scene.top,
+		desk->scene.fullscreen,
+	};
+
+	output_t *m;
+	wl_list_for_each(m, &mon_list, link) {
+		if (m->dim_node == NULL || m->dim_node->node == NULL)
+			continue;
+		struct wlr_scene_tree *parent = m->dim_node->node->node.parent;
+		if (parent == NULL)
+			continue;
+
+		bool own = false;
+		for (size_t i = 0; i < sizeof(trees) / sizeof(trees[0]); i++) {
+			if (trees[i] != NULL && parent == trees[i]) {
+				own = true;
+				break;
+			}
+		}
+		if (!own)
+			continue;
+
+		wlr_scene_node_destroy(&m->dim_node->node->node);
+		free(m->dim_node);
+		m->dim_node = NULL;
+	}
 }
 
 void dim_destroy_output(output_t *output) {

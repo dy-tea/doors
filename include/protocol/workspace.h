@@ -19,6 +19,9 @@ struct wlr_ext_workspace_handle_v1 *workspace_get_active(void);
 
 void workspace_update_visibility(output_t *m, desktop_t *d);
 
+// true when given node is shown on given desktop in an active layout and tab group
+bool workspace_node_visible_in_desktop(const node_t *node, const desktop_t *d);
+
 desktop_t *find_desktop_by_name(const char *name);
 desktop_t *find_desktop_by_name_in_monitor(output_t *mon, const char *name);
 

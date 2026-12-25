@@ -1,4 +1,5 @@
 #include "client.h"
+#include "overview.h"
 #include "server.h"
 #include "settings.h"
 #include "tree.h"
@@ -110,13 +111,22 @@ static bool client_covered_by_fullscreen(const client_t *client) {
 	return false;
 }
 
+void client_set_shown(client_t *client, const bool show) {
+	if (client == NULL || (show && client->flags.minimized))
+		return;
+	client->flags.shown = show;
+	client_update_suspended(client);
+}
+
 void client_update_suspended(client_t *client) {
 	if (client == NULL || client->view == NULL)
 		return;
 
 	const node_t *node = client_get_node(client);
+	// overview thumbnails of hidden desktops must keep drawing
+	const bool overview = node != NULL && node->output != NULL && overview_is_active_on(node->output);
 	const bool suspended = !client->flags.shown || client->flags.minimized || (node != NULL &&
-		node->hidden) || client_covered_by_fullscreen(client);
+		node->hidden) || (!overview && client_covered_by_fullscreen(client));
 
 	if (client->flags.suspended == suspended)
 		return;
@@ -167,33 +177,47 @@ output_t *client_get_output(const client_t *client) {
 	return n ? n->output : NULL;
 }
 
+// desktop subtree for a stack slot, falling back to the global tree
+static struct wlr_scene_tree *client_stack_tree(const client_t *client, const int stack) {
+	const node_t *node = client_get_node(client);
+	const desktop_t *desktop = node != NULL ? node->desktop : NULL;
+
+	struct wlr_scene_tree *tree = desktop_scene_tree(desktop, stack);
+	if (tree != NULL)
+		return tree;
+
+	return scene_stack_tree((scene_stack_t)stack);
+}
+
 struct wlr_scene_tree *client_state_tree(const client_t *client) {
 	if (client == NULL)
 		return NULL;
 
 	if (client->state == STATE_FULLSCREEN)
-		return scene_stack_tree(STACK_FULLSCREEN);
+		return client_stack_tree(client, STACK_FULLSCREEN);
 
 	// minimized and scratchpad toplevels are parked in the floating tree
-	return IS_FLOATING(client) ||
-		client->flags.minimized ? scene_stack_tree(STACK_FLOATING) : scene_stack_tree(STACK_TILED);
+	return client_stack_tree(client,
+		IS_FLOATING(client) || client->flags.minimized ? STACK_FLOATING : STACK_TILED);
 }
 
 struct wlr_scene_tree *client_layer_tree(const client_t *client) {
-	struct wlr_scene_tree *tree = client_state_tree(client);
-	if (client == NULL || client->state == STATE_FULLSCREEN)
-		return tree;
+	if (client == NULL)
+		return NULL;
+
+	if (client->state == STATE_FULLSCREEN)
+		return client_stack_tree(client, STACK_FULLSCREEN);
 
 	switch (client->layer) {
 	case CLIENT_LAYER_BELOW:
-		return scene_stack_tree(STACK_BOTTOM);
+		return client_stack_tree(client, STACK_BOTTOM);
 	case CLIENT_LAYER_ABOVE:
-		return scene_stack_tree(STACK_TOP);
+		return client_stack_tree(client, STACK_TOP);
 	case CLIENT_LAYER_NORMAL:
 		break;
 	}
 
-	return tree;
+	return client_state_tree(client);
 }
 
 void client_apply_layer(const client_t *client) {

@@ -1,6 +1,7 @@
 #include "animation.h"
 #include "client.h"
 #include "layout/tree.h"
+#include "overview.h"
 #include "protocol/xwayland.h"
 #include "server.h"
 #include "tabs.h"
@@ -192,8 +193,10 @@ void tabs_destroy(node_t *n) {
 
 	tab_bar_t *bar = n->tab_bar;
 	destroy_entries(bar);
-	if (bar->tree)
+	if (bar->tree) {
+		animation_cancel_scene_tree(bar->tree);
 		wlr_scene_node_destroy(&bar->tree->node);
+	}
 
 	free(bar);
 	n->tab_bar = NULL;
@@ -206,6 +209,20 @@ void tabs_rebuild(node_t *n) {
 	build_entries(n->tab_bar);
 	tabs_arrange(n, n->tab_bar->rect);
 	tabs_update_focus(n, NULL);
+}
+
+// keep bar above tabs of its own desktop only
+static void tab_bar_set_desktop(node_t *n, const desktop_t *d) {
+	if (n == NULL || n->tab_bar == NULL || n->tab_bar->tree == NULL)
+		return;
+
+	struct wlr_scene_tree *parent = desktop_scene_tree(d, STACK_TILED);
+	if (parent == NULL)
+		parent = server.tile_tree;
+	if (n->tab_bar->tree->node.parent != parent) {
+		animation_cancel_scene_tree(n->tab_bar->tree);
+		wlr_scene_node_reparent(&n->tab_bar->tree->node, parent);
+	}
 }
 
 void tabs_arrange(const node_t *n, const struct wlr_box rect) {
@@ -273,6 +290,32 @@ void tabs_show(const node_t *n, const bool show) {
 		return;
 
 	wlr_scene_node_set_enabled(&n->tab_bar->tree->node, show);
+}
+
+static bool tabs_deco_enabled(void) {
+	return settings.decoration_mode == DECORATION_ALWAYS ||
+		settings.decoration_mode == DECORATION_TABS;
+}
+
+static void tabs_walk_visibility(node_t *n, const bool show) {
+	if (n == NULL)
+		return;
+
+	if (n->split_type == TYPE_TABBED && n->tab_bar != NULL)
+		tabs_show(n, show);
+
+	if (is_leaf(n))
+		return;
+
+	tabs_walk_visibility(n->first_child, show);
+	tabs_walk_visibility(n->second_child, show);
+}
+
+void tabs_update_desktop_visibility(const desktop_t *d, const bool visible) {
+	if (d == NULL || d->root == NULL)
+		return;
+
+	tabs_walk_visibility(d->root, visible && tabs_deco_enabled());
 }
 
 void tabs_update_focus(node_t *n, node_t *focus) {
@@ -399,6 +442,8 @@ node_t *tab_group_join(desktop_t *d, node_t *n, node_t *anchor) {
 	anchor->parent = g;
 	n->parent = g;
 	n->desktop = d;
+	if (n->client != NULL)
+		client_apply_layer(n->client);
 	g->first_child = anchor;
 	g->second_child = n;
 	return g;
@@ -451,7 +496,7 @@ node_t *tab_group_leave(desktop_t *d, node_t *n, const direction_t dir) {
 	return c;
 }
 
-// shows only `active` among the leaves of a tab group
+// shows only `active` node among the leaves of a tab group on a shown desktop
 void tabs_set_active_leaf(node_t *tabbed, const node_t *active) {
 	if (tabbed->tab_bar != NULL)
 		tabbed->tab_bar->active_id = active != NULL ? active->id : 0;
@@ -460,7 +505,12 @@ void tabs_set_active_leaf(node_t *tabbed, const node_t *active) {
 		if (leaf->client == NULL || IS_FLOATING(leaf->client))
 			continue;
 
-		client_set_visible(leaf->client, leaf == active);
+		const desktop_t *d = leaf->desktop;
+		const output_t *m = d != NULL ? d->output : leaf->output;
+		const bool overview = m != NULL && overview_is_active_on(m);
+		const bool desktop_visible = d == NULL || m == NULL || d == m->desk || d == m->desk_under ||
+			overview;
+		client_set_visible(leaf->client, leaf == active && desktop_visible);
 	}
 }
 
@@ -488,8 +538,7 @@ static void arrange_tabbed_subtree(output_t *m, desktop_t *d, node_t *n,
 // active tab
 void tabs_arrange_group(output_t *m, desktop_t *d, node_t *tabbed, const struct wlr_box rect,
 		const struct wlr_box root_rect) {
-	const bool show_deco = settings.decoration_mode == DECORATION_ALWAYS ||
-		settings.decoration_mode == DECORATION_TABS;
+	const bool show_deco = tabs_deco_enabled();
 
 	int bar_h = 0;
 	if (show_deco) {
@@ -504,8 +553,9 @@ void tabs_arrange_group(output_t *m, desktop_t *d, node_t *tabbed, const struct 
 
 		if (tabbed->tab_bar == NULL)
 			tabs_create(tabbed);
+		tab_bar_set_desktop(tabbed, d);
 		tabs_arrange(tabbed, bar_rect);
-		tabs_show(tabbed, true);
+		tabs_show(tabbed, m == NULL || d == m->desk || d == m->desk_under);
 		tabs_update_focus(tabbed, d->focus);
 	} else if (tabbed->tab_bar) {
 		tabs_show(tabbed, false);

@@ -50,6 +50,9 @@ node_t *tabs_hit_test_desktop(const desktop_t *d, double lx, double ly);
 
 void tabs_show(const node_t *n, bool show);
 
+// show or hide every tab bar of a desktop
+void tabs_update_desktop_visibility(const desktop_t *d, bool visible);
+
 // moves n into the tab group that holds `anchor`, or starts a group of the
 // two when the anchor has none. Returns the group node, or NULL.
 node_t *tab_group_join(desktop_t *d, node_t *n, node_t *anchor);

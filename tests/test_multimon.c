@@ -1,9 +1,12 @@
+#include "animation.h"
+#include "desktop/snapshot.h"
 #include "input/cursor.h"
 #include "input/keyboard.h"
 #include "ipc/ipc.h"
 #include "layout/floating.h"
 #include "layout/tree.h"
 #include "output/output.h"
+#include "overview.h"
 #include "protocol/workspace.h"
 #include "server.h"
 #include "settings.h"
@@ -14,6 +17,7 @@
 #include "tree_focus.h"
 #include "view.h"
 #include <fcntl.h>
+#include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +25,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <wayland-server-core.h>
@@ -28,6 +33,7 @@
 #include <wlr/backend/headless.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
+#include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_keyboard_group.h>
@@ -124,6 +130,17 @@ static void pump_ms(int ms) {
 		wl_event_loop_dispatch(loop, 5);
 		wl_display_flush_clients(server.wl_display);
 	}
+}
+
+static void emulate_real_ms(int ms) {
+	struct wl_event_loop *loop = wl_display_get_event_loop(server.wl_display);
+	struct timespec start, now;
+	clock_gettime(CLOCK_MONOTONIC, &start);
+	do {
+		wl_event_loop_dispatch(loop, 5);
+		wl_display_flush_clients(server.wl_display);
+		clock_gettime(CLOCK_MONOTONIC, &now);
+	} while ((now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000 < ms);
 }
 
 static struct wlr_backend *output_backend(void) {
@@ -289,7 +306,8 @@ static int shm_file(size_t size) {
 	return fd;
 }
 
-static struct wl_buffer *create_buffer(struct client_app *app, int width, int height) {
+static struct wl_buffer *create_buffer(struct client_app *app, int width, int height,
+		uint32_t color) {
 	const int stride = width * 4;
 	const size_t size = (size_t)stride * (size_t)height;
 	const int fd = shm_file(size);
@@ -304,7 +322,7 @@ static struct wl_buffer *create_buffer(struct client_app *app, int width, int he
 
 	uint32_t *pixels = data;
 	for (size_t i = 0; i < size / 4; i++)
-		pixels[i] = 0xff336699;
+		pixels[i] = color;
 
 	struct wl_shm_pool *pool = wl_shm_create_pool(app->shm, fd, (int32_t)size);
 	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride,
@@ -313,6 +331,58 @@ static struct wl_buffer *create_buffer(struct client_app *app, int width, int he
 	close(fd);
 
 	return buffer;
+}
+
+struct frame_counter {
+	struct wl_surface *surface;
+	struct wl_buffer *buffer_b;
+	char path[400];
+	char trigger_path[400];
+	unsigned count;
+	bool switched;
+};
+
+static const struct wl_callback_listener frame_counter_listener;
+
+static void frame_counter_done(void *data, struct wl_callback *callback, uint32_t time) {
+	(void)time;
+	wl_callback_destroy(callback);
+	struct frame_counter *counter = data;
+	counter->count++;
+	int fd = open(counter->path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	if (fd >= 0) {
+		char buf[32];
+		int n = snprintf(buf, sizeof(buf), "%u\n", counter->count);
+		if (n > 0)
+			(void)!write(fd, buf, (size_t)n);
+		close(fd);
+	}
+	if (!counter->switched && counter->buffer_b != NULL && access(counter->trigger_path, F_OK) == 0) {
+		wl_surface_attach(counter->surface, counter->buffer_b, 0, 0);
+		wl_surface_damage_buffer(counter->surface, 0, 0, 320, 200);
+		counter->switched = true;
+	}
+	struct wl_callback *next = wl_surface_frame(counter->surface);
+	wl_callback_add_listener(next, &frame_counter_listener, counter);
+	wl_surface_commit(counter->surface);
+}
+
+static const struct wl_callback_listener frame_counter_listener = {
+	.done = frame_counter_done,
+};
+
+static unsigned read_frame_count(const char *app_id) {
+	char path[512];
+	snprintf(path, sizeof(path), "%s/doors-fc-%s", runtime_dir, app_id);
+	int fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return 0;
+	char buf[32] = {0};
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return 0;
+	return (unsigned)strtoul(buf, NULL, 10);
 }
 
 static void client_run(const char *app_id) {
@@ -345,17 +415,67 @@ static void client_run(const char *app_id) {
 
 	wl_display_roundtrip(app.display);
 
-	struct wl_buffer *buffer = create_buffer(&app, 320, 200);
+	struct wl_buffer *buffer = create_buffer(&app, 320, 200, 0xff336699);
 	if (buffer == NULL)
 		_exit(3);
 	window.buffer = buffer;
+	struct wl_buffer *buffer_b = create_buffer(&app, 320, 200, 0xffff00ff);
 
 	wl_surface_attach(surface, buffer, 0, 0);
 	wl_surface_damage_buffer(surface, 0, 0, 320, 200);
 	wl_surface_commit(surface);
 
+	struct frame_counter counter = {
+		.surface = surface,
+		.buffer_b = buffer_b,
+	};
+	snprintf(counter.path, sizeof(counter.path), "%s/doors-fc-%s", runtime_dir, app_id);
+	snprintf(counter.trigger_path, sizeof(counter.trigger_path), "%s/doors-redraw-%s", runtime_dir,
+		app_id);
+	struct wl_callback *frame_cb = wl_surface_frame(surface);
+	wl_callback_add_listener(frame_cb, &frame_counter_listener, &counter);
+	wl_surface_commit(surface);
+
 	// stay mapped until the test kills this process
 	while (wl_display_dispatch(app.display) != -1) {} _exit(0);
+}
+
+static int buffer_color_count(struct wlr_buffer *buffer, int width, int height, uint32_t rgb) {
+	void *data = NULL;
+	uint32_t format = 0;
+	size_t stride = 0;
+	if (buffer == NULL)
+		return -1;
+	if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format,
+		&stride))
+		return -1;
+
+	int count = 0;
+	for (int y = 0; y < height; y++) {
+		const uint8_t *row = (const uint8_t *)data + (size_t)y * stride;
+		for (int x = 0; x < width; x++) {
+			uint32_t pixel;
+			memcpy(&pixel, row + (size_t)x * 4, sizeof(pixel));
+			if ((pixel & 0x00ffffffu) == rgb)
+				count++;
+		}
+	}
+	wlr_buffer_end_data_ptr_access(buffer);
+	return count;
+}
+
+static int snapshot_color_count(const desktop_snapshot_t *snapshot, uint32_t rgb) {
+	if (snapshot == NULL || snapshot->buffer == NULL)
+		return -1;
+	return buffer_color_count(snapshot->buffer, snapshot->width, snapshot->height, rgb);
+}
+
+static int overview_row_color_count(size_t row, uint32_t rgb) {
+	struct wlr_buffer *buffer = NULL;
+	int width = 0, height = 0;
+	if (!overview_get_row_buffer(row, &buffer, &width, &height))
+		return 0;
+	return buffer_color_count(buffer, width, height, rgb);
 }
 
 static pid_t spawn_client(const char *app_id) {
@@ -832,6 +952,777 @@ static void run_tests(void) {
 		}
 		stop_client(client_f);
 		pump_ms(100);
+	}
+
+	// desktop roots control visibility and workspace switches
+	output_t *root_out = add_output(1280, 720);
+	CHECK(root_out != NULL);
+	if (root_out != NULL && root_out->desk != NULL) {
+		settings.enable_animations = false;
+		output_set_focused(root_out);
+		char cmd[256];
+		snprintf(cmd, sizeof(cmd), "output %s add-desktops r2 r3", root_out->name);
+		CHECK(ipc_run_line(cmd));
+
+		desktop_t *rd1 = root_out->desk;
+		desktop_t *rd2 = find_desktop_by_name_in_monitor(root_out, "r2");
+		desktop_t *rd3 = find_desktop_by_name_in_monitor(root_out, "r3");
+		CHECK(rd2 != NULL);
+		CHECK(rd3 != NULL);
+		if (rd2 != NULL && rd3 != NULL) {
+			workspace_switch_to_desktop(rd1->name);
+			pump_ms(50);
+
+			pid_t client_one = spawn_client("root-one");
+			node_t *n_one = wait_for_node("root-one", 5000);
+			CHECK(n_one != NULL);
+			pump_ms(150);
+			if (n_one != NULL && n_one->client != NULL && n_one->client->view != NULL) {
+				CHECK(n_one->desktop == rd1);
+				CHECK(n_one->client->flags.shown);
+				CHECK(n_one->client->view->scene_tree != NULL && n_one->client->view->scene_tree->node.enabled);
+				CHECK(rd1->scene.tile != NULL && rd1->scene.tile->node.enabled);
+				CHECK(rd2->scene.tile != NULL && !rd2->scene.tile->node.enabled);
+				CHECK(rd3->scene.tile != NULL && !rd3->scene.tile->node.enabled);
+
+				// switching with multiple desktops disables old root and enables new one
+				workspace_switch_to_desktop(rd2->name);
+				pump_ms(100);
+				CHECK(root_out->desk == rd2);
+				CHECK(!n_one->client->flags.shown);
+				CHECK(rd1->scene.tile != NULL && !rd1->scene.tile->node.enabled);
+				CHECK(rd2->scene.tile != NULL && rd2->scene.tile->node.enabled);
+				CHECK(rd3->scene.tile != NULL && !rd3->scene.tile->node.enabled);
+
+				pid_t client_two = spawn_client("root-two");
+				node_t *n_two = wait_for_node("root-two", 5000);
+				CHECK(n_two != NULL);
+				pump_ms(100);
+				if (n_two != NULL && n_two->client != NULL && n_two->client->view != NULL) {
+					CHECK(n_two->desktop == rd2);
+					CHECK(n_two->client->flags.shown);
+					workspace_switch_to_desktop(rd3->name);
+					pump_ms(100);
+					CHECK(!n_one->client->flags.shown);
+					CHECK(!n_two->client->flags.shown);
+					CHECK(!rd1->scene.tile->node.enabled);
+					CHECK(!rd2->scene.tile->node.enabled);
+					CHECK(rd3->scene.tile->node.enabled);
+
+					workspace_switch_to_desktop(rd1->name);
+					pump_ms(100);
+					CHECK(n_one->client->flags.shown);
+					CHECK(!n_two->client->flags.shown);
+					CHECK(rd1->scene.tile->node.enabled);
+					CHECK(!rd2->scene.tile->node.enabled);
+
+					// animated switch across an intermediate desktop shows and moves its root
+					settings.enable_animations = true;
+					animation_set_type_config("workspace_slide", NULL, 400);
+					workspace_switch_to_desktop(rd3->name);
+					emulate_real_ms(120);
+					CHECK(rd1->scene.tile->node.enabled);
+					CHECK(rd2->scene.tile->node.enabled);
+					CHECK(rd3->scene.tile->node.enabled);
+					CHECK(rd1->scene.tile->node.x != 0 || rd1->scene.tile->node.y != 0);
+					CHECK(rd2->scene.tile->node.x != 0 || rd2->scene.tile->node.y != 0);
+					emulate_real_ms(500);
+					CHECK(root_out->desk == rd3);
+					CHECK(!n_one->client->flags.shown);
+					CHECK(!rd1->scene.tile->node.enabled);
+					CHECK(!rd2->scene.tile->node.enabled);
+					CHECK(rd3->scene.tile->node.enabled);
+					CHECK(rd1->scene.tile->node.x == 0 && rd1->scene.tile->node.y == 0);
+					CHECK(rd2->scene.tile->node.x == 0 && rd2->scene.tile->node.y == 0);
+					settings.enable_animations = false;
+					workspace_switch_to_desktop(rd1->name);
+					pump_ms(100);
+					CHECK(n_one->client->flags.shown);
+				}
+				stop_client(client_two);
+				pump_ms(100);
+
+				// pinned floating windows keep desktop root enabled on other desktops
+				pid_t client_pin = spawn_client("root-pin");
+				node_t *n_pin = wait_for_node("root-pin", 5000);
+				CHECK(n_pin != NULL);
+				if (n_pin != NULL && n_pin->client != NULL && n_pin->client->view != NULL) {
+					for (int i = 0; i < 100 && !n_pin->client->view->configured; i++)
+						pump_ms(10);
+					float_node(root_out, rd1, n_pin, NULL);
+					pump_ms(100);
+					CHECK(n_pin->client->state == STATE_FLOATING);
+					n_pin->sticky = true;
+					CHECK(node_is_pinned(n_pin));
+					workspace_update_visibility(root_out, rd1);
+					CHECK(n_pin->client->flags.shown);
+
+					workspace_switch_to_desktop(rd2->name);
+					pump_ms(100);
+					CHECK(root_out->desk == rd2);
+					CHECK(n_pin->client->flags.shown);
+					CHECK(n_pin->client->view->scene_tree->node.enabled);
+					CHECK(rd1->scene.floating != NULL && rd1->scene.floating->node.enabled);
+					CHECK(!n_one->client->flags.shown);
+					CHECK(!n_one->client->view->scene_tree->node.enabled);
+					CHECK(rd2->scene.tile->node.enabled);
+
+					// hidden desktops with pinned windows captures both windows and restores state
+					desktop_snapshot_t snap_pinned = {0};
+					CHECK(desktop_snapshot_capture(root_out, rd1, &snap_pinned));
+					// pinned window and hidden tiled window must both be drawn
+					CHECK(snapshot_color_count(&snap_pinned, 0x336699) > 70000);
+					CHECK(!n_one->client->view->scene_tree->node.enabled);
+					CHECK(rd1->scene.floating != NULL && rd1->scene.floating->node.enabled);
+					CHECK(rd2->scene.tile->node.enabled);
+					desktop_snapshot_destroy(&snap_pinned);
+
+					// animated switch keeps pinned window fixed and restores old root
+					workspace_switch_to_desktop(rd1->name);
+					pump_ms(100);
+					const int pin_global_x = rd1->scene.floating->node.x + n_pin->client->view->scene_tree->node.x;
+					const int pin_global_y = rd1->scene.floating->node.y + n_pin->client->view->scene_tree->node.y;
+					settings.enable_animations = true;
+					animation_set_type_config("workspace_slide", NULL, 400);
+					workspace_switch_to_desktop(rd2->name);
+					emulate_real_ms(120);
+					CHECK(rd1->scene.floating->node.x + n_pin->client->view->scene_tree->node.x == pin_global_x);
+					CHECK(rd1->scene.floating->node.y + n_pin->client->view->scene_tree->node.y == pin_global_y);
+					emulate_real_ms(500);
+					CHECK(root_out->desk == rd2);
+					CHECK(n_pin->client->flags.shown);
+					CHECK(n_pin->client->view->scene_tree->node.enabled);
+					CHECK(rd1->scene.floating->node.enabled);
+					CHECK(rd1->scene.floating->node.x == 0 && rd1->scene.floating->node.y == 0);
+					CHECK(rd1->scene.floating->node.x + n_pin->client->view->scene_tree->node.x == pin_global_x);
+					CHECK(rd1->scene.floating->node.y + n_pin->client->view->scene_tree->node.y == pin_global_y);
+					settings.enable_animations = false;
+
+					workspace_switch_to_desktop(rd1->name);
+					pump_ms(100);
+					CHECK(n_pin->client->flags.shown);
+					CHECK(n_one->client->flags.shown);
+					CHECK(rd1->scene.tile->node.enabled);
+
+					n_pin->sticky = false;
+				}
+				stop_client(client_pin);
+				pump_ms(100);
+
+				// special desktop keeps its under desktop root visible while shown
+				settings.enable_animations = false;
+				workspace_switch_to_desktop(rd1->name);
+				pump_ms(100);
+				CHECK(desktop_special_toggle(root_out, "root-ov"));
+				pump_ms(100);
+				desktop_t *special = desktop_special_get(root_out, "root-ov");
+				CHECK(special != NULL);
+				if (special != NULL) {
+					CHECK(root_out->desk == special);
+					CHECK(root_out->desk_under == rd1);
+					CHECK(special->scene.tile != NULL && special->scene.tile->node.enabled);
+					CHECK(rd1->scene.tile != NULL && rd1->scene.tile->node.enabled);
+					CHECK(n_one->client->flags.shown);
+
+					pid_t client_special = spawn_client("root-special");
+					node_t *n_special = wait_for_node("root-special", 5000);
+					CHECK(n_special != NULL);
+					pump_ms(150);
+					if (n_special != NULL && n_special->client != NULL && n_special->client->view != NULL) {
+						CHECK(n_special->desktop == special);
+						CHECK(n_special->client->flags.shown);
+						CHECK(special->scene.tile->node.enabled);
+						CHECK(rd1->scene.tile->node.enabled);
+						CHECK(n_one->client->flags.shown);
+
+						CHECK(desktop_special_toggle(root_out, "root-ov"));
+						pump_ms(100);
+						CHECK(root_out->desk == rd1);
+						CHECK(root_out->desk_under == NULL);
+						CHECK(!special->scene.tile->node.enabled);
+						CHECK(rd1->scene.tile->node.enabled);
+						CHECK(!n_special->client->flags.shown);
+						CHECK(n_one->client->flags.shown);
+					}
+					stop_client(client_special);
+					pump_ms(100);
+				}
+
+				// snapshots render one desktop at output size and hide other scene trees
+				settings.enable_animations = false;
+				workspace_switch_to_desktop(rd1->name);
+				pump_ms(100);
+				CHECK(n_one->client->flags.shown);
+
+				struct wlr_scene_rect *overlay = wlr_scene_rect_create(server.over_tree, root_out->width,
+						root_out->height, (float[]){
+					1.0f,
+					0.0f,
+					1.0f,
+					1.0f
+				});
+				CHECK(overlay != NULL);
+				if (overlay != NULL) {
+					wlr_scene_node_set_position(&overlay->node, root_out->lx, root_out->ly);
+					desktop_snapshot_t snap_one = {0};
+					CHECK(desktop_snapshot_capture(root_out, rd1, &snap_one));
+					CHECK(snap_one.buffer != NULL);
+					CHECK(snap_one.width == root_out->width);
+					CHECK(snap_one.height == root_out->height);
+					CHECK(snapshot_color_count(&snap_one, 0x336699) > 0);
+					CHECK(snapshot_color_count(&snap_one, 0xff00ff) == 0);
+					CHECK(overlay->node.enabled);
+					CHECK(rd1->scene.tile->node.enabled);
+
+					struct wlr_scene_tree *node_parent = wlr_scene_tree_create(&server.scene->tree);
+					CHECK(node_parent != NULL);
+					if (node_parent != NULL) {
+						struct wlr_scene_buffer *snap_node = desktop_snapshot_create_node(node_parent, &snap_one, 320,
+							180);
+						CHECK(snap_node != NULL);
+						if (snap_node != NULL) {
+							CHECK(snap_node->dst_width == 320);
+							CHECK(snap_node->dst_height == 180);
+						}
+						wlr_scene_node_destroy(&node_parent->node);
+					}
+					desktop_snapshot_destroy(&snap_one);
+					wlr_scene_node_destroy(&overlay->node);
+				}
+
+				// the background layer shows behind the desktop in snapshots
+				struct wlr_scene_rect *bg_rect = wlr_scene_rect_create(server.bg_tree, root_out->width,
+						root_out->height, (float[]){
+					0.0f,
+					1.0f,
+					0.0f,
+					1.0f
+				});
+				CHECK(bg_rect != NULL);
+				if (bg_rect != NULL) {
+					wlr_scene_node_set_position(&bg_rect->node, root_out->lx, root_out->ly);
+					desktop_snapshot_t snap_bg = {0};
+					CHECK(desktop_snapshot_capture(root_out, rd1, &snap_bg));
+					CHECK(snapshot_color_count(&snap_bg, 0x00ff00) > 0);
+					CHECK(bg_rect->node.enabled);
+					desktop_snapshot_destroy(&snap_bg);
+					wlr_scene_node_destroy(&bg_rect->node);
+				}
+
+				// a rounded toplevel still shows its client buffer in snapshots
+				CHECK(ipc_run_line("config border_radius 8"));
+				if (n_one->client->view != NULL)
+					CHECK(n_one->client->view->rounded != NULL);
+				desktop_snapshot_t snap_round = {0};
+				CHECK(desktop_snapshot_capture(root_out, rd1, &snap_round));
+				CHECK(snapshot_color_count(&snap_round, 0x336699) > 0);
+				desktop_snapshot_destroy(&snap_round);
+				CHECK(ipc_run_line("config border_radius 0"));
+
+				// a hidden desktop still captures its own windows, not the active one
+				workspace_switch_to_desktop(rd2->name);
+				pump_ms(100);
+				CHECK(root_out->desk == rd2);
+				CHECK(!rd1->scene.tile->node.enabled);
+				CHECK(rd2->scene.tile->node.enabled);
+				desktop_snapshot_t snap_hidden = {0};
+				desktop_snapshot_t snap_active = {0};
+				CHECK(desktop_snapshot_capture(root_out, rd1, &snap_hidden));
+				CHECK(snapshot_color_count(&snap_hidden, 0x336699) > 0);
+				CHECK(!rd1->scene.tile->node.enabled);
+				CHECK(desktop_snapshot_capture(root_out, rd2, &snap_active));
+				CHECK(snapshot_color_count(&snap_active, 0x336699) == 0);
+				CHECK(rd2->scene.tile->node.enabled);
+				desktop_snapshot_destroy(&snap_hidden);
+				desktop_snapshot_destroy(&snap_active);
+				workspace_switch_to_desktop(rd1->name);
+				pump_ms(100);
+
+				// overview shows a centered stack of desktop snapshots and hides live roots
+				CHECK(ipc_run_line("config overview_zoom 0.5"));
+				CHECK(settings.overview_zoom == 0.5f);
+				CHECK(ipc_run_line("config overview_backdrop_color \"0.1 0.2 0.3 0.4\""));
+				CHECK(settings.overview_backdrop_color[0] == 0.1f);
+				CHECK(settings.overview_backdrop_color[3] == 0.4f);
+				CHECK(overview_open());
+				CHECK(overview_is_open());
+				CHECK(overview_get_progress() == 1.0);
+				CHECK(overview_get_zoom() == 0.5);
+				CHECK(streq(overview_get_output_name(), root_out->name));
+				const size_t row_count = overview_get_row_count();
+				CHECK(row_count == (size_t)wl_list_length(&root_out->desk_list));
+				CHECK(!rd1->scene.tile->node.enabled);
+				CHECK(!rd2->scene.tile->node.enabled);
+
+				bool saw_active = false;
+				for (size_t i = 0; i < row_count; i++) {
+					desktop_t *row_desk = NULL;
+					struct wlr_box row_box = {0};
+					bool row_active = false;
+					CHECK(overview_get_row(i, &row_desk, &row_box, &row_active));
+					CHECK(row_desk != NULL);
+					CHECK(row_box.width == root_out->width / 2);
+					CHECK(row_box.height == root_out->height / 2);
+					CHECK(row_box.x + row_box.width / 2 == root_out->width / 2);
+					if (row_desk == root_out->desk) {
+						saw_active = true;
+						CHECK(row_active);
+						CHECK(row_box.y + row_box.height / 2 == root_out->height / 2);
+					} else {
+						CHECK(!row_active);
+					}
+				}
+				CHECK(saw_active);
+
+				// a desktop change re-centers the stack and keeps live roots hidden
+				workspace_switch_to_desktop(rd2->name);
+				pump_ms(50);
+				overview_update_output(root_out);
+				CHECK(root_out->desk == rd2);
+				CHECK(overview_is_open());
+				CHECK(!rd2->scene.tile->node.enabled);
+				// windows on hidden desktops stay unsuspended so thumbnails update
+				CHECK(n_one->client->flags.shown);
+				CHECK(!n_one->client->flags.suspended);
+				CHECK(n_one->client->view->scene_tree->node.enabled);
+				CHECK(!rd1->scene.tile->node.enabled);
+				for (size_t i = 0; i < overview_get_row_count(); i++) {
+					desktop_t *row_desk = NULL;
+					struct wlr_box row_box = {0};
+					bool row_active = false;
+					CHECK(overview_get_row(i, &row_desk, &row_box, &row_active));
+					if (row_desk == rd2) {
+						CHECK(row_active);
+						CHECK(row_box.y + row_box.height / 2 == root_out->height / 2);
+					}
+				}
+
+				// zoom change updates row sizes without reopening
+				CHECK(ipc_run_line("config overview_zoom 0.25"));
+				CHECK(overview_get_zoom() == 0.25);
+				for (size_t i = 0; i < overview_get_row_count(); i++) {
+					desktop_t *row_desk = NULL;
+					struct wlr_box row_box = {0};
+					CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+					CHECK(row_box.width == root_out->width / 4);
+					CHECK(row_box.height == root_out->height / 4);
+				}
+
+				// the refresh timer keeps the overview open and the rows consistent
+				pump_ms(150);
+				CHECK(overview_is_open());
+				CHECK(overview_get_row_count() == row_count);
+
+				// hidden desktops still get frame callbacks while the overview is open
+				const unsigned frames_before = read_frame_count("root-one");
+				pump_ms(120);
+				CHECK(read_frame_count("root-one") > frames_before);
+
+				// a client redraw with a new buffer appears in the open overview snapshot
+				size_t redraw_row = 99;
+				for (size_t i = 0; i < overview_get_row_count(); i++) {
+					desktop_t *row_desk = NULL;
+					CHECK(overview_get_row(i, &row_desk, NULL, NULL));
+					if (row_desk == rd1)
+						redraw_row = i;
+				}
+				CHECK(redraw_row != 99);
+				if (redraw_row != 99) {
+					CHECK(overview_row_color_count(redraw_row, 0x336699) > 0);
+					CHECK(overview_row_color_count(redraw_row, 0xff00ff) == 0);
+					char trigger[512];
+					snprintf(trigger, sizeof(trigger), "%s/doors-redraw-root-one", runtime_dir);
+					int fd = open(trigger, O_WRONLY | O_CREAT, 0600);
+					CHECK(fd >= 0);
+					if (fd >= 0)
+						close(fd);
+					int new_pixels = 0;
+					for (int i = 0; i < 100 && new_pixels == 0; i++) {
+						emulate_real_ms(20);
+						new_pixels = overview_row_color_count(redraw_row, 0xff00ff);
+					}
+					CHECK(new_pixels > 0);
+					CHECK(overview_row_color_count(redraw_row, 0x336699) == 0);
+					unlink(trigger);
+				}
+
+				CHECK(overview_close());
+				CHECK(!overview_is_open());
+				CHECK(overview_get_progress() == 0.0);
+				CHECK(overview_get_row_count() == 0);
+				CHECK(rd2->scene.tile->node.enabled);
+				CHECK(!rd1->scene.tile->node.enabled);
+
+				CHECK(ipc_run_line("overview toggle"));
+				CHECK(overview_is_open());
+				CHECK(ipc_run_line("overview status"));
+				CHECK(ipc_run_line("overview close"));
+				CHECK(!overview_is_open());
+
+				// open/close animation drives progress from output repaint frames
+				settings.enable_animations = true;
+				animation_set_type_config("overview_open_close", NULL, 200);
+				CHECK(overview_open());
+				CHECK(overview_is_open());
+				CHECK(overview_get_progress() == 0.0);
+				for (size_t i = 0; i < overview_get_row_count(); i++) {
+					desktop_t *row_desk = NULL;
+					struct wlr_box row_box = {0};
+					CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+					CHECK(row_box.width == root_out->width);
+					CHECK(row_box.height == root_out->height);
+				}
+				emulate_real_ms(80);
+				const double mid_progress = overview_get_progress();
+				CHECK(mid_progress > 0.0 && mid_progress < 1.0);
+				emulate_real_ms(350);
+				CHECK(overview_get_progress() == 1.0);
+				for (size_t i = 0; i < overview_get_row_count(); i++) {
+					desktop_t *row_desk = NULL;
+					struct wlr_box row_box = {0};
+					CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+					CHECK(row_box.width == root_out->width / 4);
+					CHECK(row_box.height == root_out->height / 4);
+				}
+
+				// close animates back, then restores the output
+				CHECK(overview_close());
+				CHECK(overview_is_open());
+				emulate_real_ms(80);
+				const double close_progress = overview_get_progress();
+				CHECK(close_progress > 0.0 && close_progress < 1.0);
+				emulate_real_ms(350);
+				CHECK(!overview_is_open());
+				CHECK(overview_get_progress() == 0.0);
+				CHECK(overview_get_row_count() == 0);
+				CHECK(rd2->scene.tile->node.enabled);
+
+				// disabling the animation type mid-open finishes it in place
+				CHECK(overview_open());
+				emulate_real_ms(60);
+				CHECK(overview_get_progress() > 0.0 && overview_get_progress() < 1.0);
+				CHECK(animation_type_set_enabled("overview_open_close", false));
+				emulate_real_ms(100);
+				CHECK(overview_is_open());
+				CHECK(overview_get_progress() == 1.0);
+				CHECK(animation_type_set_enabled("overview_open_close", true));
+
+				// close, then reopen during the close animation reverses it
+				CHECK(overview_close());
+				emulate_real_ms(60);
+				CHECK(overview_is_open());
+				CHECK(overview_get_progress() > 0.0 && overview_get_progress() < 1.0);
+				overview_toggle();
+				emulate_real_ms(80);
+				CHECK(overview_is_open());
+				CHECK(overview_get_progress() >= 0.0 && overview_get_progress() <= 1.0);
+				emulate_real_ms(350);
+				CHECK(overview_is_open());
+				CHECK(overview_get_progress() == 1.0);
+
+				// progress gets clamped and the layout follows it
+				overview_set_progress(5.0);
+				CHECK(overview_get_progress() == 1.0);
+				overview_set_progress(-1.0);
+				CHECK(overview_get_progress() == 0.0);
+				for (size_t i = 0; i < overview_get_row_count(); i++) {
+					desktop_t *row_desk = NULL;
+					struct wlr_box row_box = {0};
+					CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+					CHECK(row_box.width == root_out->width);
+					CHECK(row_box.height == root_out->height);
+				}
+				overview_set_progress(1.0);
+				CHECK(overview_get_progress() == 1.0);
+
+				// disabling the type before open or close makes them instant
+				animation_set_type_config("overview_open_close", NULL, 200);
+				CHECK(animation_type_set_enabled("overview_open_close", false));
+				CHECK(overview_close());
+				CHECK(!overview_is_open());
+				CHECK(overview_open());
+				CHECK(overview_get_progress() == 1.0);
+				CHECK(overview_close());
+				CHECK(!overview_is_open());
+				CHECK(animation_type_set_enabled("overview_open_close", true));
+				settings.enable_animations = false;
+
+				// overview input mapping, click, drag and desktop scrolling
+				CHECK(ipc_run_line("config overview_zoom 0.5"));
+				workspace_switch_to_desktop(rd1->name);
+				pump_ms(100);
+				CHECK(root_out->desk == rd1);
+				CHECK(overview_open());
+				CHECK(overview_get_progress() == 1.0);
+
+				size_t rd1_row = 99, rd2_row = 99;
+				struct wlr_box rd1_box = {0}, rd2_box = {0};
+				for (size_t i = 0; i < overview_get_row_count(); i++) {
+					desktop_t *row_desk = NULL;
+					struct wlr_box row_box = {0};
+					CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+					if (row_desk == rd1) {
+						rd1_row = i;
+						rd1_box = row_box;
+					}
+					if (row_desk == rd2) {
+						rd2_row = i;
+						rd2_box = row_box;
+					}
+				}
+				CHECK(rd1_row != 99 && rd2_row != 99);
+
+				// output points map to a row and a scaled local point
+				overview_hit_t hit = {0};
+				CHECK(overview_map_point(root_out, rd1_box.x + rd1_box.width / 2.0,
+					rd1_box.y + rd1_box.height / 2.0, &hit));
+				CHECK(hit.desktop == rd1);
+				CHECK(hit.row == rd1_row);
+				CHECK(fabs(hit.x - root_out->width / 2.0) <= 1.0);
+				CHECK(fabs(hit.y - root_out->height / 2.0) <= 1.0);
+				CHECK(overview_map_point(root_out, rd2_box.x + rd2_box.width / 2.0,
+					rd2_box.y + rd2_box.height / 2.0, &hit));
+				CHECK(hit.desktop == rd2);
+				CHECK(hit.row == rd2_row);
+				CHECK(hit.x > 0.0 && hit.x < root_out->width);
+				CHECK(!overview_map_point(root_out, 1.0, 1.0, &hit));
+				CHECK(hit.desktop == NULL);
+
+				// raw scene hits are bypassed while the overview is open
+				const struct wlr_box one_rect = node_current_rect(n_one);
+				double sx = 0.0, sy = 0.0;
+				struct wlr_surface *surface = NULL;
+				CHECK(desktop_type_at(one_rect.x + one_rect.width / 2.0, one_rect.y + one_rect.height / 2.0,
+					&surface, &sx, &sy) == NULL);
+				CHECK(surface == NULL);
+
+				// window resize edges are blocked while the overview is open
+				server.cursor_mode = CURSOR_PASSTHROUGH;
+				server.grabbed_view = NULL;
+				view_begin_interactive(n_one->client->view, CURSOR_RESIZE, WLR_EDGE_RIGHT);
+				CHECK(server.cursor_mode == CURSOR_PASSTHROUGH);
+				CHECK(server.grabbed_view == NULL);
+
+				// left click on another row closes the overview and switches desktop
+				const double rd2_cx = rd2_box.x + rd2_box.width / 2.0;
+				const double rd2_cy = rd2_box.y + rd2_box.height / 2.0;
+				CHECK(overview_pointer_button(root_out, true, rd2_cx, rd2_cy));
+				CHECK(overview_pointer_button(root_out, false, rd2_cx, rd2_cy));
+				CHECK(!overview_is_open());
+				CHECK(root_out->desk == rd2);
+				CHECK(rd2->scene.tile->node.enabled);
+				CHECK(!rd1->scene.tile->node.enabled);
+
+				// left click on the active row closes without switching
+				workspace_switch_to_desktop(rd1->name);
+				pump_ms(100);
+				CHECK(overview_open());
+				CHECK(overview_pointer_button(root_out, true, rd1_box.x + rd1_box.width / 2.0,
+					rd1_box.y + rd1_box.height / 2.0));
+				CHECK(overview_pointer_button(root_out, false, rd1_box.x + rd1_box.width / 2.0,
+					rd1_box.y + rd1_box.height / 2.0));
+				CHECK(!overview_is_open());
+				CHECK(root_out->desk == rd1);
+
+				// opening the overview cancels an active pointer resize
+				view_begin_interactive(n_one->client->view, CURSOR_RESIZE, WLR_EDGE_RIGHT);
+				CHECK(server.cursor_mode == CURSOR_RESIZE);
+				CHECK(overview_open());
+				CHECK(server.cursor_mode == CURSOR_PASSTHROUGH);
+				CHECK(server.grabbed_view == NULL);
+				CHECK(overview_close());
+
+				// left drag moves a window onto another desktop row and leaves no gap behind
+				pid_t client_fill = spawn_client("root-fill");
+				node_t *n_fill = wait_for_node("root-fill", 5000);
+				CHECK(n_fill != NULL);
+				pump_ms(150);
+				if (n_fill != NULL && n_fill->client != NULL && n_fill->client->view != NULL) {
+					CHECK(n_fill->desktop == rd1);
+					CHECK(rd1->root != n_one && rd1->root != n_fill);
+					const struct wlr_box drag_rect = node_current_rect(n_one);
+					CHECK(overview_open());
+					const double win_x = (double)drag_rect.x + drag_rect.width / 2.0 - root_out->lx;
+					const double win_y = (double)drag_rect.y + drag_rect.height / 2.0 - root_out->ly;
+					const double press_x = rd1_box.x + win_x * rd1_box.width / root_out->width;
+					const double press_y = rd1_box.y + win_y * rd1_box.height / root_out->height;
+
+					// a press with small motion is a click, not a drag
+					CHECK(overview_pointer_button(root_out, true, press_x, press_y));
+					CHECK(overview_pointer_motion(root_out, press_x + 2.0, press_y + 2.0));
+					CHECK(!overview_get_highlight(NULL));
+					CHECK(overview_pointer_button(root_out, false, press_x + 2.0, press_y + 2.0));
+					CHECK(!overview_is_open());
+					CHECK(root_out->desk == rd1);
+					CHECK(n_one->desktop == rd1);
+
+					CHECK(overview_open());
+					CHECK(overview_pointer_button(root_out, true, press_x, press_y));
+					CHECK(overview_pointer_motion(root_out, rd2_cx, rd2_cy));
+					struct wlr_box hint = {0};
+					CHECK(overview_get_highlight(&hint));
+					CHECK(hint.x == rd2_box.x && hint.y == rd2_box.y);
+					CHECK(hint.width == rd2_box.width && hint.height == rd2_box.height);
+					CHECK(overview_pointer_button(root_out, false, rd2_cx, rd2_cy));
+					CHECK(!overview_get_highlight(NULL));
+					CHECK(overview_is_open());
+					CHECK(root_out->desk == rd1);
+					CHECK(n_one->desktop == rd2);
+					CHECK(rd2->root == n_one);
+					CHECK(n_fill->desktop == rd1);
+					CHECK(rd1->root == n_fill);
+					const struct wlr_box fill_rect = node_current_rect(n_fill);
+					CHECK(fill_rect.x == one_rect.x && fill_rect.y == one_rect.y);
+					CHECK(fill_rect.width == one_rect.width && fill_rect.height == one_rect.height);
+				}
+				stop_client(client_fill);
+				pump_ms(100);
+
+				// wheel scroll changes the active desktop and keeps the overview open
+				CHECK(overview_pointer_axis(root_out, WL_POINTER_AXIS_VERTICAL_SCROLL,
+					WL_POINTER_AXIS_SOURCE_WHEEL, 1.0));
+				CHECK(root_out->desk == rd2);
+				CHECK(overview_is_open());
+				CHECK(overview_pointer_axis(root_out, WL_POINTER_AXIS_VERTICAL_SCROLL,
+					WL_POINTER_AXIS_SOURCE_WHEEL, -1.0));
+				CHECK(root_out->desk == rd1);
+				CHECK(overview_is_open());
+
+				// two-finger drag needs enough motion before it changes desktop
+				CHECK(overview_pointer_axis(root_out, WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+					WL_POINTER_AXIS_SOURCE_FINGER, 15.0));
+				CHECK(root_out->desk == rd1);
+				CHECK(overview_pointer_axis(root_out, WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+					WL_POINTER_AXIS_SOURCE_FINGER, 30.0));
+				CHECK(root_out->desk == rd2);
+				CHECK(overview_is_open());
+
+				// switching with animations slides the row stack
+				settings.enable_animations = true;
+				animation_set_type_config("workspace_slide", NULL, 200);
+				CHECK(overview_pointer_axis(root_out, WL_POINTER_AXIS_VERTICAL_SCROLL,
+					WL_POINTER_AXIS_SOURCE_WHEEL, -1.0));
+				CHECK(root_out->desk == rd1);
+				emulate_real_ms(80);
+				bool rd1_centered_mid = false;
+				for (size_t i = 0; i < overview_get_row_count(); i++) {
+					desktop_t *row_desk = NULL;
+					struct wlr_box row_box = {0};
+					CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+					if (row_desk == rd1)
+						rd1_centered_mid = row_box.y + row_box.height / 2 == root_out->height / 2;
+				}
+				CHECK(!rd1_centered_mid);
+				emulate_real_ms(350);
+				bool rd1_centered_end = false;
+				for (size_t i = 0; i < overview_get_row_count(); i++) {
+					desktop_t *row_desk = NULL;
+					struct wlr_box row_box = {0};
+					CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+					if (row_desk == rd1)
+						rd1_centered_end = row_box.y + row_box.height / 2 == root_out->height / 2;
+				}
+				CHECK(rd1_centered_end);
+				settings.enable_animations = false;
+				workspace_switch_to_desktop(rd2->name);
+				pump_ms(50);
+				overview_update_output(root_out);
+				CHECK(root_out->desk == rd2);
+
+				// axis input is ignored while the overview is closed
+				CHECK(overview_close());
+				CHECK(!overview_is_open());
+				CHECK(!overview_pointer_axis(root_out, WL_POINTER_AXIS_VERTICAL_SCROLL,
+					WL_POINTER_AXIS_SOURCE_WHEEL, 1.0));
+				CHECK(root_out->desk == rd2);
+				workspace_switch_to_desktop(rd1->name);
+				pump_ms(100);
+
+				// dropping on a window in another desktop swaps the two windows
+				workspace_switch_to_desktop(rd3->name);
+				pump_ms(100);
+				pid_t client_swap = spawn_client("root-swap");
+				node_t *n_swap = wait_for_node("root-swap", 5000);
+				CHECK(n_swap != NULL);
+				pump_ms(150);
+				if (n_swap != NULL && n_swap->client != NULL && n_swap->client->view != NULL) {
+					CHECK(n_swap->desktop == rd3);
+					workspace_switch_to_desktop(rd2->name);
+					pump_ms(100);
+					CHECK(root_out->desk == rd2);
+					CHECK(overview_open());
+					struct wlr_box rd2_row_box = {0}, rd3_row_box = {0};
+					for (size_t i = 0; i < overview_get_row_count(); i++) {
+						desktop_t *row_desk = NULL;
+						struct wlr_box row_box = {0};
+						CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+						if (row_desk == rd2)
+							rd2_row_box = row_box;
+						if (row_desk == rd3)
+							rd3_row_box = row_box;
+					}
+					const struct wlr_box one_box = node_current_rect(n_one);
+					const struct wlr_box swap_box = node_current_rect(n_swap);
+					const double src_x = rd2_row_box.x + ((double)one_box.x + one_box.width / 2.0 - root_out->lx) *
+						rd2_row_box.width / root_out->width;
+					const double src_y = rd2_row_box.y + ((double)one_box.y + one_box.height / 2.0 - root_out->ly)
+						* rd2_row_box.height / root_out->height;
+					const double dst_x = rd3_row_box.x + ((double)swap_box.x + swap_box.width / 2.0 - root_out->lx)
+						* rd3_row_box.width / root_out->width;
+					const double dst_y = rd3_row_box.y + ((double)swap_box.y + swap_box.height / 2.0 -
+						root_out->ly) * rd3_row_box.height / root_out->height;
+					CHECK(overview_pointer_button(root_out, true, src_x, src_y));
+					CHECK(overview_pointer_motion(root_out, dst_x, dst_y));
+					struct wlr_box row_hint = {0};
+					CHECK(overview_get_highlight(&row_hint));
+					CHECK(row_hint.x == rd3_row_box.x && row_hint.y == rd3_row_box.y);
+					CHECK(row_hint.width == rd3_row_box.width && row_hint.height == rd3_row_box.height);
+					CHECK(overview_pointer_button(root_out, false, dst_x, dst_y));
+					CHECK(!overview_get_highlight(NULL));
+					// swap_nodes swaps the clients of the two leaves; the leaves stay on their desktops
+					CHECK(n_one->desktop == rd2);
+					CHECK(n_swap->desktop == rd3);
+					CHECK(n_one->client != NULL && streq(n_one->client->app_id, "root-swap"));
+					CHECK(n_swap->client != NULL && streq(n_swap->client->app_id, "root-one"));
+					CHECK(n_one->client->view->scene_tree->node.parent == rd2->scene.tile);
+					CHECK(n_swap->client->view->scene_tree->node.parent == rd3->scene.tile);
+					CHECK(overview_is_open());
+					CHECK(overview_close());
+				}
+				stop_client(client_swap);
+				pump_ms(100);
+				workspace_switch_to_desktop(rd1->name);
+				pump_ms(100);
+
+				settings.overview_zoom = 0.75f;
+				settings.overview_backdrop_color[0] = 0.04f;
+				settings.overview_backdrop_color[1] = 0.04f;
+				settings.overview_backdrop_color[2] = 0.06f;
+				settings.overview_backdrop_color[3] = 0.75f;
+
+				// removing the active desktop enables the replacement root
+				settings.enable_animations = false;
+				workspace_switch_to_desktop(rd1->name);
+				pump_ms(100);
+				snprintf(cmd, sizeof(cmd), "output %s add-desktops r4", root_out->name);
+				CHECK(ipc_run_line(cmd));
+				desktop_t *rd4 = find_desktop_by_name_in_monitor(root_out, "r4");
+				CHECK(rd4 != NULL);
+				if (rd4 != NULL) {
+					workspace_switch_to_desktop(rd4->name);
+					pump_ms(100);
+					CHECK(root_out->desk == rd4);
+					CHECK(rd4->scene.tile->node.enabled);
+					CHECK(workspace_delete_desktop(rd4));
+					pump_ms(50);
+					CHECK(root_out->desk != NULL && root_out->desk != rd4);
+					if (root_out->desk != NULL && root_out->desk->scene.tile != NULL)
+						CHECK(root_out->desk->scene.tile->node.enabled);
+				}
+			}
+			stop_client(client_one);
+			pump_ms(100);
+		}
 	}
 
 	stop_client(client_c);

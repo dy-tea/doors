@@ -1,6 +1,7 @@
 #pragma once
 
 #include "decoration.h"
+#include "desktop/scene.h"
 #include "fwd.h"
 #include "macros.h"
 
@@ -193,6 +194,7 @@ struct node_t {
 struct desktop_t {
 	char name[SMALEN];
 	uint32_t id;
+	desktop_scene_t scene;
 	layout_t layout, user_layout;
 	node_t *root, *focus;
 	struct wl_list layout_states;

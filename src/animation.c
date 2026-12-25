@@ -1,10 +1,14 @@
 #include "animation.h"
 #include "bezier.h"
 #include "client.h"
+#include "desktop/scene.h"
 #include "effects/effects.h"
 #include "macros.h"
 #include "output/output.h"
+#include "overview.h"
 #include "protocol/layer.h"
+#include "protocol/workspace.h"
+#include "server.h"
 #include "spring.h"
 #include "str.h"
 #include "surface.h"
@@ -27,8 +31,10 @@ typedef enum {
 	ANIM_KIND_RESIZE,
 	ANIM_KIND_GEOMETRY,
 	ANIM_KIND_WORKSPACE_SLIDE,
+	ANIM_KIND_DESKTOP_SLIDE,
 	ANIM_KIND_FADE_IN,
 	ANIM_KIND_FADE_OUT,
+	ANIM_KIND_OVERVIEW,
 } animation_kind_t;
 
 typedef struct {
@@ -36,6 +42,7 @@ typedef struct {
 	animation_kind_t kind;
 	bool slide_out;
 	node_t *node;
+	desktop_t *desktop;
 	view_t *view;
 	struct wlr_scene_tree *scene_tree;
 	struct wlr_scene_tree *saved_tree;
@@ -56,6 +63,8 @@ typedef struct {
 	double eased;
 	double progress;
 	bool resize_grow_phase;
+	bool overview_open_target;
+	double from_progress, to_progress;
 } animation_entry_t;
 
 static struct wl_list animations;
@@ -70,6 +79,7 @@ enum animation_type {
 	ANIM_TYPE_FADE_IN_LAYER,
 	ANIM_TYPE_FADE_OUT_LAYER,
 	ANIM_TYPE_WORKSPACE_SLIDE,
+	ANIM_TYPE_OVERVIEW_OPEN_CLOSE,
 	ANIM_TYPE_COUNT,
 };
 
@@ -81,6 +91,7 @@ static const char *anim_type_names[ANIM_TYPE_COUNT] = {
 	[ANIM_TYPE_FADE_IN_LAYER] = "fade_in_layer",
 	[ANIM_TYPE_FADE_OUT_LAYER] = "fade_out_layer",
 	[ANIM_TYPE_WORKSPACE_SLIDE] = "workspace_slide",
+	[ANIM_TYPE_OVERVIEW_OPEN_CLOSE] = "overview_open_close",
 };
 
 typedef struct {
@@ -248,6 +259,109 @@ static void schedule_output(output_t *output) {
 	output_schedule_frame(output);
 }
 
+static bool has_desktop_slide_for_output(const output_t *output) {
+	animation_entry_t *entry;
+	wl_list_for_each(entry, &animations, link)
+		if (entry->kind == ANIM_KIND_DESKTOP_SLIDE && entry->output == output)
+			return true;
+	return false;
+}
+
+static bool has_workspace_slide_for_desktop(const output_t *output, const desktop_t *desktop,
+		const animation_entry_t *exclude) {
+	animation_entry_t *entry;
+	wl_list_for_each(entry, &animations, link) {
+		if (entry == exclude || entry->kind != ANIM_KIND_WORKSPACE_SLIDE || entry->output != output ||
+			entry->node == NULL)
+			continue;
+		if (entry->node->desktop == desktop)
+			return true;
+	}
+	return false;
+}
+
+static void finish_desktop_slide(animation_entry_t *entry) {
+	output_t *output = entry->output;
+	desktop_t *desktop = entry->desktop;
+	const bool slide_out = entry->slide_out;
+	const int to_x = entry->to.x;
+	const int to_y = entry->to.y;
+
+	wl_list_remove(&entry->link);
+	free(entry);
+
+	if (output == NULL)
+		return;
+
+	if (has_desktop_slide_for_output(output)) {
+		if (desktop != NULL) {
+			if (slide_out)
+				desktop_scene_set_position(desktop, to_x, to_y);
+			else
+				desktop_scene_reset_position(desktop);
+		}
+		schedule_output(output);
+		return;
+	}
+
+	desktop_t *d;
+	wl_list_for_each(d, &output->desk_list, link)
+		desktop_scene_reset_position(d);
+
+	if (output->desk != NULL)
+		workspace_update_visibility(output, output->desk);
+	else
+		schedule_output(output);
+}
+
+static void finish_workspace_slide(animation_entry_t *entry) {
+	if (entry->kind == ANIM_KIND_DESKTOP_SLIDE) {
+		finish_desktop_slide(entry);
+		return;
+	}
+
+	desktop_t *special_desk = NULL;
+	if (entry->scene_tree != NULL) {
+		if (!entry->slide_out) {
+			wlr_scene_node_set_position(&entry->scene_tree->node, entry->to.x, entry->to.y);
+		} else if (entry->node != NULL && entry->node->client != NULL) {
+			const output_t *out = entry->output;
+			const bool shown_now = out != NULL && entry->node->output == out &&
+				entry->node->desktop == out->desk;
+			client_set_visible(entry->node->client, shown_now);
+			if (!shown_now && entry->node->desktop != NULL && entry->node->desktop->special &&
+				!has_workspace_slide_for_desktop(out, entry->node->desktop, entry))
+				special_desk = entry->node->desktop;
+		}
+	}
+
+	output_t *output = entry->output;
+	schedule_output(output);
+	wl_list_remove(&entry->link);
+	free(entry);
+
+	if (special_desk != NULL && output != NULL && output->desk != NULL)
+		workspace_update_visibility(output, output->desk);
+}
+
+void animation_finish_workspace_slides(output_t *output) {
+	if (output == NULL)
+		return;
+
+	animation_entry_t *entry, *tmp;
+	wl_list_for_each_safe(entry, tmp, &animations, link)
+		if (entry->output == output && (entry->kind == ANIM_KIND_WORKSPACE_SLIDE ||
+			entry->kind == ANIM_KIND_DESKTOP_SLIDE))
+			finish_workspace_slide(entry);
+}
+
+static void cancel_workspace_slides(void) {
+	animation_entry_t *entry, *tmp;
+	wl_list_for_each_safe(entry, tmp, &animations, link)
+		if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE || entry->kind == ANIM_KIND_DESKTOP_SLIDE)
+			finish_workspace_slide(entry);
+}
+
 static void tick_entry(animation_entry_t *entry, const struct timespec now) {
 	if (entry->use_spring) {
 		const double elapsed = elapsed_ms(entry->spring_last_tick, now) / 1000.0;
@@ -317,6 +431,8 @@ bool animation_type_set_enabled(const char *type_name, const bool enabled) {
 	if (idx < 0)
 		return false;
 	anim_type_configs[idx].enabled = enabled;
+	if (idx == ANIM_TYPE_WORKSPACE_SLIDE && !enabled)
+		cancel_workspace_slides();
 	return true;
 }
 
@@ -417,6 +533,8 @@ void animation_cancel_output(output_t *output) {
 
 	animation_entry_t *entry, *tmp;
 	wl_list_for_each_safe(entry, tmp, &animations, link) {
+		if (entry->kind == ANIM_KIND_OVERVIEW)
+			continue;
 		const bool on_output = entry->output == output || (entry->node != NULL &&
 			entry->node->output == output);
 		if (!on_output)
@@ -428,6 +546,22 @@ void animation_cancel_output(output_t *output) {
 		if (entry->saved_tree)
 			wlr_scene_node_destroy(&entry->saved_tree->node);
 
+		if (entry->kind == ANIM_KIND_DESKTOP_SLIDE && entry->desktop != NULL)
+			desktop_scene_reset_position(entry->desktop);
+
+		wl_list_remove(&entry->link);
+		free(entry);
+	}
+}
+
+void animation_cancel_desktop(const desktop_t *desktop) {
+	if (desktop == NULL)
+		return;
+
+	animation_entry_t *entry, *tmp;
+	wl_list_for_each_safe(entry, tmp, &animations, link) {
+		if (entry->kind != ANIM_KIND_DESKTOP_SLIDE || entry->desktop != desktop)
+			continue;
 		wl_list_remove(&entry->link);
 		free(entry);
 	}
@@ -570,15 +704,114 @@ bool animation_fade_out_layer(layer_surface_t *layer) {
 bool animation_workspace_switch_active(const output_t *output) {
 	animation_entry_t *entry;
 	wl_list_for_each(entry, &animations, link)
-		if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE && entry->output == output)
+		if ((entry->kind == ANIM_KIND_WORKSPACE_SLIDE || entry->kind == ANIM_KIND_DESKTOP_SLIDE) &&
+			entry->output == output)
 			return true;
 
 	return false;
 }
 
+static animation_entry_t *find_overview_animation(const output_t *output) {
+	animation_entry_t *entry;
+	wl_list_for_each(entry, &animations, link)
+		if (entry->kind == ANIM_KIND_OVERVIEW && entry->output == output)
+			return entry;
+	return NULL;
+}
+
+void animation_cancel_overview(output_t *output) {
+	animation_entry_t *entry, *tmp;
+	wl_list_for_each_safe(entry, tmp, &animations, link) {
+		if (entry->kind != ANIM_KIND_OVERVIEW || entry->output != output)
+			continue;
+		wl_list_remove(&entry->link);
+		free(entry);
+	}
+}
+
+bool animation_start_overview(output_t *output, const bool open) {
+	if (!output)
+		return false;
+
+	if (!settings.enable_animations || !anim_type_configs[ANIM_TYPE_OVERVIEW_OPEN_CLOSE].enabled) {
+		animation_cancel_overview(output);
+		return false;
+	}
+
+	const double from = overview_get_progress();
+	const double to = open ? 1.0 : 0.0;
+	if (from == to) {
+		// nothing to move
+		animation_cancel_overview(output);
+		return false;
+	}
+
+	animation_entry_t *entry = find_overview_animation(output);
+	if (entry == NULL) {
+		entry = create_animation_entry();
+		if (entry == NULL)
+			return false;
+		entry->kind = ANIM_KIND_OVERVIEW;
+		entry->output = output;
+	}
+
+	entry->node = NULL;
+	entry->view = NULL;
+	entry->scene_tree = NULL;
+	entry->saved_tree = NULL;
+	entry->overview_open_target = open;
+	entry->from_progress = from;
+	entry->to_progress = to;
+	entry->use_spring = false;
+	entry->curve_name[0] = '\0';
+	entry->from_opacity = 1.0f;
+	entry->to_opacity = 1.0f;
+	entry->eased = 0.0;
+	entry->progress = 0.0;
+	entry->duration_ms = ANIMATION_DURATION_MS;
+	clock_gettime(CLOCK_MONOTONIC, &entry->start);
+	apply_config_to_entry(entry, ANIM_TYPE_OVERVIEW_OPEN_CLOSE);
+
+	schedule_output(output);
+	return true;
+}
+
+static void finish_overview_animation(animation_entry_t *entry) {
+	const bool opened = entry->overview_open_target;
+	output_t *output = entry->output;
+
+	wl_list_remove(&entry->link);
+	free(entry);
+
+	overview_animation_finished(opened);
+	schedule_output(output);
+}
+
 bool animation_node_workspace_slide_out(const node_t *node) {
 	const animation_entry_t *entry = find_animation(node);
 	return entry && entry->kind == ANIM_KIND_WORKSPACE_SLIDE && entry->slide_out;
+}
+
+static void configure_slide_entry(animation_entry_t *entry, output_t *output,
+		const struct wlr_box to, const bool slide_out) {
+	entry->output = output;
+	entry->to = to;
+	entry->kind = ANIM_KIND_WORKSPACE_SLIDE;
+	entry->slide_out = slide_out;
+	entry->eased = 0.0;
+	entry->progress = 0.0;
+	clock_gettime(CLOCK_MONOTONIC, &entry->start);
+	entry->duration_ms = ANIMATION_DURATION_MS;
+	apply_config_to_entry(entry, ANIM_TYPE_WORKSPACE_SLIDE);
+}
+
+static void apply_slide_position(const animation_entry_t *entry) {
+	if (entry->from.x == entry->to.x && entry->from.y == entry->to.y)
+		return;
+
+	const int x = (int)(entry->from.x + (entry->to.x - entry->from.x) * entry->eased);
+	const int y = (int)(entry->from.y + (entry->to.y - entry->from.y) * entry->eased);
+	wlr_scene_node_set_position(&entry->scene_tree->node, x, y);
 }
 
 bool animation_start_workspace_slide(output_t *output, node_t *node,
@@ -594,19 +827,11 @@ bool animation_start_workspace_slide(output_t *output, node_t *node,
 
 	animation_entry_t *entry = find_animation(node);
 	if (entry) {
-		entry->output = output;
 		entry->from.x = scene_tree->node.x;
 		entry->from.y = scene_tree->node.y;
 		entry->from.width = to.width;
 		entry->from.height = to.height;
-		entry->to = to;
-		entry->kind = ANIM_KIND_WORKSPACE_SLIDE;
-		entry->slide_out = slide_out;
-		entry->eased = 0.0;
-		entry->progress = 0.0;
-		clock_gettime(CLOCK_MONOTONIC, &entry->start);
-		entry->duration_ms = ANIMATION_DURATION_MS;
-		apply_config_to_entry(entry, ANIM_TYPE_WORKSPACE_SLIDE);
+		configure_slide_entry(entry, output, to, slide_out);
 		entry->from_opacity = node->client->opacity;
 		entry->to_opacity = node->client->opacity;
 		schedule_output(output);
@@ -621,14 +846,8 @@ bool animation_start_workspace_slide(output_t *output, node_t *node,
 
 	entry->node = node;
 	entry->scene_tree = scene_tree;
-	entry->output = output;
 	entry->from = from;
-	entry->to = to;
-	entry->kind = ANIM_KIND_WORKSPACE_SLIDE;
-	entry->slide_out = slide_out;
-	clock_gettime(CLOCK_MONOTONIC, &entry->start);
-	entry->duration_ms = ANIMATION_DURATION_MS;
-	apply_config_to_entry(entry, ANIM_TYPE_WORKSPACE_SLIDE);
+	configure_slide_entry(entry, output, to, slide_out);
 	entry->from_opacity = node->client->opacity;
 	entry->to_opacity = node->client->opacity;
 
@@ -636,6 +855,57 @@ bool animation_start_workspace_slide(output_t *output, node_t *node,
 	schedule_output(output);
 	wlr_log(WLR_DEBUG, "Workspace_slide entry=%p node=%u from=(%d,%d) to=(%d,%d)", (void *)entry,
 		node->id, from.x, from.y, to.x, to.y);
+	return true;
+}
+
+static animation_entry_t *find_desktop_slide(const desktop_t *desktop) {
+	animation_entry_t *entry;
+	wl_list_for_each(entry, &animations, link)
+		if (entry->kind == ANIM_KIND_DESKTOP_SLIDE && entry->desktop == desktop)
+			return entry;
+	return NULL;
+}
+
+static void apply_desktop_slide_position(const animation_entry_t *entry) {
+	if (entry->desktop == NULL || (entry->from.x == entry->to.x && entry->from.y == entry->to.y))
+		return;
+
+	const int x = (int)(entry->from.x + (entry->to.x - entry->from.x) * entry->eased);
+	const int y = (int)(entry->from.y + (entry->to.y - entry->from.y) * entry->eased);
+	desktop_scene_set_position(entry->desktop, x, y);
+}
+
+bool animation_start_desktop_slide(output_t *output, desktop_t *desktop, const struct wlr_box from,
+		const struct wlr_box to, const bool slide_out) {
+	if (desktop == NULL || output == NULL || !settings.enable_animations)
+		return false;
+
+	if (!anim_type_configs[ANIM_TYPE_WORKSPACE_SLIDE].enabled)
+		return false;
+
+	animation_entry_t *entry = find_desktop_slide(desktop);
+	if (entry != NULL) {
+		desktop_scene_get_position(desktop, &entry->from.x, &entry->from.y);
+		entry->from.width = to.width;
+		entry->from.height = to.height;
+		configure_slide_entry(entry, output, to, slide_out);
+		entry->kind = ANIM_KIND_DESKTOP_SLIDE;
+		schedule_output(output);
+		return true;
+	}
+
+	entry = create_animation_entry();
+	if (!entry)
+		return false;
+
+	entry->desktop = desktop;
+	entry->from = from;
+	configure_slide_entry(entry, output, to, slide_out);
+	entry->kind = ANIM_KIND_DESKTOP_SLIDE;
+	entry->from_opacity = 1.0f;
+	entry->to_opacity = 1.0f;
+	desktop_scene_set_position(desktop, from.x, from.y);
+	schedule_output(output);
 	return true;
 }
 
@@ -1179,12 +1449,30 @@ static void update_blur_for_slide_animation(output_t *output, animation_entry_t 
 	effects_update_slide_blur(output, tl);
 }
 
+static void update_blur_for_desktop_slide(output_t *output, const animation_entry_t *entry) {
+	if (output == NULL || entry->desktop == NULL)
+		return;
+
+	view_t *view;
+	wl_list_for_each(view, &server.views, link) {
+		if (view->node == NULL || view->node->client == NULL || view->node->desktop != entry->desktop ||
+			!view->node->client->flags.shown)
+			continue;
+		effects_update_slide_blur(output, view);
+	}
+}
+
 void animation_update_slide_blur(output_t *output) {
 	if (!output)
 		return;
 
 	animation_entry_t *entry;
 	wl_list_for_each(entry, &animations, link) {
+		if (entry->kind == ANIM_KIND_DESKTOP_SLIDE) {
+			if (entry->output == output)
+				update_blur_for_desktop_slide(output, entry);
+			continue;
+		}
 		if (entry->kind != ANIM_KIND_WORKSPACE_SLIDE)
 			continue;
 		if (entry->node && entry->node->output != output)
@@ -1201,9 +1489,46 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 	animation_entry_t *entry, *tmp;
 
 	wl_list_for_each_safe(entry, tmp, &animations, link) {
+		if (entry->kind == ANIM_KIND_OVERVIEW) {
+			if (entry->output != output)
+				continue;
+			if (!settings.enable_animations || !anim_type_configs[ANIM_TYPE_OVERVIEW_OPEN_CLOSE].enabled) {
+				finish_overview_animation(entry);
+				continue;
+			}
+			tick_entry(entry, now);
+			const double p = entry->from_progress + (entry->to_progress - entry->from_progress) *
+				entry->eased;
+			overview_set_progress(p);
+			if (is_entry_done(entry))
+				finish_overview_animation(entry);
+			else
+				active = true;
+			continue;
+		}
+
+		if ((entry->kind == ANIM_KIND_WORKSPACE_SLIDE || entry->kind == ANIM_KIND_DESKTOP_SLIDE) &&
+				(!settings.enable_animations || !anim_type_configs[ANIM_TYPE_WORKSPACE_SLIDE].enabled)) {
+			if (entry->output == output)
+				finish_workspace_slide(entry);
+			continue;
+		}
+
 		if (!entry->node) {
 			if (entry->output != output) {
 				wlr_log(WLR_DEBUG, "Skip entry=%p output mismatch", (void *)entry);
+				continue;
+			}
+
+			if (entry->kind == ANIM_KIND_DESKTOP_SLIDE) {
+				tick_entry(entry, now);
+				apply_desktop_slide_position(entry);
+				update_blur_for_desktop_slide(output, entry);
+
+				if (is_entry_done(entry))
+					finish_desktop_slide(entry);
+				else
+					active = true;
 				continue;
 			}
 
@@ -1276,11 +1601,7 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 				active = true;
 			}
 		} else {
-			if (entry->from.x != entry->to.x || entry->from.y != entry->to.y) {
-				const int x = (int)(entry->from.x + (entry->to.x - entry->from.x) * entry->eased);
-				const int y = (int)(entry->from.y + (entry->to.y - entry->from.y) * entry->eased);
-				wlr_scene_node_set_position(&entry->scene_tree->node, x, y);
-			}
+			apply_slide_position(entry);
 
 			if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE) {
 				update_blur_for_slide_animation(output, entry);
@@ -1295,18 +1616,9 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 
 			if (is_entry_done(entry)) {
 				surface_set_opacity(&entry->scene_tree->node, entry->node->client->opacity);
-
-				if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE && entry->slide_out && entry->node &&
-						entry->node->client) {
-					// node may have been moved to desktop now shown during the animation
-					const bool shown_now = entry->node->output == output && entry->node->desktop == output->desk;
-					client_set_visible(entry->node->client, shown_now);
-					wlr_log(WLR_DEBUG, "Workspace slide-out complete, %s node=%u",
-						shown_now ? "kept shown" : "disabled", entry->node->id);
-				}
-
-				wl_list_remove(&entry->link);
-				free(entry);
+				if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE)
+					wlr_log(WLR_DEBUG, "Workspace slide complete node=%u", entry->node->id);
+				finish_workspace_slide(entry);
 			} else {
 				if (entry->from_opacity != entry->to_opacity) {
 					const float cur_opacity = (float)(entry->from_opacity + (entry->to_opacity -

@@ -239,6 +239,10 @@ typedef struct {
 	float acrylic_light_anchor[2];
 	int acrylic_blur_passes;
 
+	// overview
+	float overview_zoom;
+	float overview_backdrop_color[4];
+
 	// screen shader
 	bool screen_shader_enabled;
 	char screen_shader[256];

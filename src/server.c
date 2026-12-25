@@ -3,7 +3,8 @@
 #include "bezier.h"
 #include "config.h"
 #include "decoration.h"
-#include "desktop_rule.h"
+#include "desktop/rule.h"
+#include "desktop/snapshot.h"
 #include "effects/effects.h"
 #include "input/cursor.h"
 #include "input/input.h"
@@ -14,6 +15,7 @@
 #include "layer_rule.h"
 #include "output/config.h"
 #include "output/output.h"
+#include "overview.h"
 #include "permission.h"
 #include "plugin.h"
 #include "protocol/bell.h"
@@ -382,6 +384,7 @@ void server_init(void) {
 	scratchpad_init();
 	swallow_init();
 	workspace_init();
+	overview_init();
 	render_unfocused_init();
 	idle_power_init();
 	permission_init();
@@ -454,6 +457,7 @@ void server_fini(void) {
 	scratchpad_fini();
 	bezier_fini();
 	spring_fini();
+	overview_fini();
 	workspace_fini();
 	ipc_fini();
 	permission_fini();
@@ -504,6 +508,7 @@ void server_fini(void) {
 	wl_event_loop_dispatch_idle(wl_display_get_event_loop(server.wl_display));
 
 	effects_fini();
+	desktop_snapshot_fini();
 
 	wlr_scene_node_destroy(&server.scene->tree.node);
 

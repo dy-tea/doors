@@ -41,7 +41,9 @@ node_t *desktop_fallback_focus(desktop_t *d, const node_t *skip) {
 	// get topmost floating toplevel
 	node_t *best = NULL;
 	for (int t = STACK_COUNT - 1; t >= 0 && best == NULL; t--) {
-		struct wlr_scene_tree *tree = scene_stack_tree((scene_stack_t)t);
+		struct wlr_scene_tree *tree = desktop_scene_tree(d, t);
+		if (tree == NULL)
+			tree = scene_stack_tree((scene_stack_t)t);
 		if (tree == NULL)
 			continue;
 

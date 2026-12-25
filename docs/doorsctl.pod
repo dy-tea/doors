@@ -103,8 +103,8 @@ setting that differs from its default.
 C<doorsctl config animation [I<type>] [bezier|duration|spring|enabled] [I<value>]>
 
 Configure per-type animation settings. Types include C<geometry>, C<resize>,
-C<fade_in>, C<fade_out>, C<fade_in_layer>, C<fade_out_layer> and
-C<workspace_slide>.
+C<fade_in>, C<fade_out>, C<fade_in_layer>, C<fade_out_layer>,
+C<workspace_slide> and C<overview_open_close>.
 
 =item I<animation_bezier>
 
@@ -746,6 +746,18 @@ Sets how far the glow reaches into the window, in pixels. Defaults to C<10.0>.
 C<doorsctl config glow_render_power [I<value>]>
 
 Sets the glow falloff power. Larger values make a tighter glow. Defaults to C<3.0>.
+
+=item I<overview_zoom>
+
+C<doorsctl config overview_zoom [I<value>]>
+
+Sets the overview snapshot scale (0.1-1.0). Defaults to C<0.75>.
+
+=item I<overview_backdrop_color>
+
+C<doorsctl config overview_backdrop_color [I<color>]>
+
+Sets the overview backdrop color. Defaults to C<0.04 0.04 0.06 0.75>.
 
 =item I<screen_shader_enabled>
 
@@ -1872,6 +1884,18 @@ C<doorsctl output I<name> rectangle|-g|--rectangle I<WxH:X,Y>>
 Set output rectangle.
 
 =back
+
+=item overview
+
+C<doorsctl overview open>
+
+C<doorsctl overview close>
+
+C<doorsctl overview toggle>
+
+C<doorsctl overview status>
+
+Open, close, toggle or query the desktop overview on the focused output.
 
 =item permission
 

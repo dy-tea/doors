@@ -255,26 +255,9 @@ static void drop_on_desktop(node_t *dragged, desktop_t *target_desk) {
 	wlr_log(WLR_DEBUG, "Dropped node %u on desktop %s", dragged->id, target_desk->name);
 }
 
-void tiling_drag_finish(void) {
-	node_t *dragged = server.tiling_drag.node;
-	node_t *target = server.tiling_drag.target_node;
-	desktop_t *drop_desk = server.tiling_drag.target_desktop;
+static void drop_on_target(node_t *dragged, node_t *target, const enum wlr_edges edge) {
+	wlr_log(WLR_DEBUG, "Dragged=%u target=%u edge=%d", dragged->id, target->id, edge);
 
-	if (!dragged || (!target && !drop_desk)) {
-		tiling_drag_abort();
-		return;
-	}
-
-	if (target == NULL) {
-		drop_on_desktop(dragged, drop_desk);
-		tiling_drag_abort();
-		return;
-	}
-
-	wlr_log(WLR_DEBUG, "Dragged=%u target=%u edge=%d", dragged->id, target->id,
-		server.tiling_drag.target_edge);
-
-	const enum wlr_edges edge = server.tiling_drag.target_edge;
 	desktop_t *src_desk = dragged->desktop;
 	output_t *src_out = dragged->output;
 
@@ -286,7 +269,6 @@ void tiling_drag_finish(void) {
 		node_set_dirty(dragged);
 		if (src_out != NULL)
 			workspace_update_visibility(src_out, src_out->desk);
-		tiling_drag_abort();
 		return;
 	}
 
@@ -337,8 +319,46 @@ void tiling_drag_finish(void) {
 		node_set_dirty(dragged);
 		workspace_update_visibility(target_out, target_desk);
 	}
+}
 
+void tiling_drag_finish(void) {
+	node_t *dragged = server.tiling_drag.node;
+	node_t *target = server.tiling_drag.target_node;
+	desktop_t *drop_desk = server.tiling_drag.target_desktop;
+
+	if (!dragged || (!target && !drop_desk)) {
+		tiling_drag_abort();
+		return;
+	}
+
+	if (target == NULL)
+		drop_on_desktop(dragged, drop_desk);
+	else
+		drop_on_target(dragged, target, server.tiling_drag.target_edge);
 	tiling_drag_abort();
+}
+
+bool tiling_drag_drop_at(node_t *dragged, output_t *target_out, desktop_t *target_desk,
+		const double lx, const double ly) {
+	if (dragged == NULL || dragged->client == NULL || !IS_TILED(dragged->client) || target_out == NULL ||
+		target_desk == NULL || target_desk->output != target_out)
+		return false;
+
+	node_t *target = NULL;
+	if (target_desk->root != NULL)
+		target = find_leaf_at(target_desk->root, lx, ly, dragged);
+	if (target != NULL && target->client != NULL) {
+		if (dragged->desktop == target_desk)
+			drop_on_target(dragged, target, determine_drop_edge(target, lx, ly));
+		else
+			swap_nodes(dragged->output, dragged->desktop, dragged, target->output, target->desktop, target);
+		return true;
+	}
+	if (dragged->desktop != target_desk) {
+		drop_on_desktop(dragged, target_desk);
+		return true;
+	}
+	return false;
 }
 
 void tiling_drag_abort(void) {

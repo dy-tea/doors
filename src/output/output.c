@@ -8,6 +8,7 @@
 #include "layout/layout.h"
 #include "output/config.h"
 #include "output/output.h"
+#include "overview.h"
 #include "protocol/capture.h"
 #include "protocol/idle.h"
 #include "protocol/layer.h"
@@ -284,6 +285,8 @@ static bool output_needs_software_cursor(const output_t *output) {
 }
 
 static bool output_try_direct_scanout(output_t *output) {
+	if (overview_is_open())
+		return false;
 	if (!output_has_fullscreen_cover(output))
 		return false;
 	if (output_needs_software_cursor(output))
@@ -352,6 +355,8 @@ static void output_repaint_frame(output_t *output) {
 		output->wlr_output);
 	if (!scene_output)
 		return;
+
+	overview_update_output(output);
 
 	const bool has_fs = output_has_fullscreen_cover(output);
 	const bool fs_effects = has_fs && fullscreen_has_effects(output);
@@ -694,6 +699,8 @@ void output_remove(output_t *output) {
 
 	desktop_t *active_desk = output->desk;
 	bool was_focused = server.focused_output == output;
+
+	overview_output_removed(output);
 
 	if (output->enabled)
 		output_disable(output);
@@ -1048,6 +1055,7 @@ output_t *output_get_valid(void) {
 
 void output_set_focused(output_t *m) {
 	server.focused_output = m;
+	overview_focus_changed(m);
 }
 
 output_t *output_focused(void) {

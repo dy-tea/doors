@@ -306,7 +306,11 @@ void scratchpad_show(node_t *n) {
 	node_set_hidden(n, false);
 	desktop_minimized_forget(n);
 
-	// drop the window from the scratch desktop it was parked on
+	// move scene tree off scratch desktop before closing
+	if (st != NULL)
+		client_apply_layer(n->client);
+
+	// drop window from scratch desktop it was parked on
 	if (src != NULL && src->focus == n) {
 		src->focus = NULL;
 		if (src_out != NULL && src_out->desk == src)

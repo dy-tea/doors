@@ -71,7 +71,7 @@ typedef enum {
 
 #define RULE_RE_MAX 512 // PCRE2 pattern length limit
 
-typedef struct rule_pattern {
+typedef struct {
 	char pattern[RULE_RE_MAX]; // as written by the user
 	uint8_t mode; // rule_match_mode_t
 	bool caseless;

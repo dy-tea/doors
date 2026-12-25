@@ -5,12 +5,14 @@
 #include "input/cursor.h"
 #include "macros.h"
 #include "output/output.h"
+#include "overview.h"
 #include "protocol/idle.h"
 #include "protocol/xdg_toplevel.h"
 #include "server.h"
 #include "transaction.h"
 #include "tree.h"
 #include "types.h"
+#include "view.h"
 #include <stdlib.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -247,6 +249,7 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 		return;
 
 	const bool interactive = node_in_interactive_resize(node);
+	const bool overview_instant = node->output != NULL && overview_is_active_on(node->output);
 	if (interactive)
 		animation_cancel_node(node);
 
@@ -291,10 +294,13 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 
 	const bool tiled_resized = tiled_rect_resized(instruction, rect);
 
+	if (overview_instant && tiled_resized && view->saved_surface_tree)
+		view_set_resize_content(view, false);
+
 	// don't wait for roundtrip with xwayland toplevels
 	if (view_to_xwayland(view)) {
 		const bool content_changed = view_content_size_changed(view, &configure_rect);
-		const bool resize_anim = !interactive && settings.enable_animations &&
+		const bool resize_anim = !interactive && !overview_instant && settings.enable_animations &&
 			!node->client->flags.anim_disabled && tiled_resized && content_changed;
 		if (resize_anim)
 			view_save_buffer(view);
@@ -317,7 +323,7 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 		tiled_resized))
 		effects_dirty_rounded(node->output);
 
-	if (!interactive && node->client->view && tiled_resized)
+	if (!interactive && !overview_instant && node->client->view && tiled_resized)
 		animation_start_resize(node->client->view, instruction->previous_tiled_rectangle, *rect);
 
 	const bool resizing = animation_is_resizing(node);
@@ -332,7 +338,7 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 			node->client->view->wants_fade = false;
 			wlr_scene_node_set_position(&scene_tree->node, rect->x, rect->y);
 			animation_fade_in(node->client->view);
-		} else if (interactive) {
+		} else if (interactive || overview_instant) {
 			wlr_scene_node_set_position(&scene_tree->node, rect->x, rect->y);
 		} else if (instruction->previous_tiled_rectangle.width > 0 &&
 				instruction->previous_tiled_rectangle.height > 0) {
@@ -546,9 +552,11 @@ static void transaction_commit(transaction_t *txn) {
 				instruction->require_geometry_match = has_stable_frame && node->client->flags.shown &&
 					node->client->view->configured;
 
-				// pointer resize applies immediately
+				// pointer resize applies immediately, ahidden or covered
+				// windows apply without waiting for client to ack
 				const bool interactive = node_in_interactive_resize(node);
-				instruction->waiting = !interactive;
+				const bool overview_instant = node->output != NULL && overview_is_active_on(node->output);
+				instruction->waiting = !interactive && !overview_instant && node->client->flags.shown;
 				if (instruction->waiting)
 					txn->num_waiting++;
 

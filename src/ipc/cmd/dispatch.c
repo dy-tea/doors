@@ -66,6 +66,8 @@ static const ipc_cmd_t commands[] = {
 	CMD_SUB("node", "act on the focused window", NULL, ipc_cmd_node, node_subs),
 	CMD_SUB_EXTRA("output", "configure outputs and desktops", NULL, ipc_cmd_output, output_subs,
 		output_global_subs),
+	CMD_SUB("overview", "open, close, toggle or query the overview", NULL, ipc_cmd_overview,
+		overview_subs),
 	CMD_SUB("permission", "manage capture, output and input permissions",
 		"permission <subject> <capability>=<mode>...", ipc_cmd_permission, permission_subs),
 	CMD_SUB("plugin", "load or list plugins", NULL, ipc_cmd_plugin, plugin_subs),

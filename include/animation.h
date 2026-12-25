@@ -37,6 +37,16 @@ bool animation_apply_geometry_from(node_t *node, struct wlr_scene_tree *scene_tr
 bool animation_start_workspace_slide(output_t *output, node_t *node,
 	struct wlr_scene_tree *scene_tree, struct wlr_box from, struct wlr_box to, bool slide_out);
 
+// slide all scene roots of a desktop during a workspace switch
+bool animation_start_desktop_slide(output_t *output, desktop_t *desktop, struct wlr_box from,
+	struct wlr_box to, bool slide_out);
+void animation_cancel_desktop(const desktop_t *desktop);
+void animation_finish_workspace_slides(output_t *output);
+
+// animate overview progress on an output
+bool animation_start_overview(output_t *output, bool open);
+void animation_cancel_overview(output_t *output);
+
 // slide and fade a window of a special desktop when it is shown or hidden
 bool animation_start_overlay_slide(output_t *output, node_t *node, struct wlr_scene_tree *scene_tree,
 	struct wlr_box from, struct wlr_box to, bool slide_out);

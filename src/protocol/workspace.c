@@ -1,16 +1,18 @@
 #include "animation.h"
 #include "client.h"
-#include "desktop_rule.h"
+#include "desktop/rule.h"
 #include "dim.h"
 #include "ipc/ipc.h"
 #include "layout/floating.h"
 #include "layout/layout.h"
 #include "macros.h"
 #include "output/output.h"
+#include "overview.h"
 #include "protocol/workspace.h"
 #include "scratchpad.h"
 #include "server.h"
 #include "str.h"
+#include "tabs.h"
 #include "transaction.h"
 #include "tree.h"
 #include "types.h"
@@ -212,6 +214,8 @@ void desktop_init(desktop_t *d, output_t *output, const char *name) {
 	layout_set(d, LAYOUT_TILED);
 	d->user_layout = LAYOUT_TILED;
 
+	desktop_scene_init(d);
+
 	if (wl_list_empty(&output->desk_list))
 		output->desk = d;
 
@@ -277,9 +281,11 @@ bool workspace_delete_desktop(desktop_t *desk) {
 	if (desk->link.prev != &m->desk_list)
 		prev = wl_container_of(desk->link.prev, prev, link);
 
+	const bool was_current = m->desk == desk;
+	const bool was_under = m->desk_under == desk;
 	wl_list_remove(&desk->link);
 
-	if (m->desk == desk) {
+	if (was_current) {
 		m->desk = next != NULL ? next : prev;
 		if (desk->special)
 			m->desk_under = NULL;
@@ -288,13 +294,17 @@ bool workspace_delete_desktop(desktop_t *desk) {
 	}
 	if (m->last_desk == desk)
 		m->last_desk = next != NULL ? next : prev;
-	if (m->desk_under == desk)
+	if (was_under)
 		m->desk_under = NULL;
+
+	if ((was_current || was_under) && m->desk != NULL)
+		workspace_update_visibility(m, m->desk);
 
 	ipc_put_status(SUB_MASK_DESKTOP_REMOVE, "desktop_remove[%s]\n", desk->name);
 	workspace_handle_destroy(desk);
 	desktop_minimized_clear(desk);
 	layout_states_clear(desk);
+	desktop_scene_fini(desk);
 	free(desk);
 	transaction_commit_dirty();
 	return true;
@@ -327,8 +337,39 @@ void workspace_create_desktop(const char *name) {
 	wlr_log(WLR_INFO, "Created workspace: %s", name);
 }
 
+static bool tab_leaf_visible(const node_t *node) {
+	const node_t *tabbed = tabbed_ancestor(node);
+	if (tabbed == NULL || tabbed->tab_bar == NULL || tabbed->tab_bar->active_id == 0)
+		return true;
+	return node->id == tabbed->tab_bar->active_id;
+}
+
+bool workspace_node_visible_in_desktop(const node_t *node, const desktop_t *d) {
+	if (node == NULL || node->client == NULL || d == NULL || node_is_minimized(node) ||
+		!layout_wants_visible(d, node))
+		return false;
+	return tab_leaf_visible(node);
+}
+
+typedef struct {
+	desktop_t *desk;
+	bool selected;
+	bool pinned;
+} desktop_visibility_t;
+
+static desktop_visibility_t *desktop_visibility_for(desktop_visibility_t *list, const size_t count,
+		const desktop_t *desk) {
+	if (list == NULL || desk == NULL)
+		return NULL;
+	for (size_t i = 0; i < count; i++)
+		if (list[i].desk == desk)
+			return &list[i];
+	return NULL;
+}
+
 static void update_window_visibility(node_t *node, output_t *m, desktop_t *current_desktop,
-		desktop_t *under, int *count) {
+		desktop_t *under, desktop_visibility_t *visible_desks, const size_t desk_count,
+		const bool overview_hidden) {
 	if (!node)
 		return;
 
@@ -339,8 +380,6 @@ static void update_window_visibility(node_t *node, output_t *m, desktop_t *curre
 	struct wlr_scene_tree *scene_tree = client_get_scene_tree(c);
 	if (!scene_tree)
 		return;
-
-	(*count)++;
 
 	output_t *node_mon = node->output;
 	if (!node_mon || node_mon != m)
@@ -366,26 +405,24 @@ static void update_window_visibility(node_t *node, output_t *m, desktop_t *curre
 
 	bool should_show = false;
 	if (node_desk != NULL) {
-		should_show = (node_desk == current_desktop) || (node_desk == under);
+		should_show = overview_hidden || (node_desk == current_desktop) || (node_desk == under);
 	} else if (node->scratchpad) {
 		node_desk = node->desktop;
-		should_show = (node->desktop == current_desktop) || (node->desktop == under);
+		should_show = overview_hidden || (node->desktop == current_desktop) || (node->desktop == under);
 	} else if (node->client && (node->client->state == STATE_FLOATING ||
 			node->client->state == STATE_FULLSCREEN) && node->desktop != NULL) {
 		// a pinned window stays on screen on every desktop of its output
 		node_desk = node->desktop;
-		should_show = (node->desktop == current_desktop) || (node->desktop == under) ||
+		should_show = overview_hidden || (node->desktop == current_desktop) || (node->desktop == under) ||
 			node_is_pinned(node);
 	}
 
-	// a layout can choose to reveal only part of the toplevels on its desktops
-	if (should_show && !layout_wants_visible(node_desk != NULL ? node_desk : current_desktop, node))
-		should_show = false;
+	const desktop_visibility_t *desk_vis = desktop_visibility_for(visible_desks, desk_count,
+		node_desk);
+	const bool allowed = should_show && workspace_node_visible_in_desktop(node,
+		node_desk != NULL ? node_desk : current_desktop);
 
-	if (should_show && node_is_minimized(node))
-		should_show = false;
-
-	if (should_show) {
+	if (allowed) {
 		bool already_configured = true;
 		if (node->client->view)
 			already_configured = node->client->view->configured;
@@ -394,27 +431,82 @@ static void update_window_visibility(node_t *node, output_t *m, desktop_t *curre
 			client_set_visible(node->client, true);
 		else
 			node->client->flags.shown = true;
-	} else {
+	} else if (should_show || node_desk == NULL || (desk_vis != NULL && desk_vis->pinned)) {
 		client_set_visible(node->client, false);
+	} else {
+		client_set_shown(node->client, false);
 	}
 }
 
 void workspace_update_visibility(output_t *m, desktop_t *current_desktop) {
-	int window_count = 0;
-
+	const bool overview_hidden = overview_is_active_on(m);
 	// the desktop below a shown special desktop stays visible
 	desktop_t *under = m != NULL ? m->desk_under : NULL;
 	if (under == current_desktop)
 		under = NULL;
 
+	size_t desk_count = 0;
+	desktop_visibility_t *visible_desks = NULL;
+	if (m != NULL) {
+		desk_count = (size_t)wl_list_length(&m->desk_list);
+		if (desk_count > 0)
+			visible_desks = calloc(desk_count, sizeof(*visible_desks));
+		if (visible_desks != NULL) {
+			size_t i = 0;
+			desktop_t *d;
+			wl_list_for_each(d, &m->desk_list, link) {
+				visible_desks[i].desk = d;
+				visible_desks[i].selected = d == current_desktop || d == under;
+				i++;
+			}
+
+			// pinned floating windows keep hidden desktop root enabled
+			view_t *view;
+			wl_list_for_each(view, &server.views, link) {
+				if (!view->mapped || !view->scene_tree || view->node == NULL || view->node->client == NULL)
+					continue;
+				node_t *n = view->node;
+				if (n->output != m || n->desktop == NULL || !node_is_pinned(n))
+					continue;
+				desktop_visibility_t *entry = desktop_visibility_for(visible_desks, desk_count, n->desktop);
+				if (entry != NULL && workspace_node_visible_in_desktop(n, n->desktop))
+					entry->pinned = true;
+			}
+		}
+	}
+
 	view_t *view;
 	wl_list_for_each(view, &server.views, link) {
 		if (!view->mapped || !view->scene_tree || !view->node)
 			continue;
-		update_window_visibility(view->node, m, current_desktop, under, &window_count);
+		update_window_visibility(view->node, m, current_desktop, under, visible_desks, desk_count,
+			overview_hidden);
 	}
 
-	// the scrim of a shown special desktop follows the visible desktops
+	if (visible_desks != NULL) {
+		for (size_t i = 0; i < desk_count; i++) {
+			desktop_t *d = visible_desks[i].desk;
+			if (overview_hidden) {
+				visible_desks[i].selected = false;
+				visible_desks[i].pinned = false;
+			}
+			desktop_scene_set_visible(d, visible_desks[i].selected || visible_desks[i].pinned);
+			tabs_update_desktop_visibility(d, visible_desks[i].selected);
+		}
+	} else if (m != NULL) {
+		desktop_t *d;
+		wl_list_for_each(d, &m->desk_list, link) {
+			const bool selected = !overview_hidden && (d == current_desktop || d == under);
+			desktop_scene_set_visible(d, selected);
+			tabs_update_desktop_visibility(d, selected);
+		}
+	}
+	free(visible_desks);
+
+	// active desktop draws above pinned windows of other desktops
+	desktop_scene_raise(current_desktop);
+
+	// scrim of shown special desktop follows visible desktops
 	dim_update_output(m);
 }
 
@@ -431,6 +523,24 @@ static void workspace_keep_interactive_move(output_t *output, desktop_t *old_des
 		return;
 
 	float_node_follow_desktop(n, output, new_desk);
+}
+
+static void desktop_prepare_slide(output_t *output, desktop_t *d) {
+	if (output == NULL || d == NULL || overview_is_active_on(output))
+		return;
+
+	desktop_scene_set_visible(d, true);
+	tabs_update_desktop_visibility(d, true);
+
+	desktop_window_iter_t it;
+	desktop_window_iter_init(&it, d);
+	node_t *n;
+	struct wlr_scene_tree *tree;
+	while (desktop_window_iter_advance(&it, &n, &tree)) {
+		if (!tree || node_is_pinned(n) || !workspace_node_visible_in_desktop(n, d))
+			continue;
+		client_set_visible(n->client, true);
+	}
 }
 
 static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desktop_t *new_desk) {
@@ -476,29 +586,24 @@ static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desk
 			dx = -dx;
 	}
 
-	// create slide-out animations for old desktop windows
-	{
-		desktop_window_iter_t it;
-		desktop_window_iter_init(&it, old_desk);
-		node_t *n;
-		struct wlr_scene_tree *tree;
-		while (desktop_window_iter_advance(&it, &n, &tree)) {
-			if (!tree || !tree->node.enabled || node_is_minimized(n) || node_is_pinned(n))
-				continue;
-			struct wlr_box target = window_target_rect(n);
-			struct wlr_box from = {
-				tree->node.x,
-				tree->node.y,
-				target.width,
-				target.height
-			};
-			struct wlr_box to = {
-				from.x + num_steps * dx,
-				from.y + num_steps * dy,
-				target.width,
-				target.height
-			};
-			animation_start_workspace_slide(output, n, tree, from, to, true);
+	size_t cap = (size_t)wl_list_length(&output->desk_list);
+	desktop_t **intermediates = cap > 0 ? calloc(cap, sizeof(*intermediates)) : NULL;
+	size_t intermediate_count = 0;
+	if (intermediates != NULL) {
+		desktop_t *cursor = old_desk;
+		while (true) {
+			if (forward) {
+				if (cursor->link.prev == &output->desk_list)
+					break;
+				cursor = wl_container_of(cursor->link.prev, cursor, link);
+			} else {
+				if (cursor->link.next == &output->desk_list)
+					break;
+				cursor = wl_container_of(cursor->link.next, cursor, link);
+			}
+			if (cursor == new_desk)
+				break;
+			intermediates[intermediate_count++] = cursor;
 		}
 	}
 
@@ -506,74 +611,15 @@ static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desk
 	ipc_put_status(SUB_MASK_REPORT, NULL);
 	ipc_put_status(SUB_MASK_DESKTOP_FOCUS, "desktop_focus[%s]\n", new_desk->name);
 
-	// update visibility
+	// update visibility once
 	workspace_update_visibility(output, new_desk);
 
-	// re-enable old desktop windows for slide-out animation
-	{
-		desktop_window_iter_t it;
-		desktop_window_iter_init(&it, old_desk);
-		node_t *n;
-		struct wlr_scene_tree *tree;
-		while (desktop_window_iter_advance(&it, &n, &tree)) {
-			if (!tree || node_is_minimized(n) || node_is_pinned(n))
-				continue;
-			client_set_visible(n->client, true);
-		}
+	for (size_t i = 0; i < intermediate_count; i++) {
+		arrange(output, intermediates[i], true);
+		desktop_prepare_slide(output, intermediates[i]);
 	}
 
-	// enable and animate intermediate desktop windows (between old and new)
-	int k = 1;
-	desktop_t *intermediate = forward ? (old_desk->link.prev == &output->desk_list ? NULL :
-		wl_container_of(old_desk->link.prev, old_desk,
-		link)) : (old_desk->link.next == &output->desk_list ? NULL : wl_container_of(old_desk->link.next,
-		old_desk, link));
-	while (intermediate && intermediate != new_desk) {
-		arrange(output, intermediate, true);
-		desktop_window_iter_t it;
-		desktop_window_iter_init(&it, intermediate);
-		node_t *n;
-		struct wlr_scene_tree *tree;
-		while (desktop_window_iter_advance(&it, &n, &tree)) {
-			if (!tree || node_is_minimized(n))
-				continue;
-			client_set_visible(n->client, true);
-			struct wlr_box target = window_target_rect(n);
-			struct wlr_box from = {
-				target.x - k * dx,
-				target.y - k * dy,
-				target.width,
-				target.height
-			};
-			struct wlr_box to = {
-				target.x + (num_steps - k) * dx,
-				target.y + (num_steps - k) * dy,
-				target.width,
-				target.height
-			};
-			wlr_scene_node_set_position(&tree->node, from.x, from.y);
-			animation_start_workspace_slide(output, n, tree, from, to, true);
-		}
-		k++;
-		intermediate = forward ? (intermediate->link.prev == &output->desk_list ? NULL :
-			wl_container_of(intermediate->link.prev, intermediate,
-			link)) : (intermediate->link.next == &output->desk_list ? NULL :
-			wl_container_of(intermediate->link.next, intermediate, link));
-	}
-
-	{
-		desktop_window_iter_t it;
-		desktop_window_iter_init(&it, new_desk);
-		node_t *n;
-		struct wlr_scene_tree *tree;
-		while (desktop_window_iter_advance(&it, &n, &tree)) {
-			if (!tree || node_is_minimized(n))
-				continue;
-			wlr_scene_node_set_enabled(&tree->node, true);
-			wlr_scene_node_set_position(&tree->node, tree->node.x - num_steps * dx,
-				tree->node.y - num_steps * dy);
-		}
-	}
+	desktop_prepare_slide(output, old_desk);
 
 	// arrange new desktop
 	if (desktop_has_toplevels(new_desk)) {
@@ -586,26 +632,38 @@ static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desk
 		}
 	}
 
-	// override transaction's animation for new windows
-	{
-		desktop_window_iter_t it;
-		desktop_window_iter_init(&it, new_desk);
-		node_t *n;
-		struct wlr_scene_tree *tree;
-		while (desktop_window_iter_advance(&it, &n, &tree)) {
-			if (!tree || node_is_minimized(n))
-				continue;
-			struct wlr_box target = window_target_rect(n);
-			struct wlr_box from = {
-				target.x - num_steps * dx,
-				target.y - num_steps * dy,
-				target.width,
-				target.height
-			};
-			wlr_scene_node_set_position(&tree->node, from.x, from.y);
-			animation_start_workspace_slide(output, n, tree, from, target, false);
-		}
+	int old_x = 0, old_y = 0;
+	desktop_scene_get_position(old_desk, &old_x, &old_y);
+	const struct wlr_box old_from = {
+		.x = old_x,
+		.y = old_y
+	};
+	const struct wlr_box old_to = {
+		.x = old_x + num_steps * dx,
+		.y = old_y + num_steps * dy,
+	};
+	animation_start_desktop_slide(output, old_desk, old_from, old_to, true);
+
+	for (size_t i = 0; i < intermediate_count; i++) {
+		const int k = (int)i + 1;
+		const struct wlr_box from = {
+			.x = -k * dx,
+			.y = -k * dy
+		};
+		const struct wlr_box to = {
+			.x = (num_steps - k) * dx,
+			.y = (num_steps - k) * dy
+		};
+		animation_start_desktop_slide(output, intermediates[i], from, to, true);
 	}
+
+	const struct wlr_box new_from = {
+		.x = -num_steps * dx,
+		.y = -num_steps * dy
+	};
+	const struct wlr_box new_to = {0};
+	animation_start_desktop_slide(output, new_desk, new_from, new_to, false);
+	free(intermediates);
 
 	// update workspace protocol
 	struct wlr_ext_workspace_handle_v1 *old_ws = workspace_get_active();
@@ -634,7 +692,9 @@ static void workspace_animate_special(output_t *output, desktop_t *old_desk, des
 	const int dy = settings.workspace_anim_slide_up ? output->height : -output->height;
 
 	// the windows of the leaving desktop stay on screen until their slide ends
-	if (!showing) {
+	if (!showing && !overview_is_active_on(output)) {
+		desktop_scene_set_visible(anim_desk, true);
+		tabs_update_desktop_visibility(anim_desk, true);
 		desktop_window_iter_t it;
 		desktop_window_iter_init(&it, old_desk);
 		node_t *n;
@@ -646,6 +706,7 @@ static void workspace_animate_special(output_t *output, desktop_t *old_desk, des
 		}
 	}
 
+	bool started = false;
 	desktop_window_iter_t it;
 	desktop_window_iter_init(&it, anim_desk);
 	node_t *n;
@@ -663,8 +724,17 @@ static void workspace_animate_special(output_t *output, desktop_t *old_desk, des
 			to.y += dy;
 
 		wlr_scene_node_set_position(&tree->node, from.x, from.y);
-		animation_start_overlay_slide(output, n, tree, from, to, !showing);
+		if (!animation_start_overlay_slide(output, n, tree, from, to, !showing)) {
+			wlr_scene_node_set_position(&tree->node, target.x, target.y);
+			if (!showing)
+				client_set_visible(n->client, false);
+			continue;
+		}
+		started = true;
 	}
+
+	if (!showing && !started && output->desk != NULL)
+		workspace_update_visibility(output, output->desk);
 
 	output_schedule_frame(output);
 }
@@ -717,12 +787,15 @@ void workspace_switch_to_desktop(const char *name) {
 		output->last_desk = old_desktop;
 
 	// an overlay slides over the desktop below it, so the desktop stays in place
-	const bool slide = settings.enable_animations && old_desktop && old_desktop != d && output &&
-		!old_desktop->special && !d->special;
+	const bool slide = settings.enable_animations && animation_type_get_enabled("workspace_slide") &&
+		old_desktop && old_desktop != d && output && !old_desktop->special && !d->special &&
+		!overview_is_active_on(output);
 	if (slide) {
 		workspace_switch_animate(output, old_desktop, d);
 		return;
 	}
+
+	animation_finish_workspace_slides(output);
 
 	output->desk = d;
 	output_set_focused(output);
@@ -750,8 +823,8 @@ void workspace_switch_to_desktop(const char *name) {
 		wlr_log(WLR_DEBUG, "Desktop %s has no toplevels, skipping arrange/focus", name);
 	}
 
-	if (settings.enable_animations && old_desktop != NULL && old_desktop != d && (d->special ||
-		old_desktop->special))
+	if (settings.enable_animations && animation_type_get_enabled("workspace_slide") &&
+		old_desktop != NULL && old_desktop != d && (d->special || old_desktop->special))
 		workspace_animate_special(output, old_desktop, d);
 
 	wlr_log(WLR_INFO, "Switched to desktop: %s", name);
@@ -1024,6 +1097,7 @@ void desktop_special_close_if_empty(desktop_t *d) {
 	workspace_handle_destroy(d);
 	desktop_minimized_clear(d);
 	layout_states_clear(d);
+	desktop_scene_fini(d);
 	wlr_log(WLR_INFO, "Removed empty special desktop %s", d->name);
 	free(d);
 }

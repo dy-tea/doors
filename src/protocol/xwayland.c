@@ -586,7 +586,6 @@ static void handle_map(struct wl_listener *listener, void *data) {
 
 	bool rule_forces_float = rule && rule->has & RULE_TYPE_STATE && rule->state == STATE_FLOATING;
 	if (wants_float || rule_forces_float) {
-		wlr_scene_node_reparent(&xwayland_toplevel->view.scene_tree->node, server.float_tree);
 		client->floating_rectangle.x = xsurface->x;
 		client->floating_rectangle.y = xsurface->y;
 		client->floating_rectangle.width = xsurface->width;
@@ -634,6 +633,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 			insert_node(target_desktop, node, target_desktop->focus);
 		}
 	}
+	client_apply_layer(client);
 
 	rule_apply_geometry(node);
 	rule_apply_center(node);
