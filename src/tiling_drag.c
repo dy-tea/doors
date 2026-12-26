@@ -106,6 +106,61 @@ struct wlr_box tiling_drag_split_rect(const node_t *target, const enum wlr_edges
 	return split_rect_from_box(get_leaf_rect(target), edge, settings.split_ratio);
 }
 
+static node_t *find_leaf_at(node_t *node, double lx, double ly, node_t *exclude);
+static node_t *find_closest_leaf(node_t *node, const double lx, const double ly, node_t *exclude);
+
+bool tiling_drag_resolve_drop(desktop_t *desk, output_t *out, const double lx, const double ly,
+		node_t *exclude, const bool keep_floating, tiling_drag_drop_plan_t *plan) {
+	if (plan != NULL)
+		*plan = (tiling_drag_drop_plan_t){0};
+	if (desk == NULL || out == NULL || plan == NULL || out->width <= 0 || out->height <= 0)
+		return false;
+
+	plan->desktop = desk;
+	plan->edge = WLR_EDGE_NONE;
+
+	if (keep_floating) {
+		plan->kind = TILING_DRAG_DROP_FLOAT;
+		if (exclude == NULL || exclude->client == NULL)
+			return false;
+		plan->hint = server.tiling_drag.start_rect.width > 0 &&
+			server.tiling_drag.start_rect.height > 0 ? server.tiling_drag.start_rect :
+			exclude->client->floating_rectangle;
+		return plan->hint.width > 0 && plan->hint.height > 0;
+	}
+
+	if (desk->root == NULL) {
+		plan->kind = TILING_DRAG_DROP_DESKTOP;
+		plan->hint = desktop_usable_area(out, desk);
+		return plan->hint.width > 0 && plan->hint.height > 0;
+	}
+
+	node_t *target = find_leaf_at(desk->root, lx, ly, exclude);
+	if (target == NULL || target->client == NULL)
+		target = find_closest_leaf(desk->root, lx, ly, exclude);
+
+	if (target == NULL || target->client == NULL) {
+		plan->kind = TILING_DRAG_DROP_DESKTOP;
+		plan->hint = desktop_usable_area(out, desk);
+		return plan->hint.width > 0 && plan->hint.height > 0;
+	}
+
+	plan->kind = TILING_DRAG_DROP_SPLIT;
+	plan->target = target;
+	plan->edge = determine_split_edge(target, lx, ly);
+	plan->hint = split_rect_from_box(get_leaf_rect(target), plan->edge, settings.split_ratio);
+
+	if (exclude != NULL && exclude->client != NULL && server.tiling_drag.node == exclude &&
+			server.tiling_drag.pick_desktop == desk) {
+		struct wlr_box layout_hint = {0};
+		if (layout_drag_hint(desk, exclude, target, (uint32_t)plan->edge,
+			&layout_hint) && layout_hint.width > 0 && layout_hint.height > 0)
+			plan->hint = layout_hint;
+	}
+
+	return plan->hint.width > 0 && plan->hint.height > 0;
+}
+
 static void indicator_hide(void) {
 	if (server.tiling_drag.indicator)
 		wlr_scene_node_set_enabled(&server.tiling_drag.indicator->node, false);
@@ -120,27 +175,6 @@ static void indicator_show_rect(const struct wlr_box *rect) {
 	wlr_scene_rect_set_size(server.tiling_drag.indicator, rect->width, rect->height);
 	wlr_scene_node_set_position(&server.tiling_drag.indicator->node, rect->x, rect->y);
 	wlr_scene_node_set_enabled(&server.tiling_drag.indicator->node, true);
-}
-
-static void update_indicator(enum wlr_edges edge, node_t *target) {
-	if (!server.tiling_drag.indicator || !target) {
-		indicator_hide();
-		return;
-	}
-
-	const struct wlr_box rect = get_leaf_rect(target);
-	if (rect.width == 0 || rect.height == 0) {
-		indicator_hide();
-		return;
-	}
-
-	if (edge == WLR_EDGE_NONE) {
-		indicator_show_rect(&rect);
-		return;
-	}
-
-	const struct wlr_box half = split_rect_from_box(rect, edge, settings.split_ratio);
-	indicator_show_rect(&half);
 }
 
 // shown desktop of output under cursor
@@ -312,11 +346,15 @@ static void drop_on_desktop(node_t *dragged, desktop_t *target_desk, const doubl
 	if (target_desk->root == NULL) {
 		insert_node(target_desk, dragged, NULL);
 	} else {
-		node_t *target = find_leaf_at(target_desk->root, lx, ly, dragged);
-		if (target == NULL || target->client == NULL)
-			target = find_closest_leaf(target_desk->root, lx, ly, dragged);
+		tiling_drag_drop_plan_t plan = {0};
+		node_t *target = NULL;
+		enum wlr_edges edge = WLR_EDGE_NONE;
+		if (tiling_drag_resolve_drop(target_desk, target_out, lx, ly, dragged, false,
+				&plan) && plan.target != NULL) {
+			target = plan.target;
+			edge = plan.edge;
+		}
 		if (target != NULL && target->client != NULL) {
-			const enum wlr_edges edge = determine_split_edge(target, lx, ly);
 			presel_dir(target, edge_to_dir(edge));
 			insert_node(target_desk, dragged, target);
 			presel_cancel(target);
@@ -361,18 +399,6 @@ static void drop_on_target(node_t *dragged, node_t *target, enum wlr_edges edge,
 	if (was_floating && edge == WLR_EDGE_NONE)
 		edge = determine_split_edge(target, lx, ly);
 
-	if (!was_floating && dragged->desktop == target_desk && layout_drag_drop(dragged->desktop, dragged,
-			target, (uint32_t)edge)) {
-		if (src_out != NULL)
-			arrange(src_out, src_desk, true);
-		server.focus_from_click = true;
-		focus_node(src_out, src_desk, dragged);
-		node_set_dirty(dragged);
-		if (src_out != NULL)
-			workspace_update_visibility(src_out, src_out->desk);
-		return;
-	}
-
 	if (edge == WLR_EDGE_NONE) {
 		if (was_floating) {
 			drop_on_desktop(dragged, target_desk, lx, ly);
@@ -397,6 +423,9 @@ static void drop_on_target(node_t *dragged, node_t *target, enum wlr_edges edge,
 	insert_node(target_desk, dragged, target);
 	presel_cancel(target);
 	dragged->output = target_out;
+
+	if (!server.tiling_drag.keep_floating && server.tiling_drag.pick_desktop == target_desk)
+		layout_drag_drop(target_desk, dragged, target, (uint32_t)edge);
 
 	arrange(target_out, target_desk, true);
 	if (src_desk != NULL && src_out != NULL && (src_desk != target_desk || src_out != target_out))
@@ -625,40 +654,23 @@ void tiling_drag_motion(void) {
 		float_node_follow_point(node, server.cursor->x, server.cursor->y);
 	}
 
-	node_t *target = NULL;
-	output_t *m;
-	wl_list_for_each(m, &mon_list, link) {
-		desktop_t *d = m->desk;
-		if (!d || !d->root)
-			continue;
-		target = find_leaf_at(d->root, server.cursor->x, server.cursor->y, node);
-		if (target)
-			break;
-	}
-
 	server.tiling_drag.target_node = NULL;
 	server.tiling_drag.target_desktop = NULL;
 	server.tiling_drag.target_edge = WLR_EDGE_NONE;
 
-	if (target && target->client) {
-		server.tiling_drag.target_node = target;
-		server.tiling_drag.target_edge = determine_split_edge(target, server.cursor->x, server.cursor->y);
-		update_indicator(server.tiling_drag.target_edge, target);
-	} else {
-		output_t *drop_out = NULL;
-		desktop_t *drop_desk = desktop_at_point(&drop_out);
-		if (drop_desk == NULL) {
-			indicator_hide();
-		} else {
-			server.tiling_drag.target_desktop = drop_desk;
-			if (drop_desk != server.tiling_drag.pick_desktop) {
-				const struct wlr_box area = desktop_usable_area(drop_out, drop_desk);
-				indicator_show_rect(&area);
-			} else {
-				indicator_hide();
-			}
-		}
+	output_t *drop_out = NULL;
+	desktop_t *drop_desk = desktop_at_point(&drop_out);
+	tiling_drag_drop_plan_t plan = {0};
+	if (drop_desk == NULL || drop_out == NULL || !tiling_drag_resolve_drop(drop_desk, drop_out,
+			server.cursor->x, server.cursor->y, node, false, &plan)) {
+		indicator_hide();
+		return;
 	}
+
+	server.tiling_drag.target_node = plan.target;
+	server.tiling_drag.target_desktop = plan.target != NULL ? NULL : plan.desktop;
+	server.tiling_drag.target_edge = plan.edge;
+	indicator_show_rect(&plan.hint);
 }
 
 void tiling_drag_finish(void) {

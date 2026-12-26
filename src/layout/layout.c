@@ -377,6 +377,15 @@ bool layout_drag_drop(desktop_t *d, node_t *dragged, node_t *target, const uint3
 	return impl->drag_drop(d, dragged, target, edge);
 }
 
+bool layout_drag_hint(desktop_t *d, node_t *dragged, node_t *target, uint32_t edge,
+		struct wlr_box *hint) {
+	const layout_impl_t *impl = active_impl(d);
+	if (impl == NULL || impl->drag_hint == NULL)
+		return false;
+
+	return impl->drag_hint(d, dragged, target, edge, hint);
+}
+
 bool layout_wants_visible(const desktop_t *d, const node_t *n) {
 	const layout_impl_t *impl = active_impl(d);
 	if (impl == NULL || impl->wants_visible == NULL)

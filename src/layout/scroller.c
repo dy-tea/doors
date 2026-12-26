@@ -2003,6 +2003,71 @@ static bool scroller_resize(output_t *m, desktop_t *d, const direction_t dir, co
 	return true;
 }
 
+static bool scroller_drag_hint(desktop_t *d, node_t *dragged, node_t *target, const uint32_t edge,
+		struct wlr_box *hint) {
+	if (d == NULL || dragged == NULL || dragged->client == NULL || target == NULL ||
+		target->client == NULL || hint == NULL)
+		return false;
+	if (!scroller_is_tiled(dragged->client) && dragged->client->state != STATE_FLOATING)
+		return false;
+	if (!scroller_is_tiled(target->client))
+		return false;
+
+	scroller_state_t *s = scroller_state(d);
+	if (s == NULL || s->column_count <= 0 || s->working_area.width <= 0 || s->working_area.height <= 0 ||
+		!s->applied_view_valid)
+		return false;
+
+	int dst_col;
+	if (!find_tile(s, target->client, &dst_col, NULL))
+		return false;
+
+	int gap = (int)lround(s->gap);
+	if (gap < 0)
+		gap = 0;
+
+	double *col_xs = calloc((size_t)(s->column_count + 1), sizeof(*col_xs));
+	if (col_xs == NULL)
+		return false;
+	if (!scroller_layout_columns(s, gap, col_xs)) {
+		free(col_xs);
+		return false;
+	}
+
+	const double area_x = (double)s->working_area.x;
+	const double area_y = (double)s->working_area.y;
+	const double area_h = (double)s->working_area.height;
+	const double col_x = area_x + col_xs[dst_col] - s->applied_view_pos;
+	const double col_w = MAX(1.0, s->columns[dst_col].resolved_width);
+	free(col_xs);
+
+	if (edge == WLR_EDGE_LEFT || edge == WLR_EDGE_RIGHT) {
+		const double x = edge == WLR_EDGE_LEFT ? col_x - (double)gap - col_w : col_x + col_w +
+			(double)gap;
+		*hint = (struct wlr_box){
+			.x = (int)lround(x),
+			.y = (int)lround(area_y + (double)gap),
+			.width = MAX(1, (int)lround(col_w)),
+			.height = MAX(1, (int)lround(area_h - (double)gap * 2.0)),
+		};
+		return true;
+	}
+
+	struct wlr_box rect = target->client->tiled_rectangle;
+	if (rect.width <= 0 || rect.height <= 0)
+		rect = target->rectangle;
+	if (rect.width <= 0 || rect.height <= 0)
+		return false;
+	const int half_h = MAX(1, rect.height / 2);
+	*hint = (struct wlr_box){
+		.x = (int)lround(col_x),
+		.y = edge == WLR_EDGE_TOP ? rect.y : rect.y + rect.height - half_h,
+		.width = MAX(1, (int)lround(col_w)),
+		.height = half_h,
+	};
+	return true;
+}
+
 static bool scroller_drag_drop(desktop_t *d, node_t *dragged, node_t *target, const uint32_t edge) {
 	if (d == NULL || dragged == NULL || target == NULL || dragged->client == NULL ||
 		target->client == NULL || dragged->desktop != d || target->desktop != d ||
@@ -2154,6 +2219,7 @@ const layout_impl_t scroller_impl = {
 	.focus = scroller_focus,
 	.swap = scroller_swap,
 	.drag_drop = scroller_drag_drop,
+	.drag_hint = scroller_drag_hint,
 	.enter = NULL,
 	.leave = scroller_leave,
 	.client_created = NULL,

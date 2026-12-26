@@ -27,3 +27,22 @@ void tiling_drag_edge_motion(double lx, double ly);
 // drop hint helpers shared with the overview
 enum wlr_edges tiling_drag_drop_edge(const node_t *target, double lx, double ly);
 struct wlr_box tiling_drag_split_rect(const node_t *target, enum wlr_edges edge);
+
+typedef enum {
+	TILING_DRAG_DROP_NONE,
+	TILING_DRAG_DROP_SPLIT,
+	TILING_DRAG_DROP_DESKTOP,
+	TILING_DRAG_DROP_FLOAT,
+} tiling_drag_drop_kind_t;
+
+typedef struct tiling_drag_drop_plan_t {
+	desktop_t *desktop;
+	node_t *target;
+	enum wlr_edges edge;
+	tiling_drag_drop_kind_t kind;
+	struct wlr_box hint; // desktop-space coordinates
+} tiling_drag_drop_plan_t;
+
+// resolve drop target and hint
+bool tiling_drag_resolve_drop(desktop_t *desk, output_t *out, double lx, double ly, node_t *exclude,
+	bool keep_floating, tiling_drag_drop_plan_t *plan);

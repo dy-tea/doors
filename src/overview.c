@@ -964,27 +964,6 @@ bool overview_map_point(output_t *output, const double x, const double y, overvi
 	return false;
 }
 
-static node_t *overview_window_at(desktop_t *desk, const double lx, const double ly,
-		const node_t *exclude) {
-	if (desk == NULL)
-		return NULL;
-
-	node_t **toplevels = NULL;
-	const int total = desktop_toplevels(desk, &toplevels);
-	node_t *found = NULL;
-	for (int i = 0; i < total; i++) {
-		node_t *n = toplevels[i];
-		if (n == NULL || n == exclude || n->client == NULL || node_is_invisible(n) || n->hidden ||
-			node_is_minimized(n) || !IS_TILED(n->client))
-			continue;
-		const struct wlr_box rect = node_current_rect(n);
-		if (wlr_box_contains_point(&rect, lx, ly))
-			found = n;
-	}
-	free(toplevels);
-	return found;
-}
-
 static node_t *overview_press_window_at(desktop_t *desk, const double lx, const double ly) {
 	if (desk == NULL)
 		return NULL;
@@ -1035,7 +1014,46 @@ static void overview_highlight_set(output_t *output, const struct wlr_box *box, 
 	overview.highlight_box = *box;
 }
 
-// show drop hint for the target row, or the target window inside row
+static bool overview_resolve_drop_plan(output_t *output, const double x, const double y,
+		node_t *node, const bool keep_floating, overview_hit_t *hit_out, tiling_drag_drop_plan_t *plan) {
+	if (hit_out != NULL)
+		*hit_out = (overview_hit_t){0};
+	if (plan != NULL)
+		*plan = (tiling_drag_drop_plan_t){0};
+	overview_hit_t hit;
+	if (output == NULL || plan == NULL || !overview_map_point(output, x, y, &hit))
+		return false;
+	if (hit_out != NULL)
+		*hit_out = hit;
+	return tiling_drag_resolve_drop(hit.desktop, output, output->lx + hit.x, output->ly + hit.y, node,
+		keep_floating, plan);
+}
+
+static bool overview_plan_row_box(output_t *output, const struct wlr_box *row,
+		const struct wlr_box *rect, struct wlr_box *out) {
+	if (output == NULL || row == NULL || rect == NULL || out == NULL || output->width <= 0 ||
+		output->height <= 0)
+		return false;
+	const double sx = (double)(rect->x - output->lx) * (double)row->width / (double)output->width;
+	const double sy = (double)(rect->y - output->ly) * (double)row->height / (double)output->height;
+	const double sw = (double)rect->width * (double)row->width / (double)output->width;
+	const double sh = (double)rect->height * (double)row->height / (double)output->height;
+	int x0 = MAX(row->x + (int)lround(sx), row->x);
+	int y0 = MAX(row->y + (int)lround(sy), row->y);
+	int x1 = MIN(x0 + (int)lround(sw), row->x + row->width);
+	int y1 = MIN(y0 + (int)lround(sh), row->y + row->height);
+	if (x1 <= x0 || y1 <= y0)
+		return false;
+	*out = (struct wlr_box){
+		.x = x0,
+		.y = y0,
+		.width = x1 - x0,
+		.height = y1 - y0,
+	};
+	return true;
+}
+
+// show drop hint for resolved drop position inside target row
 static void overview_update_highlight(output_t *output, const double x, const double y) {
 	server.tiling_drag.target_node = NULL;
 	server.tiling_drag.target_desktop = NULL;
@@ -1045,40 +1063,27 @@ static void overview_update_highlight(output_t *output, const double x, const do
 		return;
 	}
 	overview_hit_t hit;
-	if (output == NULL || !overview_map_point(output, x, y, &hit)) {
+	tiling_drag_drop_plan_t plan;
+	if (!overview_resolve_drop_plan(output, x, y, overview.input.node, overview.input.floating, &hit,
+			&plan)) {
 		overview_highlight_hide();
 		return;
 	}
 	if (overview.input.floating) {
-		server.tiling_drag.target_desktop = hit.desktop;
-		overview_highlight_set(output, &hit.box, hit.desktop != overview.input.node->desktop);
+		server.tiling_drag.target_desktop = plan.desktop;
+	} else {
+		server.tiling_drag.target_node = plan.target;
+		server.tiling_drag.target_desktop = plan.target != NULL ? NULL : plan.desktop;
+		server.tiling_drag.target_edge = plan.edge;
+	}
+	struct wlr_box box;
+	if (!overview_plan_row_box(output, &hit.box, &plan.hint, &box)) {
+		overview_highlight_hide();
 		return;
 	}
-
-	const double lx = output->lx + hit.x;
-	const double ly = output->ly + hit.y;
-	node_t *target = output->width > 0 && output->height > 0 ? overview_window_at(hit.desktop, lx, ly,
-		overview.input.node) : NULL;
-	server.tiling_drag.target_desktop = target != NULL ? NULL : hit.desktop;
-	if (target != NULL) {
-		const enum wlr_edges edge = tiling_drag_drop_edge(target, lx, ly);
-		server.tiling_drag.target_node = target;
-		server.tiling_drag.target_edge = edge;
-		const struct wlr_box rect = tiling_drag_split_rect(target, edge);
-		const double sx = (double)(rect.x - output->lx) * (double)hit.box.width / (double)output->width;
-		const double sy = (double)(rect.y - output->ly) * (double)hit.box.height / (double)output->height;
-		const double sw = (double)rect.width * (double)hit.box.width / (double)output->width;
-		const double sh = (double)rect.height * (double)hit.box.height / (double)output->height;
-		const struct wlr_box box = {
-			.x = hit.box.x + (int)lround(sx),
-			.y = hit.box.y + (int)lround(sy),
-			.width = (int)lround(sw),
-			.height = (int)lround(sh),
-		};
-		overview_highlight_set(output, &box, true);
-		return;
-	}
-	overview_highlight_set(output, &hit.box, false);
+	const bool strong = overview.input.floating ? plan.desktop != overview.input.node->desktop :
+		plan.target != NULL;
+	overview_highlight_set(output, &box, strong);
 }
 
 static void overview_activate_desktop(output_t *output, desktop_t *desktop) {
@@ -1177,21 +1182,23 @@ bool overview_pointer_button(output_t *output, const bool pressed, const double 
 		enum wlr_edges edge = WLR_EDGE_NONE;
 		double lx = output->lx + x;
 		double ly = output->ly + y;
+		bool resolved = false;
 		if (input.node != NULL && tiling_drag_overview_active()) {
 			const bool edge_switched = output->desk != NULL && output->desk != input.press_active_desktop;
+			tiling_drag_drop_plan_t plan = {0};
 			if (edge_switched) {
 				// active desktop switched during drag
 				drop_desk = output->desk;
 				lx = output->lx + output->width / 2.0;
 				ly = output->ly + output->height / 2.0;
-			} else if (overview_map_point(output, x, y, &hit)) {
-				drop_desk = hit.desktop;
+			} else if (overview_resolve_drop_plan(output, x, y, input.node, input.floating, &hit, &plan)) {
+				resolved = true;
+				drop_desk = plan.desktop;
 				lx = output->lx + hit.x;
 				ly = output->ly + hit.y;
 				if (!input.floating) {
-					target = overview_window_at(hit.desktop, lx, ly, input.node);
-					if (target != NULL)
-						edge = tiling_drag_drop_edge(target, lx, ly);
+					target = plan.target;
+					edge = plan.edge;
 				}
 			} else {
 				drop_desk = output->desk;
@@ -1203,8 +1210,8 @@ bool overview_pointer_button(output_t *output, const bool pressed, const double 
 				const bool was_floating = dragged != NULL && dragged->client != NULL &&
 					dragged->client->state == STATE_FLOATING;
 				struct wlr_box preview_from = {0};
-				const bool has_preview = was_floating && overview_preview_desktop_rect(output, drop_desk,
-					&preview_from);
+				const bool has_preview = was_floating && resolved && overview_preview_desktop_rect(output,
+					drop_desk, &preview_from);
 				if (has_preview && input.floating && dragged->client != NULL) {
 					preview_from.width = dragged->client->floating_rectangle.width;
 					preview_from.height = dragged->client->floating_rectangle.height;

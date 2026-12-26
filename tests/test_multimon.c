@@ -1721,8 +1721,14 @@ static void run_tests(void) {
 						live_rect.x != float_rect.x || live_rect.y != float_rect.y);
 					struct wlr_box float_hint = {0};
 					CHECK(overview_get_highlight(&float_hint));
-					CHECK(float_hint.x == f_rd3.x && float_hint.y == f_rd3.y);
-					CHECK(float_hint.width == f_rd3.width && float_hint.height == f_rd3.height);
+					const int hint_x = f_rd3.x + (int)lround((double)(float_rect.x - root_out->lx) * f_rd3.width /
+						root_out->width);
+					const int hint_y = f_rd3.y + (int)lround((double)(float_rect.y - root_out->ly) * f_rd3.height /
+						root_out->height);
+					const int hint_w = (int)lround((double)float_rect.width * f_rd3.width / root_out->width);
+					const int hint_h = (int)lround((double)float_rect.height * f_rd3.height / root_out->height);
+					CHECK(float_hint.x == hint_x && float_hint.y == hint_y);
+					CHECK(float_hint.width == hint_w && float_hint.height == hint_h);
 					CHECK(n_float->desktop == rd1);
 					CHECK(overview_pointer_button(root_out, false, f_dst_x, f_dst_y));
 					CHECK(!overview_is_drag_active());
@@ -1732,9 +1738,11 @@ static void run_tests(void) {
 					CHECK(moved_rect.x == float_rect.x && moved_rect.y == float_rect.y);
 					CHECK(moved_rect.width == float_rect.width && moved_rect.height == float_rect.height);
 					CHECK(n_float->client->view->scene_tree->node.parent == rd3->scene.floating);
-					// move it back to rd1 and keep position again
-					const double f_back_press_x = f_rd3.x + (f_src_x - f_rd1.x);
-					const double f_back_press_y = f_rd3.y + (f_src_y - f_rd1.y);
+					// move it back to rd1 at the source desktop position
+					const double f_back_press_x = f_rd3.x + ((double)moved_rect.x + moved_rect.width / 2.0 -
+						root_out->lx) * f_rd3.width / root_out->width;
+					const double f_back_press_y = f_rd3.y + ((double)moved_rect.y + moved_rect.height / 2.0 -
+						root_out->ly) * f_rd3.height / root_out->height;
 					CHECK(overview_pointer_button(root_out, true, f_back_press_x, f_back_press_y));
 					CHECK(overview_pointer_motion(root_out, f_src_x, f_src_y));
 					CHECK(overview_pointer_button(root_out, false, f_src_x, f_src_y));
@@ -1762,24 +1770,33 @@ static void run_tests(void) {
 					double fy = row1.y + ((double)float_rect.y + float_rect.height / 2.0 - root_out->ly) *
 						row1.height / root_out->height;
 					CHECK(overview_pointer_button(root_out, true, fx, fy));
-					CHECK(overview_pointer_motion(root_out, root_out->width - 2.0, row1.y + row1.height / 2.0));
+					CHECK(overview_pointer_motion(root_out, root_out->width - 10.0, row1.y + row1.height / 2.0));
 					emulate_real_ms(400);
 					CHECK(root_out->desk == rd1);
-					CHECK(overview_pointer_button(root_out, false, root_out->width - 2.0,
+					CHECK(overview_pointer_button(root_out, false, root_out->width - 10.0,
 						row1.y + row1.height / 2.0));
 					CHECK(n_float->desktop == rd1);
 					CHECK(n_float->client->state == STATE_FLOATING);
 
 					// vertical edge dwell moves the floating window to the next desktop
+					const struct wlr_box axis_rect = node_current_rect(n_float);
+					CHECK(axis_rect.x == float_rect.x && axis_rect.y == float_rect.y);
+					CHECK(axis_rect.width == float_rect.width && axis_rect.height == float_rect.height);
+					fx = row1.x + ((double)axis_rect.x + axis_rect.width / 2.0 - root_out->lx) * row1.width /
+						root_out->width;
+					fy = row1.y + ((double)axis_rect.y + axis_rect.height / 2.0 - root_out->ly) * row1.height /
+						root_out->height;
 					CHECK(overview_pointer_button(root_out, true, fx, fy));
-					CHECK(overview_pointer_motion(root_out, root_out->width / 2.0, root_out->height - 2.0));
+					CHECK(overview_pointer_motion(root_out, root_out->width / 2.0, root_out->height - 10.0));
 					emulate_real_ms(400);
 					CHECK(root_out->desk == rd2);
-					CHECK(overview_pointer_button(root_out, false, root_out->width / 2.0, root_out->height - 2.0));
+					CHECK(overview_pointer_button(root_out, false, root_out->width / 2.0,
+						root_out->height - 10.0));
 					CHECK(n_float->desktop == rd2);
 					CHECK(n_float->client->state == STATE_FLOATING);
 					const struct wlr_box edge_rect = node_current_rect(n_float);
 					CHECK(edge_rect.x == float_rect.x && edge_rect.y == float_rect.y);
+					CHECK(edge_rect.width == float_rect.width && edge_rect.height == float_rect.height);
 
 					// horizontal workspace direction switches on the left/right edge
 					settings.workspace_anim_direction = WORKSPACE_ANIM_HORIZONTAL;
@@ -1794,15 +1811,15 @@ static void run_tests(void) {
 					}
 					server.cursor->x = root_out->lx + row2.x + row2.width / 2.0;
 					server.cursor->y = root_out->ly + row2.y + row2.height / 2.0;
-					fx = row2.x + ((double)float_rect.x + float_rect.width / 2.0 - root_out->lx) * row2.width /
+					fx = row2.x + ((double)edge_rect.x + edge_rect.width / 2.0 - root_out->lx) * row2.width /
 						root_out->width;
-					fy = row2.y + ((double)float_rect.y + float_rect.height / 2.0 - root_out->ly) * row2.height /
+					fy = row2.y + ((double)edge_rect.y + edge_rect.height / 2.0 - root_out->ly) * row2.height /
 						root_out->height;
 					CHECK(overview_pointer_button(root_out, true, fx, fy));
-					CHECK(overview_pointer_motion(root_out, root_out->width - 2.0, row2.y + row2.height / 2.0));
+					CHECK(overview_pointer_motion(root_out, root_out->width - 10.0, row2.y + row2.height / 2.0));
 					emulate_real_ms(400);
 					CHECK(root_out->desk == rd3);
-					CHECK(overview_pointer_button(root_out, false, root_out->width - 2.0,
+					CHECK(overview_pointer_button(root_out, false, root_out->width - 10.0,
 						row2.y + row2.height / 2.0));
 					CHECK(n_float->desktop == rd3);
 					CHECK(n_float->client->state == STATE_FLOATING);
@@ -2059,10 +2076,212 @@ static void run_tests(void) {
 			CHECK(ra.x - scroll_out->lx < 40);
 			CHECK(rc.x >= ra.x + ra.width);
 			CHECK(rc.x - (ra.x + ra.width) < 40);
+
+			// scroller drag hint uses the column slot, not a tree split of the target
+			const struct wlr_box sa_start = node_current_rect(n_sa);
+			const struct wlr_box sc_target = node_current_rect(n_sc);
+			server.cursor->x = sa_start.x + sa_start.width / 2.0;
+			server.cursor->y = sa_start.y + sa_start.height / 2.0;
+			tiling_drag_begin(n_sa);
+			server.cursor->x = sc_target.x + sc_target.width + 5.0;
+			server.cursor->y = sc_target.y + sc_target.height / 2.0;
+			tiling_drag_motion();
+			CHECK(server.tiling_drag.target_node == n_sc);
+			CHECK(server.tiling_drag.target_edge == WLR_EDGE_RIGHT);
+			CHECK(server.tiling_drag.indicator != NULL);
+			const struct wlr_box sc_now = node_current_rect(n_sc);
+			if (server.tiling_drag.indicator != NULL) {
+				const struct wlr_box hint = {
+					.x = server.tiling_drag.indicator->node.x,
+					.y = server.tiling_drag.indicator->node.y,
+					.width = server.tiling_drag.indicator->width,
+					.height = server.tiling_drag.indicator->height,
+				};
+				CHECK(server.tiling_drag.indicator->node.enabled);
+				CHECK(hint.x >= sc_now.x + sc_now.width);
+				CHECK(hint.width > sc_now.width / 2);
+				CHECK(hint.height > sc_now.height / 2);
+				const struct wlr_box area = desktop_usable_area(scroll_out, sd);
+				CHECK(hint.width < area.width && hint.height < area.height);
+			}
+			tiling_drag_finish();
+			CHECK(server.cursor_mode == CURSOR_PASSTHROUGH);
+			CHECK(n_sa->desktop == sd && n_sc->desktop == sd);
+			CHECK(n_sa->client->state == STATE_TILED && n_sc->client->state == STATE_TILED);
+			pump_ms(50);
+			const struct wlr_box sc_after = node_current_rect(n_sc);
+			const struct wlr_box sa_after = node_current_rect(n_sa);
+			CHECK(sa_after.x >= sc_after.x);
+
+			// scroller drag hint uses a tile slot inside the target column
+			server.cursor->x = sa_after.x + sa_after.width / 2.0;
+			server.cursor->y = sa_after.y + sa_after.height / 2.0;
+			tiling_drag_begin(n_sa);
+			server.cursor->x = sc_after.x + sc_after.width / 2.0;
+			server.cursor->y = sc_after.y + sc_after.height * 0.75;
+			tiling_drag_motion();
+			CHECK(server.tiling_drag.target_node == n_sc);
+			CHECK(server.tiling_drag.target_edge == WLR_EDGE_BOTTOM);
+			CHECK(server.tiling_drag.indicator != NULL);
+			const struct wlr_box sc_now2 = node_current_rect(n_sc);
+			if (server.tiling_drag.indicator != NULL) {
+				const struct wlr_box hint = {
+					.x = server.tiling_drag.indicator->node.x,
+					.y = server.tiling_drag.indicator->node.y,
+					.width = server.tiling_drag.indicator->width,
+					.height = server.tiling_drag.indicator->height,
+				};
+				CHECK(server.tiling_drag.indicator->node.enabled);
+				const struct wlr_box area2 = desktop_usable_area(scroll_out, sd);
+				CHECK(hint.width >= sc_now2.width && hint.width < area2.width / 2);
+				CHECK(hint.height > 0 && hint.height <= sc_now2.height / 2 + 1);
+				CHECK(hint.y >= sc_now2.y + sc_now2.height / 2 - 1);
+			}
+			tiling_drag_finish();
+			CHECK(server.cursor_mode == CURSOR_PASSTHROUGH);
+			pump_ms(50);
+			const struct wlr_box sc_stack = node_current_rect(n_sc);
+			const struct wlr_box sa_stack = node_current_rect(n_sa);
+			CHECK(sa_stack.x == sc_stack.x);
+			CHECK(sa_stack.y >= sc_stack.y + sc_stack.height);
 		}
 		stop_client(client_sa);
 		stop_client(client_sb);
 		stop_client(client_sc);
+		pump_ms(100);
+	}
+
+	// drop plans share preview and drop rules for tiled, empty and overview targets
+	output_t *plan_out = add_output(1280, 720);
+	CHECK(plan_out != NULL);
+	if (plan_out != NULL && plan_out->desk != NULL) {
+		settings.enable_animations = false;
+		output_set_focused(plan_out);
+		char plan_cmd[256];
+		snprintf(plan_cmd, sizeof(plan_cmd), "output %s add-desktops plan-empty", plan_out->name);
+		CHECK(ipc_run_line(plan_cmd));
+		desktop_t *pd1 = plan_out->desk;
+		desktop_t *pd2 = find_desktop_by_name_in_monitor(plan_out, "plan-empty");
+		CHECK(pd2 != NULL);
+		workspace_switch_to_desktop(pd1->name);
+		CHECK(ipc_run_line("desktop -l tiled"));
+
+		pid_t client_pa = spawn_client("plan-a");
+		pid_t client_pb = spawn_client("plan-b");
+		pid_t client_pc = spawn_client("plan-c");
+		node_t *n_pa = wait_for_node("plan-a", 5000);
+		node_t *n_pb = wait_for_node("plan-b", 5000);
+		node_t *n_pc = wait_for_node("plan-c", 5000);
+		CHECK(n_pa != NULL && n_pb != NULL && n_pc != NULL);
+		pump_ms(150);
+		if (n_pa != NULL && n_pb != NULL && n_pc != NULL && n_pa->client != NULL && n_pb->client != NULL &&
+				n_pc->client != NULL && pd2 != NULL) {
+			CHECK(n_pa->desktop == pd1 && n_pb->desktop == pd1 && n_pc->desktop == pd1);
+
+			// an empty desktop resolves to its usable area
+			tiling_drag_drop_plan_t plan = {0};
+			CHECK(tiling_drag_resolve_drop(pd2, plan_out, plan_out->lx + plan_out->width / 2.0,
+				plan_out->ly + plan_out->height / 2.0, n_pa, false, &plan));
+			CHECK(plan.kind == TILING_DRAG_DROP_DESKTOP);
+			CHECK(plan.desktop == pd2 && plan.target == NULL);
+			const struct wlr_box empty_area = desktop_usable_area(plan_out, pd2);
+			CHECK(plan.hint.x == empty_area.x && plan.hint.y == empty_area.y);
+			CHECK(plan.hint.width == empty_area.width && plan.hint.height == empty_area.height);
+
+			// a tiled drag on empty space hints the closest leaf split, not the whole desktop
+			const struct wlr_box pa_rect = node_current_rect(n_pa);
+			server.cursor->x = pa_rect.x + pa_rect.width / 2.0;
+			server.cursor->y = pa_rect.y + pa_rect.height / 2.0;
+			tiling_drag_begin(n_pa);
+			server.cursor->x = plan_out->lx + 1.0;
+			server.cursor->y = plan_out->ly + 1.0;
+			tiling_drag_motion();
+			CHECK(server.tiling_drag.target_node != NULL);
+			CHECK(server.tiling_drag.target_node != n_pa);
+			CHECK(server.tiling_drag.target_desktop == NULL);
+			if (server.tiling_drag.target_node != NULL) {
+				const struct wlr_box split = tiling_drag_split_rect(server.tiling_drag.target_node,
+					server.tiling_drag.target_edge);
+				const struct wlr_box area = desktop_usable_area(plan_out, pd1);
+				CHECK(server.tiling_drag.indicator != NULL);
+				if (server.tiling_drag.indicator != NULL) {
+					CHECK(server.tiling_drag.indicator->node.enabled);
+					CHECK(server.tiling_drag.indicator->node.x == split.x);
+					CHECK(server.tiling_drag.indicator->node.y == split.y);
+					CHECK(server.tiling_drag.indicator->width == split.width);
+					CHECK(server.tiling_drag.indicator->height == split.height);
+					CHECK(server.tiling_drag.indicator->width != area.width ||
+						server.tiling_drag.indicator->height != area.height);
+				}
+			}
+			tiling_drag_abort();
+			pump_ms(50);
+
+			// overview drag shows a split hint on a non-empty row without a hovered window
+			CHECK(overview_open());
+			struct wlr_box p_row1 = {0}, p_row2 = {0};
+			for (size_t i = 0; i < overview_get_row_count(); i++) {
+				desktop_t *row_desk = NULL;
+				struct wlr_box row_box = {0};
+				CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+				if (row_desk == pd1)
+					p_row1 = row_box;
+				else if (row_desk == pd2)
+					p_row2 = row_box;
+			}
+			CHECK(p_row1.width > 0 && p_row2.width > 0);
+			const struct wlr_box pa_now = node_current_rect(n_pa);
+			const double p_press_x = p_row1.x + ((double)pa_now.x + pa_now.width / 2.0 - plan_out->lx) *
+				p_row1.width / plan_out->width;
+			const double p_press_y = p_row1.y + ((double)pa_now.y + pa_now.height / 2.0 - plan_out->ly) *
+				p_row1.height / plan_out->height;
+			CHECK(overview_pointer_button(plan_out, true, p_press_x, p_press_y));
+			const double p_corner_x = p_row1.x + (double)p_row1.width / plan_out->width;
+			const double p_corner_y = p_row1.y + (double)p_row1.height / plan_out->height;
+			CHECK(overview_pointer_motion(plan_out, p_corner_x, p_corner_y));
+			CHECK(server.tiling_drag.target_node != NULL);
+			CHECK(server.tiling_drag.target_node != n_pa);
+			if (server.tiling_drag.target_node != NULL) {
+				const struct wlr_box split = tiling_drag_split_rect(server.tiling_drag.target_node,
+					server.tiling_drag.target_edge);
+				const int hint_x = p_row1.x + (int)lround((double)(split.x - plan_out->lx) * p_row1.width /
+					plan_out->width);
+				const int hint_y = p_row1.y + (int)lround((double)(split.y - plan_out->ly) * p_row1.height /
+					plan_out->height);
+				const int hint_w = (int)lround((double)split.width * p_row1.width / plan_out->width);
+				const int hint_h = (int)lround((double)split.height * p_row1.height / plan_out->height);
+				struct wlr_box got = {0};
+				CHECK(overview_get_highlight(&got));
+				CHECK(got.x == hint_x && got.y == hint_y);
+				CHECK(got.width == hint_w && got.height == hint_h);
+			}
+
+			// overview drop on the empty row resolves to its usable area and places the tile
+			const double p_drop_x = p_row2.x + p_row2.width / 2.0;
+			const double p_drop_y = p_row2.y + p_row2.height / 2.0;
+			CHECK(overview_pointer_motion(plan_out, p_drop_x, p_drop_y));
+			CHECK(server.tiling_drag.target_node == NULL);
+			CHECK(server.tiling_drag.target_desktop == pd2);
+			struct wlr_box empty_hint = {0};
+			CHECK(overview_get_highlight(&empty_hint));
+			const struct wlr_box area2 = desktop_usable_area(plan_out, pd2);
+			const int ex = p_row2.x + (int)lround((double)(area2.x - plan_out->lx) * p_row2.width /
+				plan_out->width);
+			const int ey = p_row2.y + (int)lround((double)(area2.y - plan_out->ly) * p_row2.height /
+				plan_out->height);
+			const int ew = (int)lround((double)area2.width * p_row2.width / plan_out->width);
+			const int eh = (int)lround((double)area2.height * p_row2.height / plan_out->height);
+			CHECK(empty_hint.x == ex && empty_hint.y == ey);
+			CHECK(empty_hint.width == ew && empty_hint.height == eh);
+			CHECK(overview_pointer_button(plan_out, false, p_drop_x, p_drop_y));
+			CHECK(n_pa->desktop == pd2);
+			CHECK(n_pa->client->state == STATE_TILED);
+			CHECK(pd2->root == n_pa);
+			CHECK(overview_close());
+		}
+		stop_client(client_pa);
+		stop_client(client_pb);
+		stop_client(client_pc);
 		pump_ms(100);
 	}
 
