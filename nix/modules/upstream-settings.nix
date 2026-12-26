@@ -644,6 +644,10 @@ in
       (mkFloat "glow_range" [ "glow" "range" ] (between 0.0 100.0) "How far the glow reaches into the window, in pixels." 10.0)
       (mkFloat "glow_render_power" [ "glow" "render-power" ] (between 1.0 8.0) "Glow falloff power. Larger values make a tighter glow." 3.0)
 
+      # overview
+      (mkFloat "overview_zoom" [ "overview" "zoom" ] (between 0.1 1.0) "Overview snapshot scale, 0.1-1.0." 0.75)
+      (mkRgba "overview_backdrop_color" [ "overview" "backdrop-color" ] "Overview backdrop colour." [ 0.04 0.04 0.06 0.75 ])
+
       # screen shader
       (mkBool "screen_shader_enabled" [ "shader" "enabled" ] "Enable the screen shader." false)
       (mkEnum "screen_shader" [ "shader" "shader" ] [ "none" "grayscale" "invert" "sepia" "nightlight" ] "Built-in screen shader to apply." "none")
