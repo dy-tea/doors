@@ -873,7 +873,7 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 			continue;
 		}
 
-		if (only_missing && tl->blur->blur_buf) {
+		if (only_missing && tl->blur->blur_buf && tl->blur->blur_mask_valid) {
 			// leave the dirty flag set so the mask is recomputed on a later frame
 			continue;
 		}
@@ -2965,6 +2965,29 @@ static bool effects_border_pending(output_t *output) {
 	return false;
 }
 
+// invalidate cached backdrop and blur buffers after active desktop changes
+static void invalidate_output_backdrop(effects_output_t *ctx) {
+	ctx->shared_bg_valid = false;
+	ctx->combined_bg_valid = false;
+	ctx->frame_capture.valid = false;
+	ctx->frame_capture.generation = 0;
+	ctx->combined_frame_capture.valid = false;
+	ctx->combined_frame_capture.generation = 0;
+	ctx->blur_gen = 0;
+	ctx->layer_blur_gen = 0;
+	ctx->mica_dirty = true;
+	ctx->workspace_buffers_invalid = true;
+
+	view_t *tl;
+	wl_list_for_each(tl, &server.views, link) {
+		if (!tl->blur)
+			continue;
+		tl->blur->blur_mask_valid = false;
+		tl->blur->mica_win_valid = false;
+		effects_destroy_buffer(&tl->blur->acrylic_buf, tl->blur->acrylic_native);
+	}
+}
+
 static bool workspace_effect_buffers_missing(output_t *output) {
 	effects_output_t *ctx = output->effects;
 	view_t *tl;
@@ -2977,10 +3000,11 @@ static bool workspace_effect_buffers_missing(output_t *output) {
 		client_t *c = tl->node->client;
 		bool masked = c && c->border_radius > 0.0f && c->state != STATE_FULLSCREEN;
 		if (settings.blur_enabled && blur_count(tl->blur) > 0) {
-			if ((masked && !tl->blur->blur_buf) || (!masked && !ctx->blur_buf))
+			if (ctx->workspace_buffers_invalid || (masked && (!tl->blur->blur_buf ||
+				tl->blur->blur_mask_valid == false)) || (!masked && !ctx->blur_buf))
 				return true;
 		}
-		if (tl->blur->acrylic_node && !tl->blur->acrylic_buf)
+		if (tl->blur->acrylic_node && (ctx->workspace_buffers_invalid || !tl->blur->acrylic_buf))
 			return true;
 	}
 
@@ -2995,6 +3019,12 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 		return;
 
 	effects_evict_buffers();
+
+	// desktop content changed
+	if (ctx->desktop != output->desk) {
+		invalidate_output_backdrop(ctx);
+		ctx->desktop = output->desk;
+	}
 
 	bool workspace_switch = animation_workspace_switch_active(output);
 	bool workspace_warmup = workspace_switch && workspace_effect_buffers_missing(output);
@@ -3219,6 +3249,9 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 
 	if (settings.mica_enabled && ctx->mica_buf)
 		push_mica_to_toplevels(output);
+
+	if (workspace_warmup)
+		ctx->workspace_buffers_invalid = false;
 
 after_capture:
 

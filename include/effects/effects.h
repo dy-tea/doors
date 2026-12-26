@@ -59,6 +59,8 @@ typedef struct effects_output_t {
 	uint32_t layer_blur_gen;
 	bool applying_effect_nodes;
 	bool effect_nodes_updated;
+	desktop_t *desktop;
+	bool workspace_buffers_invalid;
 } effects_output_t;
 
 typedef struct effects_state_t {
