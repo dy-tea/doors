@@ -949,6 +949,12 @@ void scroller_arrange(struct output_t *m, desktop_t *d, struct wlr_box available
 		gap = 0;
 	s->gap = (double)gap;
 
+	// first column of fresh scroller state starts centered in view
+	if (!s->applied_view_valid) {
+		s->view_offset = 0.0;
+		scroller_recenter_view(s, -1);
+	}
+
 	const double area_w = MAX(1.0, (double)area.width);
 	const double area_h = MAX(1.0, (double)area.height);
 
@@ -1644,10 +1650,7 @@ static int scroller_next_preset(const scroller_size_t *presets, const int count,
 		if (!match)
 			continue;
 
-		const int next = i + step;
-		if (next < 0 || next >= count)
-			return -1;
-
+		const int next = ((i + step) % count + count) % count;
 		return next;
 	}
 
@@ -1900,9 +1903,7 @@ bool scroller_cycle_height_preset(const desktop_t *d, int step) {
 		if (want != current.type || fabs(presets[i].value - current.value) >= 0.01)
 			continue;
 
-		next = i + step;
-		if (next < 0 || next >= count)
-			return false;
+		next = ((i + step) % count + count) % count;
 		break;
 	}
 

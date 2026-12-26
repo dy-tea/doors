@@ -143,3 +143,13 @@ alt + shift + f -> @focus
     @exit
   {h,j,k,l}
     doorsctl focus {west,south,north,east}
+
+# Overview submap is entered automatically while the overview is open
+alt + o
+    doorsctl overview toggle
+
+@overview
+  escape
+    doorsctl overview close
+  {h,j,k,l}
+    doorsctl desktop --focus {prev,next,prev,next}

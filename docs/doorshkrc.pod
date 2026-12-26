@@ -168,6 +168,15 @@ Then define the submap block, indented:
 
 An unindented line ends the submap context.
 
+While the overview is open, the C<overview> submap is automatically entered
+if one is defined. You can define overview-specific binds here.
+
+    @overview
+      escape
+        doorsctl overview close
+
+C<escape> exits the submap automatically when the submap does not bind it.
+
 =head1 MOUSE BINDINGS
 
 Mouse buttons can be bound directly, with or without modifiers:
@@ -190,6 +199,18 @@ A command can be run when the system bell rings:
 
     bell
         ffplay -nodisp -autoexit /usr/share/sounds/freedesktop/stereo/bell.oga
+
+=head1 LID
+
+A command can be run when the lid closes or opens:
+
+    lid
+        doorsctl node --state minimized
+
+    lid open
+        doorsctl overview close
+
+C<lid close> is accepted as another name for C<lid>.
 
 =head1 GESTURE BINDINGS
 

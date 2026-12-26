@@ -97,6 +97,8 @@ struct submap {
 extern keybind_t keybinds[MAX_KEYBINDS];
 extern size_t num_keybinds;
 extern keybind_t bell_bind;
+extern keybind_t lid_bind;
+extern keybind_t lid_open_bind;
 extern gesturebind_t gesture_bindings[MAX_GESTUREBINDS];
 extern size_t num_gesturebinds;
 extern hotcornerbind_t hotcorner_bindings[MAX_HOTCORNERBINDS];
@@ -116,6 +118,7 @@ keybind_t *find_keybind(uint32_t modifiers, xkb_keysym_t keysym, uint32_t keycod
 	bool prefer_keycode, bool fallback_to_global);
 void execute_keybind(const keybind_t *kb);
 void execute_bell_bind(void);
+void execute_lid_bind(bool closed);
 void setup_hotkey_event_listener(struct wl_event_loop *event_loop);
 void enter_submap(const char *name);
 void exit_submap(void);

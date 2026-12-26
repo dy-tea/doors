@@ -25,6 +25,9 @@ void overview_focus_changed(output_t *focused);
 
 bool overview_is_open(void);
 bool overview_is_active_on(const output_t *output);
+bool overview_has_pointer_grab(void);
+
+struct wlr_scene_tree *overview_get_scene_tree(void);
 double overview_get_progress(void);
 
 // used by the overview_open_close animation

@@ -14,6 +14,8 @@
 keybind_t keybinds[MAX_KEYBINDS];
 size_t num_keybinds = 0;
 keybind_t bell_bind = {0};
+keybind_t lid_bind = {0};
+keybind_t lid_open_bind = {0};
 gesturebind_t gesture_bindings[MAX_GESTUREBINDS];
 size_t num_gesturebinds = 0;
 hotcornerbind_t hotcorner_bindings[MAX_HOTCORNERBINDS];
@@ -708,12 +710,29 @@ static void parse_hotkey_line(const char *hotkey_str, const char *command_str) {
 		return;
 	}
 
+	char submap_name[MAXLEN];
+
 	if (streq(hotkey_str, "bell")) {
-		char submap_name[MAXLEN];
 		const bind_kind_t kind = parse_bind_kind(command_str, submap_name);
 		keybind_set(&bell_bind, 0, XKB_KEY_NoSymbol, 0, false, 0, kind,
 			submap_name[0] != '\0' ? submap_name : NULL, command_str, NULL);
 		wlr_log(WLR_DEBUG, "Parsed bell bind: kind=%d cmd='%s'", bell_bind.kind, command_str);
+		return;
+	}
+
+	if (streq(hotkey_str, "lid") || streq(hotkey_str, "lid close") || streq(hotkey_str, "lid_close")) {
+		const bind_kind_t kind = parse_bind_kind(command_str, submap_name);
+		keybind_set(&lid_bind, 0, XKB_KEY_NoSymbol, 0, false, 0, kind,
+			submap_name[0] != '\0' ? submap_name : NULL, command_str, NULL);
+		wlr_log(WLR_DEBUG, "Parsed lid close bind: kind=%d cmd='%s'", lid_bind.kind, command_str);
+		return;
+	}
+
+	if (streq(hotkey_str, "lid open") || streq(hotkey_str, "lid_open")) {
+		const bind_kind_t kind = parse_bind_kind(command_str, submap_name);
+		keybind_set(&lid_open_bind, 0, XKB_KEY_NoSymbol, 0, false, 0, kind,
+			submap_name[0] != '\0' ? submap_name : NULL, command_str, NULL);
+		wlr_log(WLR_DEBUG, "Parsed lid open bind: kind=%d cmd='%s'", lid_open_bind.kind, command_str);
 		return;
 	}
 
@@ -812,6 +831,8 @@ void keybinds_clear(void) {
 	num_submaps = 0;
 
 	keybind_free(&bell_bind);
+	keybind_free(&lid_bind);
+	keybind_free(&lid_open_bind);
 	active_submap = NULL;
 }
 

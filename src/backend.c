@@ -2,6 +2,7 @@
 #include "input/keyboard.h"
 #include "input/pointer.h"
 #include "input/seat.h"
+#include "input/switch.h"
 #include "input/tablet.h"
 #include "input/touch.h"
 #include "macros.h"
@@ -24,7 +25,7 @@ void seat_update_capabilities(const seat_t *seat) {
 static void handle_new_input(struct wl_listener *listener, void *data) {
 	(void)listener;
 	struct wlr_input_device *device = data;
-	const struct seat_t *seat = NULL;
+	const seat_t *seat = NULL;
 
 	switch (device->type) {
 	case WLR_INPUT_DEVICE_KEYBOARD: {
@@ -56,6 +57,9 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 		touch_create(device);
 		break;
 	}
+	case WLR_INPUT_DEVICE_SWITCH:
+		switch_create(device);
+		break;
 	default:
 		break;
 	}

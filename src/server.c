@@ -171,6 +171,7 @@ void server_init(void) {
 	wl_list_init(&server.keyboards);
 	wl_list_init(&server.pointers);
 	wl_list_init(&server.touches);
+	wl_list_init(&server.switches);
 	wl_list_init(&server.keyboard_groups);
 	wl_list_init(&server.physical_keyboards);
 

@@ -1,11 +1,10 @@
 #pragma once
 
+#include "input/input_method.h"
 #include <wayland-server.h>
 #include <wlr/types/wlr_seat.h>
 
-typedef struct ime_relay_t ime_relay_t;
-
-typedef struct seat_t {
+typedef struct {
 	struct wlr_seat *wlr_seat;
 	ime_relay_t *input_method_relay;
 

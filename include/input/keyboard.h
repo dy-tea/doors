@@ -1,16 +1,17 @@
 #pragma once
 
 #include "config.h"
+#include "seat.h"
 #include "types.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <wlr/types/wlr_input_device.h>
 #include <xkbcommon/xkbcommon.h>
 
-struct seat_t;
+typedef struct _keyboard_group keyboard_group_t;
 
-typedef struct keyboard_t {
-	struct seat_t *seat;
+typedef struct {
+	seat_t *seat;
 	struct wl_list all_link;
 	struct wl_list active_link;
 	struct wlr_keyboard *wlr_keyboard;
@@ -19,24 +20,24 @@ typedef struct keyboard_t {
 	struct wl_listener key;
 	struct wl_listener destroy;
 
-	struct keyboard_group_t *group;
+	keyboard_group_t *group;
 	bool is_representative;
 } keyboard_t;
 
-typedef struct keyboard_group_t {
+struct _keyboard_group {
 	struct wlr_keyboard_group *wlr_group;
 	keyboard_t *representative;
 	struct wl_list link;
 	struct wl_listener enter;
 	struct wl_listener leave;
-} keyboard_group_t;
+};
 
 // keyboard lifecycle
 keyboard_t *keyboard_create(struct wlr_input_device *device);
 void keyboard_modifiers(struct wl_listener *listener, void *data);
 void keyboard_key(struct wl_listener *listener, void *data);
 void keyboard_destroy(struct wl_listener *listener, void *data);
-void keyboard_detach_seat(const struct seat_t *seat);
+void keyboard_detach_seat(const seat_t *seat);
 
 // keyboard grouping
 void keyboard_reapply_grouping(void);

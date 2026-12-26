@@ -6,6 +6,7 @@
 #include "effects/effects.h"
 #include "macros.h"
 #include "output/output.h"
+#include "overview.h"
 #include "protocol/layer.h"
 #include "server.h"
 #include "str.h"
@@ -586,6 +587,12 @@ static be_effect_resource_t capture_bg_to_tex1_ex(output_t *output, effects_outp
 	if (server.lock_tree->node.enabled)
 		wlr_scene_node_set_enabled(&server.lock_tree->node, false);
 
+	// don't create feedback loop in overview
+	struct wlr_scene_tree *overview_tree = overview_get_scene_tree();
+	const bool hide_overview = overview_tree != NULL && overview_tree->node.enabled;
+	if (hide_overview)
+		wlr_scene_node_set_enabled(&overview_tree->node, false);
+
 	if (mica_only) {
 		if (server.tile_tree->node.enabled)
 			wlr_scene_node_set_enabled(&server.tile_tree->node, false);
@@ -674,6 +681,8 @@ static be_effect_resource_t capture_bg_to_tex1_ex(output_t *output, effects_outp
 		wlr_scene_node_set_enabled(&server.over_tree->node, true);
 	if (!server.lock_tree->node.enabled)
 		wlr_scene_node_set_enabled(&server.lock_tree->node, true);
+	if (hide_overview)
+		wlr_scene_node_set_enabled(&overview_tree->node, true);
 	if (mica_only) {
 		if (!server.tile_tree->node.enabled)
 			wlr_scene_node_set_enabled(&server.tile_tree->node, true);

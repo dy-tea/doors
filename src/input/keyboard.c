@@ -560,6 +560,23 @@ bind_event_result_t handle_keybind(const uint32_t modifiers, const xkb_keysym_t 
 	}
 
 	if (active_submap && sym == XKB_KEY_Escape) {
+		keybind_t *kb = find_keybind(modifiers, sym, 0, false, false);
+		if (kb != NULL) {
+			if (!bind_may_execute(kb)) {
+				result.consumed = true;
+				return result;
+			}
+			if (kb->flags & BINDF_LONG_PRESS) {
+				arm_long_press(kb, 0, sym);
+				result.consumed = true;
+				return result;
+			}
+			execute_keybind(kb);
+			result.consumed = true;
+			result.forward = (kb->flags & BINDF_NON_CONSUMING) != 0;
+			result.bind = kb;
+			return result;
+		}
 		exit_submap();
 		result.consumed = true;
 		return result;

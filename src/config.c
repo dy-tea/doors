@@ -137,6 +137,12 @@ void execute_bell_bind(void) {
 		execute_keybind(&bell_bind);
 }
 
+void execute_lid_bind(const bool closed) {
+	const keybind_t *kb = closed ? &lid_bind : &lid_open_bind;
+	if (kb->kind != BIND_KIND_COMMAND || kb->cmd)
+		execute_keybind(kb);
+}
+
 bool keybind_matches(const keybind_t *kb, const uint32_t modifiers, const xkb_keysym_t keysym,
 		const uint32_t keycode) {
 	if (!kb)

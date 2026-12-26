@@ -151,6 +151,7 @@ doors_sources = [
 		'src' / 'input' / 'keyboard.c',
 		'src' / 'input' / 'pointer.c',
 		'src' / 'input' / 'seat.c',
+		'src' / 'input' / 'switch.c',
 		'src' / 'input' / 'tablet.c',
 		'src' / 'input' / 'touch.c',
 		'src' / 'ipc' / 'args.c',

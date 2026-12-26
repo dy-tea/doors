@@ -142,6 +142,7 @@ typedef struct server_t {
 	struct wl_list keyboards;
 	struct wl_list pointers;
 	struct wl_list touches;
+	struct wl_list switches;
 	int num_touches;
 	struct wl_list keyboard_groups;
 	struct wl_list physical_keyboards;

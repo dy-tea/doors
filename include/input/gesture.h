@@ -35,7 +35,7 @@ const char *gesture_direction_string(enum gesture_direction direction);
 
 #define GESTURE_FINGERS_ANY 0
 
-typedef struct gesture_t {
+typedef struct {
 	enum gesture_type type;
 	uint8_t fingers;
 	uint32_t directions;
@@ -45,7 +45,7 @@ char *gesture_parse(const char *input, gesture_t *output);
 bool gesture_check(const gesture_t *target, enum gesture_type type, uint8_t fingers);
 int8_t gesture_compare(const gesture_t *a, const gesture_t *b);
 
-typedef struct gesture_tracker_t {
+typedef struct {
 	enum gesture_type type;
 	uint8_t fingers;
 	double dx, dy;

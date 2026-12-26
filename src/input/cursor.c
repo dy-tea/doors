@@ -95,11 +95,6 @@ void cursor_cancel_interaction(void) {
 
 void *desktop_type_at(const double lx, const double ly, struct wlr_surface **surface, double *sx,
 		double *sy) {
-	// bypass raw scene hits while the overview covers an output
-	output_t *overview_out = output_at(lx, ly);
-	if (overview_out != NULL && overview_is_active_on(overview_out))
-		return NULL;
-
 	struct wlr_scene_node *node = wlr_scene_node_at(&server.scene->tree.node, lx, ly, sx, sy);
 	if (node == NULL || node->type != WLR_SCENE_NODE_BUFFER)
 		return NULL;
@@ -127,7 +122,33 @@ void *desktop_type_at(const double lx, const double ly, struct wlr_surface **sur
 	if (tree == NULL)
 		return NULL;
 
+	const output_t *overview_out = output_at(lx, ly);
+	if (overview_out != NULL && overview_is_active_on(overview_out)) {
+		if (wlr_layer_surface_v1_try_from_wlr_surface(*surface) == NULL) {
+			*surface = NULL;
+			return NULL;
+		}
+		const layer_surface_t *layer = tree->node.data;
+		if (layer == NULL || layer->layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
+			*surface = NULL;
+			return NULL;
+		}
+	}
+
 	return tree->node.data;
+}
+
+// true when cursor is over layer surface drawn above overview
+static bool cursor_over_layer_above_overview(const double lx, const double ly) {
+	output_t *out = output_at(lx, ly);
+	if (out == NULL || !overview_is_active_on(out) || overview_has_pointer_grab())
+		return false;
+
+	double sx, sy;
+	struct wlr_surface *surface = NULL;
+	void *type = desktop_type_at(lx, ly, &surface, &sx, &sy);
+	return surface != NULL && type != NULL &&
+		wlr_layer_surface_v1_try_from_wlr_surface(surface) != NULL;
 }
 
 static node_t *find_split_ancestor(node_t *node, const split_type_t split_type) {
@@ -633,9 +654,10 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 		break;
 	}
 
-	// overview takes per output pointer motion
+	// overview takes per output pointer motion, unless a top/overlay layer above it is hovered
 	output_t *overview_out = output_at(server.cursor->x, server.cursor->y);
-	if (overview_out != NULL && overview_is_active_on(overview_out)) {
+	if (overview_out != NULL && overview_is_active_on(overview_out) &&
+			!cursor_over_layer_above_overview(server.cursor->x, server.cursor->y)) {
 		wlr_idle_notifier_v1_notify_activity(server.idle_notifier, server.seat);
 		idle_power_notify_activity();
 		if (server.seat->drag && server.seat->drag->icon && server.seat->drag->icon->data) {
@@ -998,9 +1020,10 @@ void cursor_button(struct wl_listener *listener, void *data) {
 		return;
 	}
 
-	// overview takes per output pointer buttons
+	// overview takes per output pointer buttons, unless a top/overlay layer above it is hovered
 	output_t *overview_out = output_at(server.cursor->x, server.cursor->y);
-	if (overview_out != NULL && overview_is_active_on(overview_out)) {
+	if (overview_out != NULL && overview_is_active_on(overview_out) &&
+			!cursor_over_layer_above_overview(server.cursor->x, server.cursor->y)) {
 		wlr_idle_notifier_v1_notify_activity(server.idle_notifier, server.seat);
 		idle_power_notify_activity();
 		if (event->button == BTN_LEFT)
@@ -1155,9 +1178,10 @@ void cursor_axis(struct wl_listener *listener, void *data) {
 		}
 	}
 
-	// overview scrolls desktops
+	// overview scrolls desktops, unless a top/overlay layer above it is hovered
 	output_t *overview_out = output_at(server.cursor->x, server.cursor->y);
-	if (overview_out != NULL && overview_is_active_on(overview_out)) {
+	if (overview_out != NULL && overview_is_active_on(overview_out) &&
+			!cursor_over_layer_above_overview(server.cursor->x, server.cursor->y)) {
 		overview_pointer_axis(overview_out, event->orientation, event->source, event->delta);
 		wlr_idle_notifier_v1_notify_activity(server.idle_notifier, server.seat);
 		idle_power_notify_activity();

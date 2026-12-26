@@ -1,6 +1,7 @@
 #include "animation.h"
 #include "cairo_buffer.h"
 #include "client.h"
+#include "config.h"
 #include "desktop/snapshot.h"
 #include "input/cursor.h"
 #include "layout/floating.h"
@@ -76,6 +77,8 @@ typedef struct overview_state_t {
 	overview_row_t *rows;
 	size_t row_count;
 	struct wl_event_source *refresh_timer;
+	submap_t *saved_submap;
+	bool submap_entered;
 } overview_state_t;
 
 static overview_state_t overview = {0};
@@ -107,6 +110,28 @@ static void overview_hide_desktops(output_t *output) {
 }
 
 static void overview_drag_preview_destroy(void);
+
+static void overview_overview_submap_enter(void) {
+	submap_t *sm = find_submap_by_name("overview");
+	if (sm == NULL)
+		return;
+	overview.saved_submap = active_submap;
+	overview.submap_entered = true;
+	active_submap = sm;
+	wlr_log(WLR_INFO, "Entered submap: %s", sm->name);
+}
+
+static void overview_overview_submap_leave(void) {
+	if (!overview.submap_entered)
+		return;
+	const submap_t *sm = find_submap_by_name("overview");
+	if (sm != NULL && active_submap == sm) {
+		active_submap = overview.saved_submap;
+		wlr_log(WLR_INFO, "Restored submap after overview");
+	}
+	overview.saved_submap = NULL;
+	overview.submap_entered = false;
+}
 
 static double overview_now_ms(void) {
 	struct timespec ts;
@@ -431,6 +456,7 @@ bool overview_open(void) {
 	wlr_scene_node_set_enabled(&overview.tree->node, true);
 	overview_refresh();
 	overview_hide_desktops(output);
+	overview_overview_submap_enter();
 
 	// keep windows on hidden desktops unsuspended so their thumbnails update
 	workspace_update_visibility(output, output->desk);
@@ -450,6 +476,7 @@ static void overview_stop(const bool restore_visibility) {
 	if (tiling_drag_overview_active())
 		tiling_drag_abort();
 	overview_drag_preview_destroy();
+	overview_overview_submap_leave();
 	output_t *output = overview.output;
 	if (output != NULL)
 		animation_cancel_overview(output);
@@ -676,6 +703,14 @@ void overview_fini(void) {
 
 bool overview_is_open(void) {
 	return overview.open;
+}
+
+bool overview_has_pointer_grab(void) {
+	return overview.open && overview.input.pressed;
+}
+
+struct wlr_scene_tree *overview_get_scene_tree(void) {
+	return overview.tree;
 }
 
 bool overview_is_active_on(const output_t *output) {
