@@ -298,73 +298,6 @@ let
     "workspace_slide"
   ];
 
-  animationEntries = lib.concatMap (
-    t:
-    let
-      base = [
-        "animations"
-        "types"
-        t
-      ];
-      withValue =
-        field: type: description: example: render:
-        mk {
-          key = "animation";
-          path = base ++ [ field ];
-          inherit type description example;
-          argv = render;
-        };
-    in
-    [
-      (withValue "bezier" types.str "Bezier curve used by this animation type. Set to \"\" to fall back to the default curve." "default" (
-        v: [
-          "config"
-          "animation"
-          t
-          "bezier"
-          v
-        ]
-      ))
-      (withValue "spring" types.str "Spring curve used by this animation type; takes priority over the bezier curve. Set to \"\" to clear it." "bouncy" (
-        v: [
-          "config"
-          "animation"
-          t
-          "spring"
-          v
-        ]
-      ))
-      (withValue "duration" positiveInt "Duration of this animation type in milliseconds." 180 (
-        v: [
-          "config"
-          "animation"
-          t
-          "duration"
-          (num v)
-        ]
-      ))
-      (withValue "enabled" types.bool "Whether this animation type is animated." true (
-        v: [
-          "config"
-          "animation"
-          t
-          "enabled"
-          (bool v)
-        ]
-      ))
-    ]
-  ) animationTypes;
-in
-{
-  # `doorsctl config` keys that exist as aliases upstream. They are not exposed
-  # as separate options, so the parity check ignores them.
-  aliases = [
-    "focus_follows_mouse"
-  ];
-
-  inherit animationTypes;
-
-
   # layout-owned options are reached through `doorsctl layout <layout> <name>`
   mkLayoutBool =
     layout: key: path: description: example:
@@ -457,6 +390,72 @@ in
         (formatScrollerSizes v)
       ];
     };
+
+  animationEntries = lib.concatMap (
+    t:
+    let
+      base = [
+        "animations"
+        "types"
+        t
+      ];
+      withValue =
+        field: type: description: example: render:
+        mk {
+          key = "animation";
+          path = base ++ [ field ];
+          inherit type description example;
+          argv = render;
+        };
+    in
+    [
+      (withValue "bezier" types.str "Bezier curve used by this animation type. Set to \"\" to fall back to the default curve." "default" (
+        v: [
+          "config"
+          "animation"
+          t
+          "bezier"
+          v
+        ]
+      ))
+      (withValue "spring" types.str "Spring curve used by this animation type; takes priority over the bezier curve. Set to \"\" to clear it." "bouncy" (
+        v: [
+          "config"
+          "animation"
+          t
+          "spring"
+          v
+        ]
+      ))
+      (withValue "duration" positiveInt "Duration of this animation type in milliseconds." 180 (
+        v: [
+          "config"
+          "animation"
+          t
+          "duration"
+          (num v)
+        ]
+      ))
+      (withValue "enabled" types.bool "Whether this animation type is animated." true (
+        v: [
+          "config"
+          "animation"
+          t
+          "enabled"
+          (bool v)
+        ]
+      ))
+    ]
+  ) animationTypes;
+in
+{
+  # `doorsctl config` keys that exist as aliases upstream. They are not exposed
+  # as separate options, so the parity check ignores them.
+  aliases = [
+    "focus_follows_mouse"
+  ];
+
+  inherit animationTypes;
 
   entries =
     [
