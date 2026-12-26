@@ -1353,8 +1353,10 @@ static void run_tests(void) {
 				CHECK(overview_get_row_count() == row_count);
 
 				// hidden desktops still get frame callbacks while the overview is open
+				// The overview refresh timer runs on real time, so wait in real time.
 				const unsigned frames_before = read_frame_count("root-one");
-				pump_ms(120);
+				for (int i = 0; i < 100 && read_frame_count("root-one") <= frames_before; i++)
+					emulate_real_ms(20);
 				CHECK(read_frame_count("root-one") > frames_before);
 
 				// a client redraw with a new buffer appears in the open overview snapshot

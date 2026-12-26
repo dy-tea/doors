@@ -58,7 +58,8 @@ pkgs.runCommand "doors-emit-smoke" {
 ${doorsrc}
 DOORSRC
 
-  awk '$1 == "doorsctl" && $2 == "config" { print $3 }' config \
+  awk '$1 == "doorsctl" && $2 == "config" { print $3 } \
+    $1 == "doorsctl" && $2 == "layout" { print $4 }' config \
     | sort | uniq -c | awk '{ print $2 " " $1 }' | sort > actual.txt
 
   jq -r 'to_entries[] | "\(.key) \(.value)"' ${expectedJson} | sort > expected.txt
@@ -75,5 +76,5 @@ DOORSRC
   fi
 
   printf 'doors: %s config lines emitted across %s upstream keys\n' \
-    "$(grep -c '^doorsctl config ' config)" "$(wc -l < actual.txt)" > "$out"
+    "$(grep -cE '^doorsctl (config|layout) ' config)" "$(wc -l < actual.txt)" > "$out"
 ''
