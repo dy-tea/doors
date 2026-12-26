@@ -683,7 +683,7 @@ void scroller_remove_tile(desktop_t *d, client_t *client, const output_t *m) {
 			scroller_view_t newv;
 			if (scroller_view_setup(s, &newv)) {
 				const int new_cam = CLAMP(scroller_camera_column(s), 0, s->column_count - 1);
-				s->view_offset = old_view_pos - newv.xs[new_cam];
+				s->view_offset = scroller_view_offset_for_column(s, &newv, old_view_pos, new_cam, new_cam);
 				scroller_view_offset_clamp(&newv, newv.xs[new_cam], &s->view_offset);
 				scroller_view_release(&newv);
 			}
