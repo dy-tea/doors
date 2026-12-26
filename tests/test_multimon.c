@@ -2055,11 +2055,12 @@ static void run_tests(void) {
 		CHECK(ipc_run_line("desktop -l scroller"));
 		CHECK(sd->layout == LAYOUT_SCROLLER);
 
+		// map one at a time so the scroller columns stay in spawn order
 		pid_t client_sa = spawn_client("scroll-a");
-		pid_t client_sb = spawn_client("scroll-b");
-		pid_t client_sc = spawn_client("scroll-c");
 		node_t *n_sa = wait_for_node("scroll-a", 5000);
+		pid_t client_sb = spawn_client("scroll-b");
 		node_t *n_sb = wait_for_node("scroll-b", 5000);
+		pid_t client_sc = spawn_client("scroll-c");
 		node_t *n_sc = wait_for_node("scroll-c", 5000);
 		CHECK(n_sa != NULL && n_sb != NULL && n_sc != NULL);
 		pump_ms(150);
