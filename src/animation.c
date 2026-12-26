@@ -595,6 +595,7 @@ bool animation_fade_in(view_t *view) {
 		if (!entry)
 			return false;
 
+		entry->kind = ANIM_KIND_FADE_IN;
 		entry->node = view->node;
 		entry->scene_tree = view->scene_tree;
 		entry->output = view->node->output;
@@ -1635,9 +1636,15 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 
 			if (is_entry_done(entry)) {
 				surface_set_opacity(&entry->scene_tree->node, entry->node->client->opacity);
-				if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE)
+				if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE) {
 					wlr_log(WLR_DEBUG, "Workspace slide complete node=%u", entry->node->id);
-				finish_workspace_slide(entry);
+					finish_workspace_slide(entry);
+				} else {
+					if (entry->kind == ANIM_KIND_GEOMETRY)
+						wlr_scene_node_set_position(&entry->scene_tree->node, entry->to.x, entry->to.y);
+					wl_list_remove(&entry->link);
+					free(entry);
+				}
 			} else {
 				if (entry->from_opacity != entry->to_opacity) {
 					const float cur_opacity = (float)(entry->from_opacity + (entry->to_opacity -
