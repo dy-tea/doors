@@ -43,6 +43,12 @@ bool overview_get_row_buffer(size_t index, struct wlr_buffer **buffer, int *widt
 // drop hint rectangle in overview-output-local coordinates
 bool overview_get_highlight(struct wlr_box *box);
 
+// true while live window drag is active in overview
+bool overview_is_drag_active(void);
+
+// refresh changed rows after layout animation frame
+void overview_update_animation_rows(output_t *output);
+
 typedef struct overview_hit_t {
 	desktop_t *desktop; // desktop row under the point
 	size_t row;

@@ -15,6 +15,7 @@
 #include "tree.h"
 #include "tree_focus.h"
 #include "types.h"
+#include <math.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -218,6 +219,33 @@ void float_node_sync_decoration(node_t *n) {
 	rect.width = frame.width;
 	rect.height = frame.height;
 	apply_float_rect(n, rect);
+}
+
+void float_node_move_drag(node_t *n, const double x, const double y) {
+	if (n == NULL || n->client == NULL || n->client->state != STATE_FLOATING)
+		return;
+
+	client_t *c = n->client;
+	const int nx = (int)lround(x);
+	const int ny = (int)lround(y);
+	if (c->floating_rectangle.x == nx && c->floating_rectangle.y == ny)
+		return;
+
+	struct wlr_box r = c->floating_rectangle;
+	r.x = nx;
+	r.y = ny;
+	c->floating_rectangle = r;
+	c->arranged_rectangle = r;
+	n->pending.rectangle = r;
+
+	struct wlr_scene_tree *st = client_get_scene_tree(c);
+	if (st != NULL && (st->node.x != nx || st->node.y != ny)) {
+		wlr_scene_node_set_position(&st->node, nx, ny);
+		if (n->output)
+			effects_dirty_rounded(n->output);
+	}
+
+	node_set_dirty(n);
 }
 
 // pushes a new floating geometry

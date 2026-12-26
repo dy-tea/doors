@@ -182,6 +182,11 @@ static bool node_in_interactive_resize(const node_t *node) {
 	return node->client != NULL && IS_TILED(node->client);
 }
 
+static bool node_in_tiling_drag_pickup(const node_t *node) {
+	return node != NULL && server.cursor_mode == CURSOR_TILING_DRAG && server.tiling_drag.node == node &&
+		node->client != NULL && node->client->state == STATE_FLOATING;
+}
+
 static void copy_node_current_state(node_t *node, transaction_inst_t *instruction) {
 	if (!node || !instruction)
 		return;
@@ -249,7 +254,7 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 		return;
 
 	const bool interactive = node_in_interactive_resize(node);
-	const bool overview_instant = node->output != NULL && overview_is_active_on(node->output);
+	const bool drag_move = node_in_tiling_drag_pickup(node);
 	if (interactive)
 		animation_cancel_node(node);
 
@@ -294,13 +299,10 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 
 	const bool tiled_resized = tiled_rect_resized(instruction, rect);
 
-	if (overview_instant && tiled_resized && view->saved_surface_tree)
-		view_set_resize_content(view, false);
-
 	// don't wait for roundtrip with xwayland toplevels
 	if (view_to_xwayland(view)) {
 		const bool content_changed = view_content_size_changed(view, &configure_rect);
-		const bool resize_anim = !interactive && !overview_instant && settings.enable_animations &&
+		const bool resize_anim = !interactive && !drag_move && settings.enable_animations &&
 			!node->client->flags.anim_disabled && tiled_resized && content_changed;
 		if (resize_anim)
 			view_save_buffer(view);
@@ -323,7 +325,7 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 		tiled_resized))
 		effects_dirty_rounded(node->output);
 
-	if (!interactive && !overview_instant && node->client->view && tiled_resized)
+	if (!interactive && !drag_move && node->client->view && tiled_resized)
 		animation_start_resize(node->client->view, instruction->previous_tiled_rectangle, *rect);
 
 	const bool resizing = animation_is_resizing(node);
@@ -338,7 +340,7 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 			node->client->view->wants_fade = false;
 			wlr_scene_node_set_position(&scene_tree->node, rect->x, rect->y);
 			animation_fade_in(node->client->view);
-		} else if (interactive || overview_instant) {
+		} else if (interactive || drag_move) {
 			wlr_scene_node_set_position(&scene_tree->node, rect->x, rect->y);
 		} else if (instruction->previous_tiled_rectangle.width > 0 &&
 				instruction->previous_tiled_rectangle.height > 0) {

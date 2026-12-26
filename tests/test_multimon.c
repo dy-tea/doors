@@ -17,6 +17,7 @@
 #include "tree_focus.h"
 #include "view.h"
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -38,6 +39,7 @@
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_keyboard_group.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/util/edges.h>
 #include <xdg-shell-client-protocol.h>
@@ -46,6 +48,43 @@ static char runtime_dir[256];
 static char socket_name[64];
 
 static void stop_server(void);
+void cursor_motion(struct wl_listener *listener, void *data);
+void cursor_button(struct wl_listener *listener, void *data);
+static struct wlr_pointer fake_pointer;
+
+static void pointer_motion_to(const double lx, const double ly) {
+	const double dx = lx - server.cursor->x;
+	const double dy = ly - server.cursor->y;
+	struct wlr_pointer_motion_event event = {
+		.pointer = &fake_pointer,
+		.time_msec = 1,
+		.delta_x = dx,
+		.delta_y = dy,
+		.unaccel_dx = dx,
+		.unaccel_dy = dy,
+	};
+	cursor_motion(NULL, &event);
+}
+
+static void pointer_release(void) {
+	struct wlr_pointer_button_event event = {
+		.pointer = &fake_pointer,
+		.time_msec = 1,
+		.button = BTN_LEFT,
+		.state = WL_POINTER_BUTTON_STATE_RELEASED,
+	};
+	cursor_button(NULL, &event);
+}
+
+static void pointer_press(void) {
+	struct wlr_pointer_button_event event = {
+		.pointer = &fake_pointer,
+		.time_msec = 1,
+		.button = BTN_LEFT,
+		.state = WL_POINTER_BUTTON_STATE_PRESSED,
+	};
+	cursor_button(NULL, &event);
+}
 
 static bool renderer_available(void) {
 	struct wl_display *display = wl_display_create();
@@ -1557,16 +1596,62 @@ static void run_tests(void) {
 					CHECK(n_one->desktop == rd1);
 
 					CHECK(overview_open());
-					CHECK(overview_pointer_button(root_out, true, press_x, press_y));
-					CHECK(overview_pointer_motion(root_out, rd2_cx, rd2_cy));
+					settings.enable_animations = true;
+					animation_set_type_config("resize", NULL, 800);
+					animation_set_type_config("geometry", NULL, 800);
+					server.cursor->x = root_out->lx + press_x;
+					server.cursor->y = root_out->ly + press_y;
+					pointer_motion_to(server.cursor->x, server.cursor->y);
+					pointer_press();
+					pointer_motion_to(root_out->lx + rd2_cx, root_out->ly + rd2_cy);
 					struct wlr_box hint = {0};
 					CHECK(overview_get_highlight(&hint));
 					CHECK(hint.x == rd2_box.x && hint.y == rd2_box.y);
 					CHECK(hint.width == rd2_box.width && hint.height == rd2_box.height);
-					CHECK(overview_pointer_button(root_out, false, rd2_cx, rd2_cy));
+					// the dragged window is floating and its full-size view is hidden
+					// behind the scaled overview drag preview
+					CHECK(n_one->client->state == STATE_FLOATING);
+					CHECK(server.cursor_mode == CURSOR_TILING_DRAG);
+					CHECK(overview_is_drag_active());
+					CHECK(!n_one->client->view->scene_tree->node.enabled);
+					// the refresh timer must not re-render every row while dragging;
+					// only the source row updates after its layout settles
+					struct wlr_buffer *row_buf = NULL;
+					struct wlr_buffer *other_buf = NULL;
+					int row_w = 0, row_h = 0;
+					CHECK(overview_get_row_buffer(0, &row_buf, &row_w, &row_h));
+					CHECK(row_buf != NULL);
+					CHECK(overview_get_row_buffer(1, &other_buf, &row_w, &row_h));
+					CHECK(other_buf != NULL);
+					struct wlr_buffer *row_buf_mid = row_buf;
+					for (int i = 0; i < 40 && row_buf_mid == row_buf; i++) {
+						emulate_real_ms(20);
+						CHECK(overview_get_row_buffer(0, &row_buf_mid, &row_w, &row_h));
+					}
+					CHECK(row_buf_mid != NULL && row_buf_mid != row_buf);
+					CHECK(animation_is_resizing(n_fill));
+					CHECK(overview_is_drag_active());
+					struct wlr_buffer *row_buf_after = row_buf_mid;
+					for (int i = 0; i < 40 && row_buf_after == row_buf_mid; i++) {
+						emulate_real_ms(20);
+						CHECK(overview_get_row_buffer(0, &row_buf_after, &row_w, &row_h));
+					}
+					struct wlr_buffer *other_buf_after = NULL;
+					CHECK(row_buf_after != NULL && row_buf_after != row_buf_mid);
+					CHECK(animation_is_resizing(n_fill));
+					CHECK(overview_get_row_buffer(1, &other_buf_after, &row_w, &row_h));
+					CHECK(other_buf_after == other_buf);
+					CHECK(overview_is_drag_active());
+					pointer_release();
+					settings.enable_animations = false;
+					animation_set_type_config("resize", NULL, 180);
+					animation_set_type_config("geometry", NULL, 180);
 					CHECK(!overview_get_highlight(NULL));
+					CHECK(!overview_is_drag_active());
 					CHECK(overview_is_open());
 					CHECK(root_out->desk == rd1);
+					CHECK(n_one->client->state == STATE_TILED);
+					CHECK(n_one->client->view->scene_tree->node.parent == rd2->scene.tile);
 					CHECK(n_one->desktop == rd2);
 					CHECK(rd2->root == n_one);
 					CHECK(n_fill->desktop == rd1);
@@ -1574,8 +1659,159 @@ static void run_tests(void) {
 					const struct wlr_box fill_rect = node_current_rect(n_fill);
 					CHECK(fill_rect.x == one_rect.x && fill_rect.y == one_rect.y);
 					CHECK(fill_rect.width == one_rect.width && fill_rect.height == one_rect.height);
+
+					// edge drag in the overview follows the vertical workspace direction
+					settings.enable_animations = false;
+					settings.workspace_anim_direction = WORKSPACE_ANIM_VERTICAL;
+					const struct wlr_box t_rect = node_current_rect(n_fill);
+					const double t_x = rd1_box.x + ((double)t_rect.x + t_rect.width / 2.0 - root_out->lx) *
+						rd1_box.width / root_out->width;
+					const double t_y = rd1_box.y + ((double)t_rect.y + t_rect.height / 2.0 - root_out->ly) *
+						rd1_box.height / root_out->height;
+					CHECK(overview_pointer_button(root_out, true, t_x, t_y));
+					CHECK(overview_pointer_motion(root_out, root_out->width / 2.0, root_out->height - 2.0));
+					CHECK(overview_is_drag_active());
+					emulate_real_ms(400);
+					CHECK(root_out->desk == rd2);
+					CHECK(overview_is_open());
+					CHECK(overview_pointer_button(root_out, false, root_out->width / 2.0, root_out->height - 2.0));
+					CHECK(n_fill->desktop == rd2);
+					CHECK(n_fill->client->state == STATE_TILED);
+					workspace_switch_to_desktop(rd1->name);
+					pump_ms(50);
+					overview_update_output(root_out);
 				}
 				stop_client(client_fill);
+				pump_ms(100);
+
+				// floating windows move between overview rows and keep their desktop position
+				pid_t client_float = spawn_client("root-float");
+				node_t *n_float = wait_for_node("root-float", 5000);
+				CHECK(n_float != NULL);
+				pump_ms(150);
+				if (n_float != NULL && n_float->client != NULL && n_float->client->view != NULL) {
+					float_node(root_out, rd1, n_float, NULL);
+					pump_ms(100);
+					CHECK(n_float->client->state == STATE_FLOATING);
+					const struct wlr_box float_rect = node_current_rect(n_float);
+					CHECK(overview_open());
+					struct wlr_box f_rd1 = {0}, f_rd3 = {0};
+					for (size_t i = 0; i < overview_get_row_count(); i++) {
+						desktop_t *row_desk = NULL;
+						struct wlr_box row_box = {0};
+						CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+						if (row_desk == rd1)
+							f_rd1 = row_box;
+						if (row_desk == rd3)
+							f_rd3 = row_box;
+					}
+					const double f_src_x = f_rd1.x + ((double)float_rect.x + float_rect.width / 2.0 - root_out->lx)
+						* f_rd1.width / root_out->width;
+					const double f_src_y = f_rd1.y + ((double)float_rect.y + float_rect.height / 2.0 -
+						root_out->ly) * f_rd1.height / root_out->height;
+					const double f_dst_x = f_rd3.x + f_rd3.width / 2.0;
+					const double f_dst_y = f_rd3.y + f_rd3.height / 2.0;
+					CHECK(overview_pointer_button(root_out, true, f_src_x, f_src_y));
+					CHECK(overview_pointer_motion(root_out, f_dst_x, f_dst_y));
+					CHECK(overview_is_drag_active());
+					CHECK(server.cursor_mode == CURSOR_TILING_DRAG);
+					CHECK(!n_float->client->view->scene_tree->node.enabled);
+					const struct wlr_box live_rect = node_current_rect(n_float);
+					CHECK(live_rect.x == root_out->lx + f_dst_x - float_rect.width / 2.0 ||
+						live_rect.x != float_rect.x || live_rect.y != float_rect.y);
+					struct wlr_box float_hint = {0};
+					CHECK(overview_get_highlight(&float_hint));
+					CHECK(float_hint.x == f_rd3.x && float_hint.y == f_rd3.y);
+					CHECK(float_hint.width == f_rd3.width && float_hint.height == f_rd3.height);
+					CHECK(n_float->desktop == rd1);
+					CHECK(overview_pointer_button(root_out, false, f_dst_x, f_dst_y));
+					CHECK(!overview_is_drag_active());
+					CHECK(n_float->desktop == rd3);
+					CHECK(n_float->client->state == STATE_FLOATING);
+					const struct wlr_box moved_rect = node_current_rect(n_float);
+					CHECK(moved_rect.x == float_rect.x && moved_rect.y == float_rect.y);
+					CHECK(moved_rect.width == float_rect.width && moved_rect.height == float_rect.height);
+					CHECK(n_float->client->view->scene_tree->node.parent == rd3->scene.floating);
+					// move it back to rd1 and keep position again
+					const double f_back_press_x = f_rd3.x + (f_src_x - f_rd1.x);
+					const double f_back_press_y = f_rd3.y + (f_src_y - f_rd1.y);
+					CHECK(overview_pointer_button(root_out, true, f_back_press_x, f_back_press_y));
+					CHECK(overview_pointer_motion(root_out, f_src_x, f_src_y));
+					CHECK(overview_pointer_button(root_out, false, f_src_x, f_src_y));
+					CHECK(n_float->desktop == rd1);
+					CHECK(n_float->client->state == STATE_FLOATING);
+					const struct wlr_box back_rect = node_current_rect(n_float);
+					CHECK(back_rect.x == float_rect.x && back_rect.y == float_rect.y);
+					CHECK(back_rect.width == float_rect.width && back_rect.height == float_rect.height);
+
+					// edge drag in the overview for floating windows ignores the wrong axis
+					settings.workspace_anim_direction = WORKSPACE_ANIM_VERTICAL;
+					pump_ms(50);
+					struct wlr_box row1 = {0}, row2 = {0};
+					for (size_t i = 0; i < overview_get_row_count(); i++) {
+						desktop_t *row_desk = NULL;
+						struct wlr_box row_box = {0};
+						CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+						if (row_desk == rd1)
+							row1 = row_box;
+						else if (row_desk == rd2)
+							row2 = row_box;
+					}
+					double fx = row1.x + ((double)float_rect.x + float_rect.width / 2.0 - root_out->lx) *
+						row1.width / root_out->width;
+					double fy = row1.y + ((double)float_rect.y + float_rect.height / 2.0 - root_out->ly) *
+						row1.height / root_out->height;
+					CHECK(overview_pointer_button(root_out, true, fx, fy));
+					CHECK(overview_pointer_motion(root_out, root_out->width - 2.0, row1.y + row1.height / 2.0));
+					emulate_real_ms(400);
+					CHECK(root_out->desk == rd1);
+					CHECK(overview_pointer_button(root_out, false, root_out->width - 2.0,
+						row1.y + row1.height / 2.0));
+					CHECK(n_float->desktop == rd1);
+					CHECK(n_float->client->state == STATE_FLOATING);
+
+					// vertical edge dwell moves the floating window to the next desktop
+					CHECK(overview_pointer_button(root_out, true, fx, fy));
+					CHECK(overview_pointer_motion(root_out, root_out->width / 2.0, root_out->height - 2.0));
+					emulate_real_ms(400);
+					CHECK(root_out->desk == rd2);
+					CHECK(overview_pointer_button(root_out, false, root_out->width / 2.0, root_out->height - 2.0));
+					CHECK(n_float->desktop == rd2);
+					CHECK(n_float->client->state == STATE_FLOATING);
+					const struct wlr_box edge_rect = node_current_rect(n_float);
+					CHECK(edge_rect.x == float_rect.x && edge_rect.y == float_rect.y);
+
+					// horizontal workspace direction switches on the left/right edge
+					settings.workspace_anim_direction = WORKSPACE_ANIM_HORIZONTAL;
+					pump_ms(300);
+					row2 = (struct wlr_box){0};
+					for (size_t i = 0; i < overview_get_row_count(); i++) {
+						desktop_t *row_desk = NULL;
+						struct wlr_box row_box = {0};
+						CHECK(overview_get_row(i, &row_desk, &row_box, NULL));
+						if (row_desk == rd2)
+							row2 = row_box;
+					}
+					server.cursor->x = root_out->lx + row2.x + row2.width / 2.0;
+					server.cursor->y = root_out->ly + row2.y + row2.height / 2.0;
+					fx = row2.x + ((double)float_rect.x + float_rect.width / 2.0 - root_out->lx) * row2.width /
+						root_out->width;
+					fy = row2.y + ((double)float_rect.y + float_rect.height / 2.0 - root_out->ly) * row2.height /
+						root_out->height;
+					CHECK(overview_pointer_button(root_out, true, fx, fy));
+					CHECK(overview_pointer_motion(root_out, root_out->width - 2.0, row2.y + row2.height / 2.0));
+					emulate_real_ms(400);
+					CHECK(root_out->desk == rd3);
+					CHECK(overview_pointer_button(root_out, false, root_out->width - 2.0,
+						row2.y + row2.height / 2.0));
+					CHECK(n_float->desktop == rd3);
+					CHECK(n_float->client->state == STATE_FLOATING);
+					settings.workspace_anim_direction = WORKSPACE_ANIM_VERTICAL;
+					workspace_switch_to_desktop(rd1->name);
+					pump_ms(50);
+					overview_update_output(root_out);
+				}
+				stop_client(client_float);
 				pump_ms(100);
 
 				// wheel scroll changes the active desktop and keeps the overview open
@@ -1638,7 +1874,7 @@ static void run_tests(void) {
 				workspace_switch_to_desktop(rd1->name);
 				pump_ms(100);
 
-				// dropping on a window in another desktop swaps the two windows
+				// dropping on a window in another desktop splits that window
 				workspace_switch_to_desktop(rd3->name);
 				pump_ms(100);
 				pid_t client_swap = spawn_client("root-swap");
@@ -1675,16 +1911,26 @@ static void run_tests(void) {
 					CHECK(overview_pointer_motion(root_out, dst_x, dst_y));
 					struct wlr_box row_hint = {0};
 					CHECK(overview_get_highlight(&row_hint));
-					CHECK(row_hint.x == rd3_row_box.x && row_hint.y == rd3_row_box.y);
-					CHECK(row_hint.width == rd3_row_box.width && row_hint.height == rd3_row_box.height);
+					const enum wlr_edges split = tiling_drag_drop_edge(n_swap, swap_box.x + swap_box.width / 2.0,
+						swap_box.y + swap_box.height / 2.0);
+					const struct wlr_box split_rect = tiling_drag_split_rect(n_swap, split);
+					const int hint_x = rd3_row_box.x + (int)lround((double)(split_rect.x - root_out->lx) *
+						rd3_row_box.width / root_out->width);
+					const int hint_y = rd3_row_box.y + (int)lround((double)(split_rect.y - root_out->ly) *
+						rd3_row_box.height / root_out->height);
+					const int hint_w = (int)lround((double)split_rect.width * rd3_row_box.width / root_out->width);
+					const int hint_h = (int)lround((double)split_rect.height * rd3_row_box.height /
+						root_out->height);
+					CHECK(row_hint.x == hint_x && row_hint.y == hint_y);
+					CHECK(row_hint.width == hint_w && row_hint.height == hint_h);
 					CHECK(overview_pointer_button(root_out, false, dst_x, dst_y));
 					CHECK(!overview_get_highlight(NULL));
-					// swap_nodes swaps the clients of the two leaves; the leaves stay on their desktops
-					CHECK(n_one->desktop == rd2);
+					// a normal split move keeps both windows on the target desktop
+					CHECK(n_one->desktop == rd3);
 					CHECK(n_swap->desktop == rd3);
-					CHECK(n_one->client != NULL && streq(n_one->client->app_id, "root-swap"));
-					CHECK(n_swap->client != NULL && streq(n_swap->client->app_id, "root-one"));
-					CHECK(n_one->client->view->scene_tree->node.parent == rd2->scene.tile);
+					CHECK(n_one->client != NULL && streq(n_one->client->app_id, "root-one"));
+					CHECK(n_swap->client != NULL && streq(n_swap->client->app_id, "root-swap"));
+					CHECK(n_one->client->view->scene_tree->node.parent == rd3->scene.tile);
 					CHECK(n_swap->client->view->scene_tree->node.parent == rd3->scene.tile);
 					CHECK(overview_is_open());
 					CHECK(overview_close());
@@ -1723,6 +1969,222 @@ static void run_tests(void) {
 			stop_client(client_one);
 			pump_ms(100);
 		}
+	}
+
+	// snapshot capture pool supports more live snapshots than one swapchain provides
+	output_t *pool_out = add_output(1280, 720);
+	CHECK(pool_out != NULL);
+	if (pool_out != NULL && pool_out->desk != NULL) {
+		settings.enable_animations = false;
+		output_set_focused(pool_out);
+		char pool_cmd[256];
+		snprintf(pool_cmd, sizeof(pool_cmd), "output %s add-desktops p2 p3 p4 p5 p6 p7 p8 p9",
+			pool_out->name);
+		CHECK(ipc_run_line(pool_cmd));
+		CHECK(wl_list_length(&pool_out->desk_list) == 9);
+
+		desktop_snapshot_t snaps[9] = {0};
+		desktop_t *pd;
+		int idx = 0;
+		wl_list_for_each(pd, &pool_out->desk_list, link) {
+			if (idx < 9)
+				CHECK(desktop_snapshot_capture(pool_out, pd, &snaps[idx]));
+			idx++;
+		}
+		CHECK(idx == 9);
+		for (int i = 0; i < 9; i++) {
+			CHECK(snaps[i].buffer != NULL);
+			CHECK(snaps[i].width == pool_out->width && snaps[i].height == pool_out->height);
+			desktop_snapshot_destroy(&snaps[i]);
+		}
+
+		// returned capture outputs are reused for later captures
+		wl_list_for_each(pd, &pool_out->desk_list, link) {
+			desktop_snapshot_t snap = {0};
+			CHECK(desktop_snapshot_capture(pool_out, pd, &snap));
+			CHECK(snap.buffer != NULL);
+			desktop_snapshot_destroy(&snap);
+		}
+
+		// the overview holds one snapshot per row and refreshes them over time
+		CHECK(overview_open());
+		CHECK(overview_get_row_count() == 9);
+		for (size_t i = 0; i < overview_get_row_count(); i++) {
+			struct wlr_buffer *buf = NULL;
+			int bw = 0, bh = 0;
+			CHECK(overview_get_row_buffer(i, &buf, &bw, &bh));
+			CHECK(buf != NULL);
+		}
+		emulate_real_ms(250);
+		for (size_t i = 0; i < overview_get_row_count(); i++) {
+			struct wlr_buffer *buf = NULL;
+			int bw = 0, bh = 0;
+			CHECK(overview_get_row_buffer(i, &buf, &bw, &bh));
+			CHECK(buf != NULL);
+		}
+		CHECK(overview_close());
+		CHECK(!overview_is_open());
+	}
+
+	// scroller keeps remaining columns in place when a column before the camera is removed
+	output_t *scroll_out = add_output(1280, 720);
+	CHECK(scroll_out != NULL);
+	if (scroll_out != NULL && scroll_out->desk != NULL) {
+		settings.enable_animations = false;
+		output_set_focused(scroll_out);
+		desktop_t *sd = scroll_out->desk;
+		workspace_switch_to_desktop(sd->name);
+		CHECK(ipc_run_line("layout scroller default_column_width 0.33"));
+		CHECK(ipc_run_line("desktop -l scroller"));
+		CHECK(sd->layout == LAYOUT_SCROLLER);
+
+		pid_t client_sa = spawn_client("scroll-a");
+		pid_t client_sb = spawn_client("scroll-b");
+		pid_t client_sc = spawn_client("scroll-c");
+		node_t *n_sa = wait_for_node("scroll-a", 5000);
+		node_t *n_sb = wait_for_node("scroll-b", 5000);
+		node_t *n_sc = wait_for_node("scroll-c", 5000);
+		CHECK(n_sa != NULL && n_sb != NULL && n_sc != NULL);
+		pump_ms(150);
+		if (n_sa != NULL && n_sb != NULL && n_sc != NULL && n_sa->client != NULL && n_sb->client != NULL &&
+				n_sc->client != NULL && n_sa->client->view != NULL && n_sb->client->view != NULL &&
+				n_sc->client->view != NULL) {
+			focus_node(scroll_out, sd, n_sc);
+			pump_ms(100);
+			float_node(scroll_out, sd, n_sb, NULL);
+			pump_ms(100);
+			CHECK(n_sb->client->state == STATE_FLOATING);
+			const struct wlr_box ra = node_current_rect(n_sa);
+			const struct wlr_box rc = node_current_rect(n_sc);
+			CHECK(ra.x - scroll_out->lx < 40);
+			CHECK(rc.x >= ra.x + ra.width);
+			CHECK(rc.x - (ra.x + ra.width) < 40);
+		}
+		stop_client(client_sa);
+		stop_client(client_sb);
+		stop_client(client_sc);
+		pump_ms(100);
+	}
+
+	// realistic pointer events drive edge workspace switching and resize animations
+	output_t *edge_out = add_output(1280, 720);
+	CHECK(edge_out != NULL);
+	if (edge_out != NULL && edge_out->desk != NULL) {
+		settings.enable_animations = false;
+		output_set_focused(edge_out);
+		char edge_cmd[256];
+		snprintf(edge_cmd, sizeof(edge_cmd), "output %s add-desktops edge2 edge3", edge_out->name);
+		CHECK(ipc_run_line(edge_cmd));
+		desktop_t *e1 = edge_out->desk;
+		desktop_t *e2 = find_desktop_by_name_in_monitor(edge_out, "edge2");
+		desktop_t *e3 = find_desktop_by_name_in_monitor(edge_out, "edge3");
+		CHECK(e2 != NULL && e3 != NULL);
+		workspace_switch_to_desktop(e1->name);
+		pump_ms(50);
+
+		pid_t client_edge = spawn_client("edge-move");
+		node_t *n_edge = wait_for_node("edge-move", 5000);
+		CHECK(n_edge != NULL);
+		pump_ms(150);
+		if (n_edge != NULL && n_edge->client != NULL && n_edge->client->view != NULL) {
+			for (int i = 0; i < 100 && n_edge->rectangle.width == 0; i++)
+				pump_ms(10);
+			CHECK(n_edge->desktop == e1);
+			CHECK(n_edge->client->state == STATE_TILED);
+
+			const struct wlr_box start = node_current_rect(n_edge);
+			double cx = start.x + start.width / 2.0;
+			double cy = start.y + start.height / 2.0;
+			// relative pointer devices can overshoot the layout edge
+			double edge_x = edge_out->lx + edge_out->width + 120.0;
+			double edge_y = edge_out->ly + edge_out->height / 2.0;
+
+			// normal drags do not switch desktops at output edges; edge switching is overview-only
+			server.cursor->x = cx;
+			server.cursor->y = cy;
+			tiling_drag_begin(n_edge);
+			pointer_motion_to(cx + 10.0, cy + 10.0);
+			CHECK(server.tiling_drag.threshold_reached);
+			CHECK(server.tiling_drag.picked);
+			CHECK(n_edge->client->state == STATE_FLOATING);
+			// an active pointer constraint must not block tiled drag motion
+			struct wlr_pointer_constraint_v1 fake_constraint = {0};
+			fake_constraint.type = WLR_POINTER_CONSTRAINT_V1_LOCKED;
+			fake_constraint.surface = server.seat->pointer_state.focused_surface;
+			server.active_pointer_constraint = &fake_constraint;
+			desktop_t *before_edge = edge_out->desk;
+			settings.workspace_anim_direction = WORKSPACE_ANIM_VERTICAL;
+			pointer_motion_to((double)edge_out->lx + edge_out->width / 2.0, edge_y);
+			server.active_pointer_constraint = NULL;
+			emulate_real_ms(400);
+			CHECK(edge_out->desk == before_edge);
+			CHECK(n_edge->desktop == before_edge);
+			settings.workspace_anim_direction = WORKSPACE_ANIM_HORIZONTAL;
+			pointer_motion_to(edge_x, edge_y);
+			emulate_real_ms(400);
+			CHECK(edge_out->desk == before_edge);
+			CHECK(n_edge->desktop == before_edge);
+			settings.workspace_anim_direction = WORKSPACE_ANIM_VERTICAL;
+			pointer_release();
+			CHECK(server.cursor_mode == CURSOR_PASSTHROUGH);
+			CHECK(n_edge->client->state == STATE_TILED);
+			CHECK(n_edge->desktop == before_edge);
+			emulate_real_ms(400);
+
+			// resize animation stays active through pickup and drop, then settles
+			settings.enable_animations = true;
+			const struct wlr_box resize_start = node_current_rect(n_edge);
+			cx = resize_start.x + resize_start.width / 2.0;
+			cy = resize_start.y + resize_start.height / 2.0;
+			server.cursor->x = cx;
+			server.cursor->y = cy;
+			tiling_drag_begin(n_edge);
+			pointer_motion_to(cx + 10.0, cy + 10.0);
+			CHECK(server.tiling_drag.picked);
+			emulate_real_ms(30);
+			// dragging follows the pointer at once without a pickup animation
+			CHECK(!animation_is_resizing(n_edge));
+			pointer_motion_to(cx + 40.0, cy + 30.0);
+			emulate_real_ms(30);
+			CHECK(!animation_is_resizing(n_edge));
+			pointer_release();
+			CHECK(server.cursor_mode == CURSOR_PASSTHROUGH);
+			CHECK(n_edge->client->state == STATE_TILED);
+			emulate_real_ms(30);
+			// the drop still animates from the floating rectangle
+			CHECK(animation_is_resizing(n_edge));
+			emulate_real_ms(550);
+			CHECK(!animation_is_resizing(n_edge));
+
+			// a normal floating move does not switch desktop at the edge either
+			settings.enable_animations = false;
+			settings.workspace_anim_direction = WORKSPACE_ANIM_HORIZONTAL;
+			float_node(edge_out, n_edge->desktop, n_edge, NULL);
+			pump_ms(100);
+			CHECK(n_edge->client->state == STATE_FLOATING);
+			const struct wlr_box move_start = node_current_rect(n_edge);
+			double mx = move_start.x + move_start.width / 2.0;
+			double my = move_start.y + move_start.height / 2.0;
+			server.cursor->x = mx;
+			server.cursor->y = my;
+			view_begin_interactive(n_edge->client->view, CURSOR_MOVE, 0);
+			CHECK(server.cursor_mode == CURSOR_MOVE);
+			desktop_t *before_move_edge = edge_out->desk;
+			pointer_motion_to(mx + 10.0, my + 10.0);
+			pointer_motion_to(edge_x, edge_y);
+			emulate_real_ms(400);
+			CHECK(edge_out->desk == before_move_edge);
+			CHECK(n_edge->desktop == before_move_edge);
+			CHECK(server.cursor_mode == CURSOR_MOVE);
+			pointer_release();
+			CHECK(server.cursor_mode == CURSOR_PASSTHROUGH);
+			CHECK(n_edge->client->state == STATE_FLOATING);
+			CHECK(n_edge->desktop == before_move_edge);
+			settings.workspace_anim_direction = WORKSPACE_ANIM_VERTICAL;
+			settings.enable_animations = false;
+		}
+		stop_client(client_edge);
+		pump_ms(100);
 	}
 
 	stop_client(client_c);

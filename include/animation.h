@@ -52,6 +52,7 @@ bool animation_start_overlay_slide(output_t *output, node_t *node, struct wlr_sc
 	struct wlr_box from, struct wlr_box to, bool slide_out);
 
 bool animation_start_resize(view_t *view, struct wlr_box from, struct wlr_box to);
+bool animation_any_active(void);
 
 bool animation_fade_in(view_t *view);
 bool animation_fade_in_layer(layer_surface_t *layer);
@@ -73,4 +74,5 @@ void animation_update_slide_blur(output_t *output);
 
 bool animation_is_resizing(node_t *node);
 bool animation_get_geometry_progress(view_t *view, struct wlr_box *out);
+bool animation_get_opacity_progress(view_t *view, float *out);
 bool animation_get_resize_border(view_t *view, struct wlr_box *offset, struct wlr_box *size);

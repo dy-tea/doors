@@ -402,7 +402,7 @@ Sets the fraction of the container size changed by one keyboard resize step
 C<doorsctl config tiling_drag_edge_threshold [I<fraction>]>
 
 Sets the fraction of a window's smallest dimension that counts as its edge
-when choosing a tiling drag drop target (0.0-0.5). Defaults to C<0.3>.
+when choosing an overview drop target (0.0-0.5). Defaults to C<0.3>.
 
 =item I<enable_animations>
 

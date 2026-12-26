@@ -31,6 +31,8 @@ typedef struct scroller_state_t {
 	scroller_column_t *columns;
 	int column_count, capacity, active_column_idx;
 	double view_offset;
+	double applied_view_pos;
+	bool applied_view_valid;
 	struct wlr_box working_area;
 	double gap;
 	bool activate_prev_column_on_removal;
@@ -634,6 +636,10 @@ void scroller_remove_tile(desktop_t *d, client_t *client, const output_t *m) {
 	if (!find_tile(s, client, &col_idx, &tile_idx))
 		return;
 
+	// keep last arranged view position
+	const bool have_old_view = s->applied_view_valid;
+	const double old_view_pos = s->applied_view_pos;
+
 	scroller_column_t *col = &s->columns[col_idx];
 
 	// shift tiles left
@@ -655,6 +661,7 @@ void scroller_remove_tile(desktop_t *d, client_t *client, const output_t *m) {
 		if (s->column_count == 0) {
 			s->active_column_idx = 0;
 			s->activate_prev_column_on_removal = false;
+			s->applied_view_valid = false;
 			return;
 		}
 		if (col_idx == s->active_column_idx) {
@@ -670,6 +677,16 @@ void scroller_remove_tile(desktop_t *d, client_t *client, const output_t *m) {
 			s->activate_prev_column_on_removal = false;
 		} else if (col_idx < s->active_column_idx) {
 			s->active_column_idx--;
+		}
+
+		if (have_old_view && s->column_count > 0) {
+			scroller_view_t newv;
+			if (scroller_view_setup(s, &newv)) {
+				const int new_cam = CLAMP(scroller_camera_column(s), 0, s->column_count - 1);
+				s->view_offset = old_view_pos - newv.xs[new_cam];
+				scroller_view_offset_clamp(&newv, newv.xs[new_cam], &s->view_offset);
+				scroller_view_release(&newv);
+			}
 		}
 	} else {
 		if (tile_idx < col->active_tile_idx)
@@ -955,6 +972,8 @@ void scroller_arrange(struct output_t *m, desktop_t *d, struct wlr_box available
 	// view position (camera in world space)
 	const int camera_col = CLAMP(scroller_camera_column(s), 0, s->column_count - 1);
 	const double view_pos = col_xs[camera_col] + s->view_offset;
+	s->applied_view_pos = view_pos;
+	s->applied_view_valid = true;
 
 	int maximized_col = -1, maximized_tile = -1;
 	scroller_find_maximized(s, camera_col, &maximized_col, &maximized_tile);

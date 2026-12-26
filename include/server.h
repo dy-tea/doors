@@ -227,11 +227,16 @@ typedef struct server_t {
 	struct {
 		node_t *node;
 		double grab_x, grab_y;
+		double offset_x, offset_y;
+		desktop_t *pick_desktop;
 		node_t *target_node;
 		desktop_t *target_desktop;
 		enum wlr_edges target_edge;
 		struct wlr_scene_rect *indicator;
 		bool threshold_reached;
+		bool picked;
+		bool keep_floating;
+		struct wlr_box start_rect;
 	} tiling_drag;
 
 	output_t *focused_output;

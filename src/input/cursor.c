@@ -589,7 +589,9 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 			time * 1000, dx, dy, dx_unaccel, dy_unaccel);
 
 		const struct wlr_pointer_constraint_v1 *pc = server.active_pointer_constraint;
-		if (pc != NULL && server.cursor_mode != CURSOR_RESIZE && server.cursor_mode != CURSOR_MOVE) {
+		// interactive moves and tiled drags ignore pointer constraints
+		if (pc != NULL && server.cursor_mode != CURSOR_RESIZE && server.cursor_mode != CURSOR_MOVE &&
+				server.cursor_mode != CURSOR_TILING_DRAG) {
 			if (pc->surface != server.seat->pointer_state.focused_surface) {
 				pointer_constrain(NULL);
 			} else if (pc->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
@@ -623,6 +625,8 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 		process_cursor_resize();
 		return;
 	case CURSOR_TILING_DRAG:
+		if (overview_is_drag_active())
+			break;
 		tiling_drag_motion();
 		return;
 	default:
@@ -768,9 +772,13 @@ void cursor_view_unmapped(view_t *view) {
 
 void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges) {
 	// overview blocks window move and resize
-	if (view != NULL && view->node != NULL && overview_is_active_on(view->node->output))
+	if (view != NULL && view->node != NULL && overview_is_active_on(view->node->output)) {
+		wlr_log(WLR_DEBUG, "drag: view_begin_interactive blocked by overview mode=%d", mode);
 		return;
+	}
 
+	wlr_log(WLR_DEBUG, "drag: view_begin_interactive mode=%d edges=%u cursor=(%.1f,%.1f)", mode, edges,
+		server.cursor->x, server.cursor->y);
 	server.grabbed_view = view;
 	server.cursor_mode = mode;
 	view_drag_resize_cancel(view);
@@ -909,8 +917,11 @@ static view_t *view_under_cursor(void) {
 
 bool cursor_interactive_move(void) {
 	view_t *view = view_under_cursor();
-	if (view == NULL)
+	if (view == NULL) {
+		wlr_log(WLR_DEBUG, "drag: interactive move rejected no view cursor=(%.1f,%.1f)", server.cursor->x,
+			server.cursor->y);
 		return false;
+	}
 
 	if (view->node->client->state == STATE_FLOATING)
 		view_begin_interactive(view, CURSOR_MOVE, 0);
@@ -953,8 +964,11 @@ bool cursor_interactive_resize(void) {
 
 bool cursor_tiling_drag(void) {
 	view_t *view = view_under_cursor();
-	if (view == NULL || !IS_TILED(view->node->client))
+	if (view == NULL || !IS_TILED(view->node->client)) {
+		wlr_log(WLR_DEBUG, "drag: tiling trigger rejected view=%p tiled=%d cursor=(%.1f,%.1f)",
+			(void *)view, view != NULL && IS_TILED(view->node->client), server.cursor->x, server.cursor->y);
 		return false;
+	}
 
 	tiling_drag_begin(view->node);
 	return true;

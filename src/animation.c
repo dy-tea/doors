@@ -980,6 +980,10 @@ static bool anim_entry_box(const animation_entry_t *entry, struct wlr_box *out) 
 	return true;
 }
 
+bool animation_any_active(void) {
+	return !wl_list_empty(&animations);
+}
+
 bool animation_start_resize(view_t *view, struct wlr_box from, struct wlr_box to) {
 	if (!view || !view->scene_tree || !view->content_tree || !view->node ||
 		!settings.enable_animations)
@@ -1312,6 +1316,21 @@ bool animation_get_geometry_progress(view_t *view, struct wlr_box *out) {
 		return true;
 	}
 
+	return false;
+}
+
+bool animation_get_opacity_progress(view_t *view, float *out) {
+	if (!view || !view->node)
+		return false;
+
+	animation_entry_t *entry;
+	wl_list_for_each(entry, &animations, link) {
+		if (entry->node != view->node || entry->from_opacity == entry->to_opacity)
+			continue;
+		if (out)
+			*out = (float)(entry->from_opacity + (entry->to_opacity - entry->from_opacity) * entry->eased);
+		return true;
+	}
 	return false;
 }
 

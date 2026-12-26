@@ -1,4 +1,6 @@
 #include "animation.h"
+#include "cairo_buffer.h"
+#include "client.h"
 #include "desktop/snapshot.h"
 #include "input/cursor.h"
 #include "layout/floating.h"
@@ -12,12 +14,15 @@
 #include "tree.h"
 #include "types.h"
 #include "view.h"
+#include <drm_fourcc.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <wayland-server-core.h>
+#include <wlr/render/wlr_texture.h>
+#include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/util/log.h>
@@ -31,14 +36,19 @@ typedef struct overview_row_t {
 	desktop_snapshot_t snapshot;
 	struct wlr_scene_buffer *node;
 	struct wlr_box box; // local to overview output
+	uint64_t layout_sig;
+	bool layout_sig_valid;
 } overview_row_t;
 
 typedef struct overview_input_t {
 	bool pressed;
 	bool dragging;
-	node_t *node; // window under the press point, tiled windows only
+	bool floating;
+	node_t *node; // window under press point
 	desktop_t *press_desktop;
+	desktop_t *press_active_desktop;
 	double press_x, press_y; // output-local coordinates
+	double press_desktop_x, press_desktop_y; // desktop-local coordinates
 } overview_input_t;
 
 typedef struct overview_state_t {
@@ -61,6 +71,8 @@ typedef struct overview_state_t {
 	struct wlr_scene_tree *rows_tree;
 	struct wlr_scene_rect *highlight;
 	struct wlr_box highlight_box;
+	struct wlr_scene_buffer *drag_preview;
+	struct wlr_fbox drag_preview_box;
 	overview_row_t *rows;
 	size_t row_count;
 	struct wl_event_source *refresh_timer;
@@ -93,6 +105,8 @@ static void overview_hide_desktops(output_t *output) {
 		tabs_update_desktop_visibility(desktop, false);
 	}
 }
+
+static void overview_drag_preview_destroy(void);
 
 static double overview_now_ms(void) {
 	struct timespec ts;
@@ -191,6 +205,112 @@ static void overview_layout(void) {
 	}
 }
 
+static uint64_t overview_desktop_layout_signature(desktop_t *desktop, const node_t *exclude);
+
+static bool overview_refresh_desktop(output_t *output, desktop_t *desktop, const node_t *exclude) {
+	if (!overview.open || overview.output != output || desktop == NULL)
+		return false;
+	for (size_t i = 0; i < overview.row_count; i++) {
+		overview_row_t *row = &overview.rows[i];
+		if (row->desktop != desktop)
+			continue;
+		desktop_snapshot_t snapshot = {0};
+		if (!desktop_snapshot_capture_excluding(output, desktop, &snapshot, exclude)) {
+			wlr_log(WLR_DEBUG, "overview-anim: capture failed row=%zu desktop=%s exclude=%u", i,
+				desktop->name, exclude != NULL ? exclude->id : 0);
+			row->layout_sig_valid = false;
+			return false;
+		}
+		wlr_log(WLR_DEBUG, "overview-anim: refreshed row=%zu desktop=%s exclude=%u buffer=%dx%d", i,
+			desktop->name, exclude != NULL ? exclude->id : 0, snapshot.width, snapshot.height);
+		if (row->node != NULL)
+			wlr_scene_node_destroy(&row->node->node);
+		desktop_snapshot_destroy(&row->snapshot);
+		row->snapshot = snapshot;
+		row->node = desktop_snapshot_create_node(overview.rows_tree, &row->snapshot, 1, 1);
+		if (row->node == NULL) {
+			desktop_snapshot_destroy(&row->snapshot);
+			row->layout_sig_valid = false;
+			return false;
+		}
+		if (row->box.width > 0 && row->box.height > 0) {
+			wlr_scene_buffer_set_dest_size(row->node, row->box.width, row->box.height);
+			wlr_scene_node_set_position(&row->node->node, output->lx + row->box.x, output->ly + row->box.y);
+		}
+		if (i + 1 < overview.row_count && overview.rows[i + 1].node != NULL)
+			wlr_scene_node_place_below(&row->node->node, &overview.rows[i + 1].node->node);
+		row->layout_sig = overview_desktop_layout_signature(desktop, exclude);
+		row->layout_sig_valid = true;
+		return true;
+	}
+	return false;
+}
+
+static uint64_t overview_desktop_layout_signature(desktop_t *desktop, const node_t *exclude) {
+	uint64_t hash = 1469598103934665603ull;
+	node_t **toplevels = NULL;
+	const int total = desktop_toplevels(desktop, &toplevels);
+	for (int i = 0; i < total; i++) {
+		node_t *n = toplevels[i];
+		if (n == NULL || n == exclude)
+			continue;
+		struct wlr_box rect = node_current_rect(n);
+		struct wlr_box animated = {0};
+		float opacity = n->client != NULL ? n->client->opacity : 1.0f;
+		if (n->client != NULL && n->client->view != NULL) {
+			if (animation_get_geometry_progress(n->client->view, &animated))
+				rect = animated;
+			animation_get_opacity_progress(n->client->view, &opacity);
+		}
+		const struct wlr_scene_tree *tree = n->client != NULL ? client_get_scene_tree(n->client) : NULL;
+		const view_t *view = n->client != NULL ? n->client->view : NULL;
+		uint32_t opacity_bits = 0;
+		memcpy(&opacity_bits, &opacity, sizeof(opacity_bits));
+		const uint64_t values[] = {
+			(uint64_t)n->id,
+			(uint64_t)(uint32_t)rect.x,
+			(uint64_t)(uint32_t)rect.y,
+			(uint64_t)(uint32_t)rect.width,
+			(uint64_t)(uint32_t)rect.height,
+			n->client != NULL ? (uint64_t)n->client->state : 0ull,
+			tree != NULL ? (uint64_t)(uint32_t)tree->node.x : 0ull,
+			tree != NULL ? (uint64_t)(uint32_t)tree->node.y : 0ull,
+			view != NULL ? (uint64_t)(uint32_t)view->geometry.width : 0ull,
+			view != NULL ? (uint64_t)(uint32_t)view->geometry.height : 0ull,
+			(uint64_t)opacity_bits
+		};
+		for (size_t j = 0; j < sizeof(values) / sizeof(values[0]); j++) {
+			hash ^= values[j];
+			hash *= 1099511628211ull;
+		}
+	}
+	free(toplevels);
+	return hash;
+}
+
+static bool overview_refresh_animated_rows(output_t *output) {
+	if (!overview.open || overview.output != output)
+		return false;
+	const node_t *dragged = overview.input.dragging ? overview.input.node : NULL;
+	bool changed = false;
+	for (size_t i = 0; i < overview.row_count; i++) {
+		overview_row_t *row = &overview.rows[i];
+		if (row->desktop == NULL)
+			continue;
+		const node_t *exclude = dragged != NULL && dragged->desktop == row->desktop ? dragged : NULL;
+		const uint64_t signature = overview_desktop_layout_signature(row->desktop, exclude);
+		if (row->layout_sig_valid && row->layout_sig == signature)
+			continue;
+		wlr_log(WLR_DEBUG, "overview-anim: signature changed row=%zu desktop=%s exclude=%u", i,
+			row->desktop->name, exclude != NULL ? exclude->id : 0);
+		if (overview_refresh_desktop(output, row->desktop, exclude))
+			changed = true;
+		else
+			row->layout_sig_valid = false;
+	}
+	return changed;
+}
+
 void overview_refresh(void) {
 	if (!overview.open || overview.output == NULL)
 		return;
@@ -211,15 +331,21 @@ void overview_refresh(void) {
 		return;
 	}
 
+	const node_t *exclude = overview.input.dragging ? overview.input.node : NULL;
 	size_t stored = 0;
 	desktop_t *desktop;
 	wl_list_for_each(desktop, &output->desk_list, link) {
 		overview_row_t *row = &overview.rows[stored];
 		row->desktop = desktop;
-		if (desktop_snapshot_capture(output, desktop, &row->snapshot)) {
+		if (desktop_snapshot_capture_excluding(output, desktop, &row->snapshot, exclude)) {
 			row->node = desktop_snapshot_create_node(overview.rows_tree, &row->snapshot, 1, 1);
-			if (row->node == NULL)
+			if (row->node == NULL) {
 				desktop_snapshot_destroy(&row->snapshot);
+			} else {
+				const node_t *row_exclude = exclude != NULL && exclude->desktop == desktop ? exclude : NULL;
+				row->layout_sig = overview_desktop_layout_signature(desktop, row_exclude);
+				row->layout_sig_valid = true;
+			}
 		}
 		stored++;
 	}
@@ -321,6 +447,9 @@ bool overview_open(void) {
 }
 
 static void overview_stop(const bool restore_visibility) {
+	if (tiling_drag_overview_active())
+		tiling_drag_abort();
+	overview_drag_preview_destroy();
 	output_t *output = overview.output;
 	if (output != NULL)
 		animation_cancel_overview(output);
@@ -468,9 +597,14 @@ static int overview_refresh_timer_handler(void *data) {
 		return 0;
 
 	output_t *output = overview.output;
-	overview_hide_desktops(output);
-	overview_refresh();
-	output_schedule_frame(output);
+	if (overview.input.dragging || overview_is_drag_active()) {
+		if (overview_refresh_animated_rows(output))
+			output_schedule_frame(output);
+	} else if (!animation_any_active()) {
+		overview_hide_desktops(output);
+		overview_refresh();
+		output_schedule_frame(output);
+	}
 	if (overview.refresh_timer != NULL)
 		wl_event_source_timer_update(overview.refresh_timer, OVERVIEW_REFRESH_MS);
 	return 0;
@@ -572,6 +706,18 @@ bool overview_get_highlight(struct wlr_box *box) {
 	return true;
 }
 
+bool overview_is_drag_active(void) {
+	return overview.open && overview.input.dragging && tiling_drag_overview_active();
+}
+
+void overview_update_animation_rows(output_t *output) {
+	if (!overview.open || overview.output != output)
+		return;
+	const bool changed = overview_refresh_animated_rows(output);
+	if (changed)
+		output_schedule_frame(output);
+}
+
 bool overview_get_row_buffer(size_t index, struct wlr_buffer **buffer, int *width, int *height) {
 	if (index >= overview.row_count || overview.rows[index].snapshot.buffer == NULL)
 		return false;
@@ -600,6 +746,193 @@ bool overview_get_row(size_t index, desktop_t **desktop, struct wlr_box *box, bo
 static bool overview_input_active(const output_t *output) {
 	return output != NULL && overview.open && !overview.closing && overview.output == output &&
 		overview.row_count > 0;
+}
+
+static bool overview_drag_preview_create(output_t *output, desktop_t *desktop, const node_t *node,
+		const struct wlr_box *rect) {
+	if (overview.drag_preview != NULL || output == NULL || desktop == NULL || node == NULL ||
+		rect == NULL || rect->width <= 0 || rect->height <= 0)
+		return false;
+
+	struct desktop_snapshot_t *snapshot = NULL;
+	for (size_t i = 0; i < overview.row_count; i++) {
+		if (overview.rows[i].desktop == desktop) {
+			snapshot = &overview.rows[i].snapshot;
+			break;
+		}
+	}
+	if (snapshot == NULL || snapshot->buffer == NULL)
+		return false;
+
+	const int start_local_x = rect->x - output->lx;
+	const int start_local_y = rect->y - output->ly;
+	int local_x = start_local_x;
+	int local_y = start_local_y;
+	int width = rect->width;
+	int height = rect->height;
+	if (local_x < 0) {
+		width += local_x;
+		local_x = 0;
+	}
+	if (local_y < 0) {
+		height += local_y;
+		local_y = 0;
+	}
+	if (local_x + width > snapshot->width)
+		width = snapshot->width - local_x;
+	if (local_y + height > snapshot->height)
+		height = snapshot->height - local_y;
+	if (width <= 0 || height <= 0)
+		return false;
+
+	cairo_buffer_t *copy = cairo_buffer_create_image(width, height);
+	if (copy == NULL)
+		return false;
+	struct wlr_texture *texture = wlr_texture_from_buffer(server.renderer, snapshot->buffer);
+	if (texture == NULL) {
+		cairo_buffer_destroy(copy);
+		return false;
+	}
+	cairo_surface_flush(copy->surface);
+	const struct wlr_box src = {
+		.x = local_x,
+		.y = local_y,
+		.width = width,
+		.height = height
+	};
+	const bool copied = wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
+		.data = cairo_image_surface_get_data(copy->surface),
+		.format = DRM_FORMAT_ARGB8888,
+		.stride = (uint32_t)cairo_image_surface_get_stride(copy->surface),
+		.src_box = src,
+	});
+	wlr_texture_destroy(texture);
+	if (!copied) {
+		cairo_buffer_destroy(copy);
+		return false;
+	}
+	cairo_surface_mark_dirty(copy->surface);
+
+	struct wlr_scene_buffer *preview = wlr_scene_buffer_create(overview.tree, NULL);
+	if (preview == NULL) {
+		cairo_buffer_destroy(copy);
+		return false;
+	}
+	struct wlr_buffer *buffer = cairo_buffer_base(copy);
+	wlr_scene_buffer_set_buffer(preview, buffer);
+	wlr_buffer_drop(buffer);
+	struct wlr_box live_rect = node_current_rect(node);
+	if (live_rect.width <= 0 || live_rect.height <= 0)
+		live_rect = *rect;
+	const int dest_w = (int)lround((double)live_rect.width * overview.zoom);
+	const int dest_h = (int)lround((double)live_rect.height * overview.zoom);
+	wlr_scene_buffer_set_dest_size(preview, dest_w, dest_h);
+	overview.drag_preview = preview;
+	overview.drag_preview_box.width = dest_w;
+	overview.drag_preview_box.height = dest_h;
+	overview.drag_preview_box.x = CLAMP((overview.input.press_desktop_x - (double)start_local_x) /
+		(double)rect->width, 0.0, 1.0) * (double)dest_w;
+	overview.drag_preview_box.y = CLAMP((overview.input.press_desktop_y - (double)start_local_y) /
+		(double)rect->height, 0.0, 1.0) * (double)dest_h;
+	wlr_log(WLR_DEBUG, "overview-drag: preview node=%u src=(%d,%d %dx%d) dest=%dx%d", node->id, local_x,
+		local_y, width, height, dest_w, dest_h);
+	return true;
+}
+
+static void overview_drag_preview_move(output_t *output, const double x, const double y) {
+	if (overview.drag_preview == NULL || output == NULL)
+		return;
+	wlr_scene_node_set_position(&overview.drag_preview->node,
+		(int)lround(output->lx + x - overview.drag_preview_box.x),
+		(int)lround(output->ly + y - overview.drag_preview_box.y));
+}
+
+static void overview_drag_preview_destroy(void) {
+	if (overview.drag_preview != NULL) {
+		wlr_scene_node_destroy(&overview.drag_preview->node);
+		overview.drag_preview = NULL;
+	}
+	overview.drag_preview_box.x = 0.0;
+	overview.drag_preview_box.y = 0.0;
+	overview.drag_preview_box.width = 0.0;
+	overview.drag_preview_box.height = 0.0;
+}
+
+static bool overview_preview_desktop_rect(output_t *output, desktop_t *desktop,
+		struct wlr_box *out) {
+	if (overview.drag_preview == NULL || output == NULL || desktop == NULL || out == NULL ||
+		output->width <= 0 || output->height <= 0)
+		return false;
+	for (size_t i = 0; i < overview.row_count; i++) {
+		const overview_row_t *row = &overview.rows[i];
+		if (row->desktop != desktop || row->box.width <= 0 || row->box.height <= 0)
+			continue;
+		const double scale_x = (double)output->width / (double)row->box.width;
+		const double scale_y = (double)output->height / (double)row->box.height;
+		const double preview_x = (double)overview.drag_preview->node.x - ((double)output->lx +
+			(double)row->box.x);
+		const double preview_y = (double)overview.drag_preview->node.y - ((double)output->ly +
+			(double)row->box.y);
+		const int x = (int)lround((double)output->lx + preview_x * scale_x);
+		const int y = (int)lround((double)output->ly + preview_y * scale_y);
+		const int w = (int)lround(overview.drag_preview_box.width * scale_x);
+		const int h = (int)lround(overview.drag_preview_box.height * scale_y);
+		if (w <= 0 || h <= 0)
+			return false;
+		*out = (struct wlr_box){
+			.x = x,
+			.y = y,
+			.width = w,
+			.height = h
+		};
+		return true;
+	}
+	return false;
+}
+
+static void overview_drag_set_preview_rect(node_t *node, const struct wlr_box *rect) {
+	if (node == NULL || node->client == NULL || rect == NULL)
+		return;
+	client_t *c = node->client;
+	c->floating_rectangle = *rect;
+	c->arranged_rectangle = *rect;
+	node->pending.rectangle = *rect;
+}
+
+static bool overview_live_drag_begin(output_t *output, const double x, const double y) {
+	node_t *node = overview.input.node;
+	if (output == NULL || node == NULL || node->client == NULL || output->width <= 0 ||
+			output->height <= 0 || (!IS_TILED(node->client) && !IS_FLOATING(node->client))) {
+		wlr_log(WLR_DEBUG, "overview-drag: begin rejected node=%p state=%d out=%p %.0fx%.0f", (void *)node,
+			node != NULL && node->client != NULL ? (int)node->client->state : -1, (void *)output,
+			output != NULL ? (double)output->width : 0.0, output != NULL ? (double)output->height : 0.0);
+		return false;
+	}
+	struct wlr_box rect = node_current_rect(node);
+	if (rect.width <= 0 || rect.height <= 0)
+		rect = node->client->tiled_rectangle;
+	if (rect.width <= 0 || rect.height <= 0) {
+		wlr_log(WLR_DEBUG, "overview-drag: begin rejected node=%u empty rect", node->id);
+		return false;
+	}
+	const double px = output->lx + overview.input.press_desktop_x;
+	const double py = output->ly + overview.input.press_desktop_y;
+	const double ratio_x = CLAMP((px - rect.x) / (double)rect.width, 0.0, 1.0);
+	const double ratio_y = CLAMP((py - rect.y) / (double)rect.height, 0.0, 1.0);
+	const double lx = output->lx + x;
+	const double ly = output->ly + y;
+	wlr_log(WLR_DEBUG,
+		"overview-drag: begin node=%u state=%d rect=(%d,%d %dx%d) cursor=(%.1f,%.1f) ratio=(%.2f,%.2f)",
+		node->id, node->client->state, rect.x, rect.y, rect.width, rect.height, lx, ly, ratio_x, ratio_y);
+	tiling_drag_overview_begin(node, lx, ly, ratio_x, ratio_y);
+	if (!server.tiling_drag.picked) {
+		wlr_log(WLR_DEBUG, "overview-drag: begin failed node=%u not picked", node->id);
+		return false;
+	}
+	wlr_log(WLR_DEBUG, "overview-drag: picked node=%u floating=%d desktop=%s animations=%d", node->id,
+		node->client->state == STATE_FLOATING, node->desktop != NULL ? node->desktop->name : "?",
+		settings.enable_animations);
+	return true;
 }
 
 bool overview_map_point(output_t *output, const double x, const double y, overview_hit_t *hit) {
@@ -652,6 +985,31 @@ static node_t *overview_window_at(desktop_t *desk, const double lx, const double
 	return found;
 }
 
+static node_t *overview_press_window_at(desktop_t *desk, const double lx, const double ly) {
+	if (desk == NULL)
+		return NULL;
+
+	node_t **toplevels = NULL;
+	const int total = desktop_toplevels(desk, &toplevels);
+	node_t *floating = NULL;
+	node_t *tiled = NULL;
+	for (int i = 0; i < total; i++) {
+		node_t *n = toplevels[i];
+		if (n == NULL || n->client == NULL || node_is_invisible(n) || n->hidden || node_is_minimized(n) ||
+			(!IS_TILED(n->client) && !IS_FLOATING(n->client)))
+			continue;
+		const struct wlr_box rect = node_current_rect(n);
+		if (!wlr_box_contains_point(&rect, lx, ly))
+			continue;
+		if (IS_FLOATING(n->client))
+			floating = n;
+		else
+			tiled = n;
+	}
+	free(toplevels);
+	return floating != NULL ? floating : tiled;
+}
+
 static void overview_highlight_hide(void) {
 	if (overview.highlight != NULL)
 		wlr_scene_node_set_enabled(&overview.highlight->node, false);
@@ -679,6 +1037,9 @@ static void overview_highlight_set(output_t *output, const struct wlr_box *box, 
 
 // show drop hint for the target row, or the target window inside row
 static void overview_update_highlight(output_t *output, const double x, const double y) {
+	server.tiling_drag.target_node = NULL;
+	server.tiling_drag.target_desktop = NULL;
+	server.tiling_drag.target_edge = WLR_EDGE_NONE;
 	if (!overview.input.dragging || overview.input.node == NULL) {
 		overview_highlight_hide();
 		return;
@@ -688,26 +1049,34 @@ static void overview_update_highlight(output_t *output, const double x, const do
 		overview_highlight_hide();
 		return;
 	}
+	if (overview.input.floating) {
+		server.tiling_drag.target_desktop = hit.desktop;
+		overview_highlight_set(output, &hit.box, hit.desktop != overview.input.node->desktop);
+		return;
+	}
 
-	if (hit.desktop == overview.input.node->desktop && output->width > 0 && output->height > 0) {
-		node_t *target = overview_window_at(hit.desktop, output->lx + hit.x, output->ly + hit.y,
-			overview.input.node);
-		if (target != NULL) {
-			const struct wlr_box rect = node_current_rect(target);
-			const double sx = (double)(rect.x - output->lx) * (double)hit.box.width / (double)output->width;
-			const double sy = (double)(rect.y - output->ly) * (double)hit.box.height /
-				(double)output->height;
-			const double sw = (double)rect.width * (double)hit.box.width / (double)output->width;
-			const double sh = (double)rect.height * (double)hit.box.height / (double)output->height;
-			const struct wlr_box box = {
-				.x = hit.box.x + (int)lround(sx),
-				.y = hit.box.y + (int)lround(sy),
-				.width = (int)lround(sw),
-				.height = (int)lround(sh),
-			};
-			overview_highlight_set(output, &box, true);
-			return;
-		}
+	const double lx = output->lx + hit.x;
+	const double ly = output->ly + hit.y;
+	node_t *target = output->width > 0 && output->height > 0 ? overview_window_at(hit.desktop, lx, ly,
+		overview.input.node) : NULL;
+	server.tiling_drag.target_desktop = target != NULL ? NULL : hit.desktop;
+	if (target != NULL) {
+		const enum wlr_edges edge = tiling_drag_drop_edge(target, lx, ly);
+		server.tiling_drag.target_node = target;
+		server.tiling_drag.target_edge = edge;
+		const struct wlr_box rect = tiling_drag_split_rect(target, edge);
+		const double sx = (double)(rect.x - output->lx) * (double)hit.box.width / (double)output->width;
+		const double sy = (double)(rect.y - output->ly) * (double)hit.box.height / (double)output->height;
+		const double sw = (double)rect.width * (double)hit.box.width / (double)output->width;
+		const double sh = (double)rect.height * (double)hit.box.height / (double)output->height;
+		const struct wlr_box box = {
+			.x = hit.box.x + (int)lround(sx),
+			.y = hit.box.y + (int)lround(sy),
+			.width = (int)lround(sw),
+			.height = (int)lround(sh),
+		};
+		overview_highlight_set(output, &box, true);
+		return;
 	}
 	overview_highlight_set(output, &hit.box, false);
 }
@@ -725,16 +1094,6 @@ static void overview_activate_desktop(output_t *output, desktop_t *desktop) {
 	workspace_switch_to_desktop(desktop->name);
 }
 
-static void overview_drop_window(output_t *output, node_t *node, desktop_t *desktop, const double x,
-		const double y) {
-	if (output == NULL || node == NULL || desktop == NULL)
-		return;
-	if (!tiling_drag_drop_at(node, output, desktop, output->lx + x, output->ly + y))
-		return;
-	if (overview.open && overview.output == output)
-		overview_refresh();
-}
-
 bool overview_pointer_motion(output_t *output, const double x, const double y) {
 	if (!overview_input_active(output))
 		return false;
@@ -745,8 +1104,36 @@ bool overview_pointer_motion(output_t *output, const double x, const double y) {
 		const double dy = y - overview.input.press_y;
 		if (dx * dx + dy * dy < OVERVIEW_DRAG_THRESHOLD * OVERVIEW_DRAG_THRESHOLD)
 			return true;
+		overview.input.floating = overview.input.node != NULL && overview.input.node->client != NULL &&
+			overview.input.node->client->state == STATE_FLOATING;
+		node_t *node = overview.input.node;
+		desktop_t *source_desk = node != NULL ? node->desktop : NULL;
+		struct wlr_box start_rect = {0};
+		if (node != NULL) {
+			start_rect = node_current_rect(node);
+			if (start_rect.width <= 0 || start_rect.height <= 0)
+				start_rect = node->client != NULL ? node->client->tiled_rectangle : start_rect;
+		}
+		if (!overview_live_drag_begin(output, x, y)) {
+			overview.input.pressed = false;
+			overview_hide_desktops(output);
+			return true;
+		}
 		overview.input.dragging = true;
+		if (overview_drag_preview_create(output, source_desk, node, &start_rect)) {
+			view_t *view = node != NULL && node->client != NULL ? node->client->view : NULL;
+			if (view != NULL && view->scene_tree != NULL)
+				wlr_scene_node_set_enabled(&view->scene_tree->node, false);
+			overview_drag_preview_move(output, x, y);
+		}
+		if (node->desktop != NULL)
+			overview_refresh_desktop(output, node->desktop, node);
 	}
+	if (tiling_drag_overview_active())
+		tiling_drag_overview_move(output->lx + x, output->ly + y);
+	overview_drag_preview_move(output, x, y);
+	if (overview.input.dragging && tiling_drag_overview_active())
+		tiling_drag_edge_motion(output->lx + x, output->ly + y);
 	overview_update_highlight(output, x, y);
 	return true;
 }
@@ -764,10 +1151,14 @@ bool overview_pointer_button(output_t *output, const bool pressed, const double 
 		overview.input.pressed = true;
 		overview.input.dragging = false;
 		overview.input.press_desktop = hit.desktop;
+		overview.input.press_active_desktop = output->desk;
+		overview.input.press_desktop_x = hit.x;
+		overview.input.press_desktop_y = hit.y;
 		overview.input.press_x = x;
 		overview.input.press_y = y;
-		overview.input.node = overview_window_at(hit.desktop, output->lx + hit.x, output->ly + hit.y,
-			NULL);
+		overview.input.node = overview_press_window_at(hit.desktop, output->lx + hit.x,
+			output->ly + hit.y);
+		overview.input.floating = false;
 		overview_highlight_hide();
 		return true;
 	}
@@ -779,11 +1170,73 @@ bool overview_pointer_button(output_t *output, const bool pressed, const double 
 	overview_highlight_hide();
 
 	if (input.dragging) {
-		if (input.node != NULL) {
-			overview_hit_t hit;
-			if (overview_map_point(output, x, y, &hit))
-				overview_drop_window(output, input.node, hit.desktop, hit.x, hit.y);
+		desktop_t *old_desk = input.node != NULL ? input.node->desktop : NULL;
+		overview_hit_t hit;
+		desktop_t *drop_desk = NULL;
+		node_t *target = NULL;
+		enum wlr_edges edge = WLR_EDGE_NONE;
+		double lx = output->lx + x;
+		double ly = output->ly + y;
+		if (input.node != NULL && tiling_drag_overview_active()) {
+			const bool edge_switched = output->desk != NULL && output->desk != input.press_active_desktop;
+			if (edge_switched) {
+				// active desktop switched during drag
+				drop_desk = output->desk;
+				lx = output->lx + output->width / 2.0;
+				ly = output->ly + output->height / 2.0;
+			} else if (overview_map_point(output, x, y, &hit)) {
+				drop_desk = hit.desktop;
+				lx = output->lx + hit.x;
+				ly = output->ly + hit.y;
+				if (!input.floating) {
+					target = overview_window_at(hit.desktop, lx, ly, input.node);
+					if (target != NULL)
+						edge = tiling_drag_drop_edge(target, lx, ly);
+				}
+			} else {
+				drop_desk = output->desk;
+				lx = output->lx + output->width / 2.0;
+				ly = output->ly + output->height / 2.0;
+			}
+			if (drop_desk != NULL) {
+				node_t *dragged = input.node;
+				const bool was_floating = dragged != NULL && dragged->client != NULL &&
+					dragged->client->state == STATE_FLOATING;
+				struct wlr_box preview_from = {0};
+				const bool has_preview = was_floating && overview_preview_desktop_rect(output, drop_desk,
+					&preview_from);
+				if (has_preview && input.floating && dragged->client != NULL) {
+					preview_from.width = dragged->client->floating_rectangle.width;
+					preview_from.height = dragged->client->floating_rectangle.height;
+				}
+				if (has_preview)
+					overview_drag_set_preview_rect(dragged, &preview_from);
+				tiling_drag_overview_finish(drop_desk, target, edge, lx, ly);
+				overview_drag_preview_destroy();
+				if (has_preview && input.floating && dragged != NULL && dragged->client != NULL &&
+						dragged->client->state == STATE_FLOATING && settings.enable_animations &&
+						dragged->client->view != NULL) {
+					struct wlr_scene_tree *st = client_get_scene_tree(dragged->client);
+					if (st != NULL)
+						animation_apply_geometry_from(dragged, st, preview_from, node_current_rect(dragged), true);
+				}
+				if (overview.open && overview.output == output) {
+					if (old_desk != NULL)
+						overview_refresh_desktop(output, old_desk, NULL);
+					if (drop_desk != old_desk)
+						overview_refresh_desktop(output, drop_desk, NULL);
+				}
+			} else {
+				tiling_drag_abort();
+				overview_drag_preview_destroy();
+			}
+		} else if (tiling_drag_overview_active()) {
+			tiling_drag_abort();
+			overview_drag_preview_destroy();
+		} else {
+			overview_drag_preview_destroy();
 		}
+		output_schedule_frame(output);
 		return true;
 	}
 	if (input.press_desktop != NULL)
@@ -838,6 +1291,9 @@ bool overview_pointer_axis(output_t *output, const uint32_t orientation, const u
 }
 
 void overview_pointer_cancel(void) {
+	if (tiling_drag_overview_active())
+		tiling_drag_abort();
+	overview_drag_preview_destroy();
 	overview.input = (overview_input_t){0};
 	overview.axis_accum = 0.0;
 	overview_highlight_hide();

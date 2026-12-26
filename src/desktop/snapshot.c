@@ -37,10 +37,85 @@ static const struct wlr_output_impl capture_output_impl = {
 	.commit = capture_output_commit,
 };
 
-static struct wlr_backend *capture_backend = NULL;
-static struct wlr_output *capture_output = NULL;
-static struct wlr_scene_output *capture_scene_output = NULL;
+typedef struct capture_output_t {
+	struct wlr_backend *backend;
+	struct wlr_output *output;
+	struct wlr_scene_output *scene_output;
+	struct capture_output_t *next;
+} capture_output_t;
+
 static size_t capture_output_num = 0;
+static capture_output_t *capture_pool = NULL;
+
+static void capture_output_destroy(capture_output_t *capture) {
+	if (capture == NULL)
+		return;
+	if (capture->scene_output != NULL)
+		wlr_scene_output_destroy(capture->scene_output);
+	if (capture->output != NULL) {
+		wlr_output_finish(capture->output);
+		free(capture->output);
+	}
+	if (capture->backend != NULL) {
+		wlr_backend_finish(capture->backend);
+		free(capture->backend);
+	}
+	free(capture);
+}
+
+static capture_output_t *capture_output_create(void) {
+	capture_output_t *capture = calloc(1, sizeof(*capture));
+	if (capture == NULL)
+		return NULL;
+
+	capture->backend = calloc(1, sizeof(struct wlr_backend));
+	if (capture->backend == NULL) {
+		capture_output_destroy(capture);
+		return NULL;
+	}
+	wlr_backend_init(capture->backend, &capture_backend_impl);
+	capture->backend->buffer_caps = WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_SHM;
+
+	capture->output = calloc(1, sizeof(struct wlr_output));
+	if (capture->output == NULL) {
+		capture_output_destroy(capture);
+		return NULL;
+	}
+
+	struct wl_event_loop *loop = wl_display_get_event_loop(server.wl_display);
+	wlr_output_init(capture->output, capture->backend, &capture_output_impl, loop, NULL);
+
+	char name[64];
+	snprintf(name, sizeof(name), "SNAPSHOT-%zu", ++capture_output_num);
+	wlr_output_set_name(capture->output, name);
+	wlr_output_init_render(capture->output, server.allocator, server.renderer);
+
+	capture->scene_output = wlr_scene_output_create(server.scene, capture->output);
+	if (capture->scene_output == NULL) {
+		capture_output_destroy(capture);
+		return NULL;
+	}
+
+	wlr_scene_output_set_position(capture->scene_output, -0x7fff, -0x7fff);
+	return capture;
+}
+
+static capture_output_t *capture_output_acquire(void) {
+	if (capture_pool != NULL) {
+		capture_output_t *capture = capture_pool;
+		capture_pool = capture->next;
+		capture->next = NULL;
+		return capture;
+	}
+	return capture_output_create();
+}
+
+static void capture_output_release(capture_output_t *capture) {
+	if (capture == NULL)
+		return;
+	capture->next = capture_pool;
+	capture_pool = capture;
+}
 
 typedef struct saved_node_t {
 	struct wlr_scene_node *node;
@@ -133,66 +208,16 @@ static void hide_tree_children(struct wlr_scene_tree *tree, const struct wlr_sce
 	}
 }
 
-static void capture_output_destroy(void) {
-	if (capture_scene_output != NULL) {
-		wlr_scene_output_destroy(capture_scene_output);
-		capture_scene_output = NULL;
-	}
-	if (capture_output != NULL) {
-		wlr_output_finish(capture_output);
-		free(capture_output);
-		capture_output = NULL;
-	}
-	if (capture_backend != NULL) {
-		wlr_backend_finish(capture_backend);
-		free(capture_backend);
-		capture_backend = NULL;
-	}
-}
-
-static bool capture_output_ensure(void) {
-	if (capture_scene_output != NULL)
-		return true;
-	capture_output_destroy();
-
-	capture_backend = calloc(1, sizeof(struct wlr_backend));
-	if (capture_backend == NULL)
-		return false;
-	wlr_backend_init(capture_backend, &capture_backend_impl);
-	capture_backend->buffer_caps = WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_SHM;
-
-	capture_output = calloc(1, sizeof(struct wlr_output));
-	if (capture_output == NULL) {
-		capture_output_destroy();
-		return false;
-	}
-
-	struct wl_event_loop *loop = wl_display_get_event_loop(server.wl_display);
-	wlr_output_init(capture_output, capture_backend, &capture_output_impl, loop, NULL);
-
-	char name[64];
-	snprintf(name, sizeof(name), "SNAPSHOT-%zu", ++capture_output_num);
-	wlr_output_set_name(capture_output, name);
-	wlr_output_init_render(capture_output, server.allocator, server.renderer);
-
-	capture_scene_output = wlr_scene_output_create(server.scene, capture_output);
-	if (capture_scene_output == NULL) {
-		capture_output_destroy();
-		return false;
-	}
-
-	wlr_scene_output_set_position(capture_scene_output, -0x7fff, -0x7fff);
-	return true;
-}
-
-bool desktop_snapshot_capture(output_t *output, desktop_t *desktop, desktop_snapshot_t *snapshot) {
+bool desktop_snapshot_capture_excluding(output_t *output, desktop_t *desktop,
+		desktop_snapshot_t *snapshot, const struct node_t *exclude) {
 	if (snapshot == NULL)
 		return false;
 	*snapshot = (desktop_snapshot_t){0};
 
 	if (output == NULL || desktop == NULL || output->width <= 0 || output->height <= 0)
 		return false;
-	if (!capture_output_ensure())
+	capture_output_t *capture = capture_output_acquire();
+	if (capture == NULL)
 		return false;
 
 	const int width = output->width;
@@ -216,7 +241,7 @@ bool desktop_snapshot_capture(output_t *output, desktop_t *desktop, desktop_snap
 		if (!view->mapped || view->scene_tree == NULL || view->node == NULL || view->node->client == NULL ||
 			view->node->desktop != desktop)
 			continue;
-		const bool show = workspace_node_visible_in_desktop(view->node, desktop);
+		const bool show = view->node != exclude && workspace_node_visible_in_desktop(view->node, desktop);
 		set_node_enabled_saved(&saved, &view->scene_tree->node, show);
 	}
 
@@ -264,15 +289,16 @@ bool desktop_snapshot_capture(output_t *output, desktop_t *desktop, desktop_snap
 		wlr_output_state_set_enabled(&state, true);
 		wlr_output_state_set_custom_mode(&state, width, height, 0);
 
-		wlr_scene_output_set_position(capture_scene_output, output->lx, output->ly);
-		wlr_damage_ring_add_whole(&capture_scene_output->damage_ring);
-		const bool ok = wlr_scene_output_build_state(capture_scene_output, &state, NULL);
-		wlr_scene_output_set_position(capture_scene_output, -0x7fff, -0x7fff);
+		wlr_scene_output_set_position(capture->scene_output, output->lx, output->ly);
+		wlr_damage_ring_add_whole(&capture->scene_output->damage_ring);
+		const bool ok = wlr_scene_output_build_state(capture->scene_output, &state, NULL);
+		wlr_scene_output_set_position(capture->scene_output, -0x7fff, -0x7fff);
 
 		if (ok && state.buffer != NULL) {
 			snapshot->buffer = wlr_buffer_lock(state.buffer);
 			snapshot->width = width;
 			snapshot->height = height;
+			snapshot->capture = capture;
 		}
 		wlr_output_state_finish(&state);
 	} else {
@@ -296,17 +322,24 @@ bool desktop_snapshot_capture(output_t *output, desktop_t *desktop, desktop_snap
 
 	if (snapshot->buffer == NULL) {
 		wlr_log(WLR_ERROR, "Failed to capture snapshot of desktop %s", desktop->name);
+		capture_output_release(capture);
 		return false;
 	}
 	return true;
 }
 
+bool desktop_snapshot_capture(output_t *output, desktop_t *desktop, desktop_snapshot_t *snapshot) {
+	return desktop_snapshot_capture_excluding(output, desktop, snapshot, NULL);
+}
+
 void desktop_snapshot_destroy(desktop_snapshot_t *snapshot) {
 	if (snapshot == NULL)
 		return;
+	capture_output_t *capture = snapshot->capture;
 	if (snapshot->buffer != NULL)
 		wlr_buffer_unlock(snapshot->buffer);
 	*snapshot = (desktop_snapshot_t){0};
+	capture_output_release(capture);
 }
 
 struct wlr_scene_buffer *desktop_snapshot_create_node(struct wlr_scene_tree *parent,
@@ -323,5 +356,9 @@ struct wlr_scene_buffer *desktop_snapshot_create_node(struct wlr_scene_tree *par
 }
 
 void desktop_snapshot_fini(void) {
-	capture_output_destroy();
+	while (capture_pool != NULL) {
+		capture_output_t *capture = capture_pool;
+		capture_pool = capture->next;
+		capture_output_destroy(capture);
+	}
 }

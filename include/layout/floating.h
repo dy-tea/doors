@@ -22,6 +22,9 @@ void tile_node(output_t *m, desktop_t *d, node_t *n);
 // moves or resizes a floating toplevel
 void float_node_set_rect(node_t *n, struct wlr_box r);
 
+// move floating toplevel while dragged, without transaction
+void float_node_move_drag(node_t *n, double x, double y);
+
 // adds current decoration insets to client surface size
 struct wlr_box float_frame_add_decoration(const client_t *c, struct wlr_box size);
 
