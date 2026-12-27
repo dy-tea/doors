@@ -397,6 +397,10 @@ static void output_repaint_frame(output_t *output) {
 	if (effects_state.available && (fs_effects || !has_fs))
 		effects_output_frame(output, scene_output);
 
+	// skip frame when there is nothing new to draw
+	if (!animating && !wlr_scene_output_needs_frame(scene_output))
+		return;
+
 	if (has_fs && !fs_effects && output_try_direct_scanout(output)) {
 		clock_gettime(CLOCK_MONOTONIC, &now);
 		wlr_scene_output_send_frame_done(scene_output, &now);
