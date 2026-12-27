@@ -2,6 +2,7 @@
 #include "client.h"
 #include "desktop/rule.h"
 #include "dim.h"
+#include "input/cursor.h"
 #include "ipc/ipc.h"
 #include "layout/floating.h"
 #include "layout/layout.h"
@@ -677,6 +678,7 @@ static void workspace_switch_animate(output_t *output, desktop_t *old_desk, desk
 	}
 
 	workspace_keep_interactive_move(output, old_desk, new_desk);
+	cursor_rebase();
 	output_schedule_frame(output);
 	wlr_log(WLR_DEBUG, "Switched from %s to %s (animated slide %s)", old_desk ? old_desk->name : "NULL",
 		new_desk->name,
@@ -836,6 +838,8 @@ void workspace_switch_to_desktop(const char *name) {
 	wlr_ext_workspace_handle_v1_set_hidden(workspace, d->special);
 
 	workspace_keep_interactive_move(output, old_desktop, d);
+
+	cursor_rebase();
 
 	// a special desktop does not stay behind without windows
 	desktop_special_close_if_empty(old_desktop);

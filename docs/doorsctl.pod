@@ -793,7 +793,8 @@ When true, focus history is recorded. Defaults to C<true>.
 
 C<doorsctl config allow_tearing [true|false]>
 
-When true, windows may use tearing page flips. Defaults to C<false>.
+When true, a fullscreen window that asks for asynchronous presentation through
+the tearing control protocol may use tearing page flips. Defaults to C<false>.
 
 =item I<direct_scanout>
 
@@ -1823,12 +1824,6 @@ C<doorsctl output I<name> hdr on|off>
 
 Enable HDR.
 
-=item I<tearing>
-
-C<doorsctl output I<name> tearing on|off>
-
-Set tearing.
-
 =item I<max_render_time>
 
 C<doorsctl output I<name> max_render_time off|I<ms>>
@@ -2005,7 +2000,7 @@ The C<respect_tiled_min_size> setting does not block a rule minimum.
 The consequences that take C<on|off> are C<follow>, C<focus>, C<manage>,
 C<locked>, C<hidden>, C<maximized>, C<minimized>, C<sticky>, C<pin>,
 C<blur>, C<mica>, C<acrylic>, C<shadow>, C<glow>, C<block_out_from_screenshare>,
-C<allow_tearing>, C<shortcuts_inhibitor>, C<animations_disable>,
+C<shortcuts_inhibitor>, C<animations_disable>,
 C<no_dim>, C<no_initial_focus>, C<stay_focused>, C<idle_inhibit>,
 C<swallow>, C<group>, C<center>, C<keep_aspect_ratio>, C<nearest_neighbor>,
 C<no_max_size>, and C<decorate>.

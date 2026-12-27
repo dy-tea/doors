@@ -198,10 +198,6 @@ static void output_configure_scene(output_t *output) {
 
 static struct wlr_surface *fullscreen_surface(const output_t *output);
 
-static bool output_can_tear(const output_t *output) {
-	return output->allow_tearing;
-}
-
 static client_t *output_fullscreen_client(const output_t *output) {
 	if (output == NULL || output->desk == NULL)
 		return NULL;
@@ -235,6 +231,17 @@ static client_t *output_fullscreen_client(const output_t *output) {
 
 static bool output_has_fullscreen_cover(const output_t *output) {
 	return client_is_mapped(output_fullscreen_client(output));
+}
+
+static bool output_can_tear(const output_t *output) {
+	if (output == NULL || !settings.allow_tearing || !output_has_fullscreen_cover(output))
+		return false;
+
+	const client_t *client = output_fullscreen_client(output);
+	if (client == NULL || client->view == NULL)
+		return false;
+
+	return client->view->tearing_hint == WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC;
 }
 
 static bool fullscreen_has_effects(const output_t *output) {
@@ -728,7 +735,6 @@ void output_create(struct wlr_output *wlr_output) {
 
 	// init output info
 	output->enabled = false;
-	output->allow_tearing = false;
 	output->max_render_time = -1;
 	strncpy(output->name, wlr_output->name, SMALEN - 1);
 	output->name[SMALEN - 1] = 0;

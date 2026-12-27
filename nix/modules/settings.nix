@@ -114,7 +114,6 @@ let
       ++ optional (oc.color-profile-icc != null)
         "doorsctl output ${escapeShellArg name} color_profile icc ${toString oc.color-profile-icc}"
       ++ optional (oc.hdr != null) "doorsctl output ${escapeShellArg name} hdr ${oc.hdr}"
-      ++ optional (oc.tearing != null) "doorsctl output ${escapeShellArg name} tearing ${oc.tearing}"
       ++ optional (oc.max-render-time != null)
         "doorsctl output ${escapeShellArg name} max_render_time ${toString oc.max-render-time}"
     ) cfg.settings.outputs
@@ -480,18 +479,6 @@ in
                     default = null;
                     example = "on";
                     description = "Set the 'hdr' state for this output. (requires Vulkan renderer, PQ/BT.2020 display support)";
-                  };
-
-                  tearing = mkOption {
-                    type = types.nullOr (
-                      types.enum [
-                        "on"
-                        "off"
-                      ]
-                    );
-                    default = null;
-                    example = "on";
-                    description = "Whether to allow tearing on this output.";
                   };
 
                   max-render-time = mkOption {

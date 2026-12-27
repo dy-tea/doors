@@ -669,6 +669,10 @@ static void set_instruction_ready(transaction_inst_t *instruction) {
 	transaction_progress();
 }
 
+bool transaction_is_pending(void) {
+	return txn_state.queued_transaction != NULL || txn_state.pending_transaction != NULL;
+}
+
 bool transaction_layout_pending(node_t *node) {
 	if (!node || !node->instruction)
 		return false;

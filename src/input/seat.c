@@ -22,8 +22,13 @@ static void request_cursor(struct wl_listener *listener, void *data) {
 static void seat_pointer_focus_change(struct wl_listener *listener, void *data) {
 	(void)listener;
 	struct wlr_seat_pointer_focus_change_event *event = data;
-	if (event->new_surface == NULL)
+
+	// old client may have hidden cursor
+	if (server.cursor != NULL) {
+		wlr_cursor_set_surface(server.cursor, NULL, 0, 0);
 		wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "default");
+	}
+
 	pointer_constraint_focus(event->new_surface);
 }
 

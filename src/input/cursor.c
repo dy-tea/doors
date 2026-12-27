@@ -722,7 +722,6 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 	struct wlr_seat *seat = server.seat;
 	struct wlr_surface *surface = NULL;
 	const void *type = desktop_type_at(server.cursor->x, server.cursor->y, &surface, &sx, &sy);
-	const view_t *hover = type ? view_from_wlr_surface(surface) : NULL;
 	if (type == NULL && !seat->drag)
 		wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "default");
 
@@ -740,6 +739,7 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 
 			const struct wlr_xdg_surface *xdg_surface = wlr_xdg_surface_try_from_wlr_surface(surface);
 			const bool is_popup = xdg_surface != NULL && xdg_surface->role == WLR_XDG_SURFACE_ROLE_POPUP;
+			const view_t *hover = type ? view_from_wlr_surface(surface) : NULL;
 			if (!is_popup && hover && hover->node)
 				node = hover->node;
 

@@ -100,12 +100,11 @@ static void out_list(ipc_args_t *a) {
 			"    \"phys_width\": %d,\n"
 			"    \"phys_height\": %d,\n"
 			"    \"hdr\": %s,\n"
-			"    \"allow_tearing\": %s,\n"
 			"    \"enabled\": %s\n"
 			"  }", wo->name ? wo->name : "", wo->description ? wo->description : "", wo->make ? wo->make : "",
 				wo->model ? wo->model : "", wo->serial ? wo->serial : "", wo->width, wo->height,
 				wo->refresh / 1000.0f, wo->scale, wo->phys_width, wo->phys_height, str_bool_text(o->hdr),
-				str_bool_text(o->allow_tearing), str_bool_text(wo->enabled));
+				str_bool_text(wo->enabled));
 	}
 	ipc_buff(&b, "\n]\n");
 
@@ -262,15 +261,6 @@ static void out_hdr(ipc_args_t *a) {
 	c->oc->hdr_enabled = value != 0;
 	c->oc->hdr_set = true;
 	apply_ok(a, "Output hdr");
-}
-
-static void out_tearing(ipc_args_t *a) {
-	long value;
-	if (!ipc_enum(a, "state", parse_bool_values, &value))
-		return;
-
-	ctx_of(a)->oc->allow_tearing = value ? 1 : 0;
-	apply_ok(a, "Output tearing");
 }
 
 static struct wlr_color_transform *load_icc(const char *path) {
@@ -681,7 +671,6 @@ const ipc_sub_t output_subs[] = {
 	IPC_SUB("color_profile", NULL, "output <name> color_profile gamma22|srgb|icc <path>",
 		out_color_profile),
 	IPC_SUB("hdr", NULL, "output <name> hdr on|off", out_hdr),
-	IPC_SUB("tearing", NULL, "output <name> tearing on|off", out_tearing),
 	IPC_SUB("max_render_time", NULL, "output <name> max_render_time off|<ms>", out_max_render_time),
 	IPC_SUBA("focus", "-f", "--focus", "output <name> focus|-f|--focus", out_focus),
 	IPC_SUBA("rename", "-n", "--rename", "output <name> rename|-n|--rename <name>", out_rename),

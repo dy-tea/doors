@@ -480,7 +480,7 @@ in
       (mkLayoutIntBetween "monocle" 0 2147483647 "left_padding" [ "layout" "monocle-padding" "left" ] "Left padding for monocle layout, in pixels." 0)
       (mkBool "pointer_follows_focus" [ "layout" "pointer-follows-focus" ] "Warp the pointer to follow window focus changes." false)
       (mkBool "record_history" [ "layout" "record-history" ] "Record focus history for cycling through previous windows." true)
-      (mkBool "allow_tearing" [ "layout" "allow-tearing" ] "Allow eligible windows to use tearing page flips." false)
+      (mkBool "allow_tearing" [ "layout" "allow-tearing" ] "Allow fullscreen windows that request tearing to use tearing page flips." false)
       (mkBool "direct_scanout" [ "layout" "direct-scanout" ] "Enable direct scanout for fullscreen toplevels." false)
       (mkBool "auto_float_dialogs" [ "layout" "auto-float-dialogs" ] "Float windows that advertise themselves as dialogs via xdg-dialog-v1." true)
       (mkBool "enable_minimize" [ "layout" "enable-minimize" ] "Advertise and honour minimize requests." true)

@@ -69,6 +69,11 @@ void transaction_commit_dirty_client(void);
 bool transaction_layout_pending(node_t *node);
 
 /**
+ * Whether a committed transaction is still waiting for clients.
+ */
+bool transaction_is_pending(void);
+
+/**
  * Whether this commit's configure serial answers a configure the transaction
  * is currently waiting on.
  */

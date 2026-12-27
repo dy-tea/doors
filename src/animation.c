@@ -3,6 +3,7 @@
 #include "client.h"
 #include "desktop/scene.h"
 #include "effects/effects.h"
+#include "input/cursor.h"
 #include "macros.h"
 #include "output/output.h"
 #include "overview.h"
@@ -308,9 +309,10 @@ static void finish_desktop_slide(animation_entry_t *entry) {
 	wl_list_for_each(d, &output->desk_list, link)
 		desktop_scene_reset_position(d);
 
-	if (output->desk != NULL)
+	if (output->desk != NULL) {
 		workspace_update_visibility(output, output->desk);
-	else
+		cursor_rebase();
+	} else
 		schedule_output(output);
 }
 
@@ -340,8 +342,10 @@ static void finish_workspace_slide(animation_entry_t *entry) {
 	wl_list_remove(&entry->link);
 	free(entry);
 
-	if (special_desk != NULL && output != NULL && output->desk != NULL)
+	if (special_desk != NULL && output != NULL && output->desk != NULL) {
 		workspace_update_visibility(output, output->desk);
+		cursor_rebase();
+	}
 }
 
 void animation_finish_workspace_slides(output_t *output) {

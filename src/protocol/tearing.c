@@ -23,6 +23,9 @@ static void handle_tearing_controller_set_hint(struct wl_listener *listener, voi
 static void handle_tearing_controller_destroy(struct wl_listener *listener, void *data) {
 	(void)data;
 	tearing_controller_t *controller = wl_container_of(listener, controller, destroy);
+	view_t *view = view_from_wlr_surface(controller->tearing_control->surface);
+	if (view)
+		view->tearing_hint = WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC;
 	wl_list_remove(&controller->set_hint.link);
 	wl_list_remove(&controller->destroy.link);
 	free(controller);

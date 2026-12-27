@@ -39,7 +39,6 @@ typedef struct output_t {
 	struct wl_listener map_lock_surface;
 
 	bool enabled;
-	bool allow_tearing;
 	bool frame_scheduled;
 	bool frame_commit_failed;
 	bool frame_needs_modeset;
