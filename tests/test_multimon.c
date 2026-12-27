@@ -1578,10 +1578,9 @@ static void run_tests(void) {
 				pid_t client_fill = spawn_client("root-fill");
 				node_t *n_fill = wait_for_node("root-fill", 5000);
 				CHECK(n_fill != NULL);
-				// wait for the first layout to settle; a pending transaction can leave
-				// a fade animation active, which blocks the resize animation below
+				// fade animation blocks resize animation below
 				for (int waited = 0; n_fill != NULL && (n_fill->client->content_rectangle.width <= 0 ||
-						transaction_layout_pending(n_fill)) && waited < 5000; waited += 10)
+					transaction_layout_pending(n_fill)) && waited < 5000; waited += 10)
 					pump_ms(10);
 				pump_ms(20);
 				if (n_fill != NULL && n_fill->client != NULL && n_fill->client->view != NULL) {

@@ -1428,6 +1428,11 @@ bool animation_apply_geometry_from(node_t *node, struct wlr_scene_tree *scene_tr
 
 	animation_entry_t *entry = find_animation(node);
 	if (entry) {
+		// keep running animation when layout target did not change
+		if (entry->kind == ANIM_KIND_GEOMETRY && entry->to.x == target.x && entry->to.y == target.y &&
+			entry->to.width == target.width && entry->to.height == target.height)
+			return true;
+
 		double e = entry->eased;
 		from.x = (int)(entry->from.x + (entry->to.x - entry->from.x) * e);
 		from.y = (int)(entry->from.y + (entry->to.y - entry->from.y) * e);

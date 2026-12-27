@@ -743,7 +743,8 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 			if (!is_popup && hover && hover->node)
 				node = hover->node;
 
-			if (node && node->output && node->desktop && node->desktop == node->output->desk) {
+			if (node && node->output && node->desktop && node->desktop == node->output->desk &&
+					node->desktop->focus != node) {
 				const double max_scroll = (double)settings.focus_follows_mouse_max_scroll / 100.0;
 				if (layout_focus_scroll_distance(node->desktop, node) <= max_scroll)
 					focus_node(node->output, node->desktop, node);
