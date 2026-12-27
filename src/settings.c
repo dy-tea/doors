@@ -110,7 +110,7 @@ settings_t settings = {
 	.blur_passes = 1,
 	.blur_radius = 5.0f,
 	.blur_downsample = 4,
-	.blur_full_res = true,
+	.blur_full_res = false,
 	.blur_offset = 3.0f,
 	.blur_saturation = 1.5f,
 	.blur_vibrancy = 0.0f,
@@ -136,7 +136,7 @@ settings_t settings = {
 	.acrylic_tint_strength = 0.3f,
 	.acrylic_noise_strength = 0.02f,
 	.acrylic_light_anchor = {0.5f, 0.5f},
-	.acrylic_blur_passes = 4,
+	.acrylic_blur_passes = 1,
 
 	// overview
 	.overview_zoom = 0.75f,
@@ -183,7 +183,7 @@ settings_t settings = {
 	// idle and power
 	.idle_timeout = 0,
 	.idle_dpms = true,
-	.realtime_scheduling = false,
+	.realtime_scheduling = true,
 
 	// transactions and debugging
 	.txn_timeout_ms = 200,

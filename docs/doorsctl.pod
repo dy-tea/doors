@@ -681,7 +681,7 @@ Sets the acrylic noise strength. Defaults to C<0.02>.
 
 C<doorsctl config acrylic_blur_passes [I<n>]>
 
-Sets the acrylic blur passes. Defaults to C<4>.
+Sets the acrylic blur passes. Defaults to C<1>.
 
 =item I<shadow_size>
 
@@ -781,7 +781,7 @@ Get or set automatic DPMS on idle. Defaults to C<true>.
 
 C<doorsctl config realtime_scheduling [true|false]>
 
-Get or set real-time scheduling. Defaults to C<false>.
+Get or set real-time scheduling. Defaults to C<true>.
 
 =item I<record_history>
 
