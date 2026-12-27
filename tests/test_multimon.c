@@ -13,6 +13,7 @@
 #include "str.h"
 #include "test.h"
 #include "tiling_drag.h"
+#include "transaction.h"
 #include "tree.h"
 #include "tree_focus.h"
 #include "view.h"
@@ -1577,7 +1578,12 @@ static void run_tests(void) {
 				pid_t client_fill = spawn_client("root-fill");
 				node_t *n_fill = wait_for_node("root-fill", 5000);
 				CHECK(n_fill != NULL);
-				pump_ms(150);
+				// wait for the first layout to settle; a pending transaction can leave
+				// a fade animation active, which blocks the resize animation below
+				for (int waited = 0; n_fill != NULL && (n_fill->client->content_rectangle.width <= 0 ||
+						transaction_layout_pending(n_fill)) && waited < 5000; waited += 10)
+					pump_ms(10);
+				pump_ms(20);
 				if (n_fill != NULL && n_fill->client != NULL && n_fill->client->view != NULL) {
 					CHECK(n_fill->desktop == rd1);
 					CHECK(rd1->root != n_one && rd1->root != n_fill);
