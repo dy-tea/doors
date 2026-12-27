@@ -100,10 +100,12 @@ static void out_list(ipc_args_t *a) {
 			"    \"phys_width\": %d,\n"
 			"    \"phys_height\": %d,\n"
 			"    \"hdr\": %s,\n"
+			"    \"allow_tearing\": %s,\n"
 			"    \"enabled\": %s\n"
 			"  }", wo->name ? wo->name : "", wo->description ? wo->description : "", wo->make ? wo->make : "",
 				wo->model ? wo->model : "", wo->serial ? wo->serial : "", wo->width, wo->height,
 				wo->refresh / 1000.0f, wo->scale, wo->phys_width, wo->phys_height, str_bool_text(o->hdr),
+				str_bool_text(o->allow_tearing_set ? o->allow_tearing : settings.allow_tearing),
 				str_bool_text(wo->enabled));
 	}
 	ipc_buff(&b, "\n]\n");

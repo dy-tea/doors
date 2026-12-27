@@ -23,6 +23,7 @@
 #include "tiling_drag.h"
 #include "tree.h"
 #include "types.h"
+#include "view.h"
 #include <libinput.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -739,12 +740,13 @@ static void process_cursor_motion(const uint32_t time, double dx, double dy, dou
 
 			const struct wlr_xdg_surface *xdg_surface = wlr_xdg_surface_try_from_wlr_surface(surface);
 			const bool is_popup = xdg_surface != NULL && xdg_surface->role == WLR_XDG_SURFACE_ROLE_POPUP;
-			const view_t *hover = type ? view_from_wlr_surface(surface) : NULL;
+			view_t *hover = type ? view_from_wlr_surface(surface) : NULL;
 			if (!is_popup && hover && hover->node)
 				node = hover->node;
 
+			// skip only when this node already has node, output and keyboard focus
 			if (node && node->output && node->desktop && node->desktop == node->output->desk &&
-					node->desktop->focus != node) {
+					seat->keyboard_state.focused_surface != view_wlr_surface(hover)) {
 				const double max_scroll = (double)settings.focus_follows_mouse_max_scroll / 100.0;
 				if (layout_focus_scroll_distance(node->desktop, node) <= max_scroll)
 					focus_node(node->output, node->desktop, node);
