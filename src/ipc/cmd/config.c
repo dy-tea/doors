@@ -44,6 +44,12 @@ static void on_border_color(void) {
 	refresh_border_colors();
 }
 
+static void on_tiling_drag_indicator_color(void) {
+	refresh_border_color_cache();
+	if (server.tiling_drag.indicator)
+		wlr_scene_rect_set_color(server.tiling_drag.indicator, settings.tiling_drag_indicator_color_rgba);
+}
+
 static void on_keyboard_grouping(void) {
 	keyboard_reapply_grouping();
 }
@@ -240,7 +246,7 @@ const setting_t settings_table[] = {
 	S("presel_feedback_color", NULL, settings.presel_feedback_color,
 		sizeof(settings.presel_feedback_color), SETTING_HEX | SETTING_COMMIT, on_border_color),
 	S("tiling_drag_indicator_color", NULL, settings.tiling_drag_indicator_color,
-		sizeof(settings.tiling_drag_indicator_color), SETTING_HEX, NULL),
+		sizeof(settings.tiling_drag_indicator_color), SETTING_HEX, on_tiling_drag_indicator_color),
 
 	/* text */
 	S("text_font", NULL, settings.text_font, sizeof(settings.text_font), 0, on_text),
