@@ -82,6 +82,7 @@ void effects_invalidate_mica(effects_output_t *ctx);
 
 void effects_output_frame(output_t *output, struct wlr_scene_output *scene_output);
 void effects_dirty_rounded_view(view_t *view);
+struct wlr_box effects_rounded_frame_rect(view_t *view);
 void effects_update_slide_blur(output_t *output, view_t *tl);
 void effects_evict_buffers(void);
 

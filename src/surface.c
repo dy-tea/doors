@@ -1,6 +1,6 @@
-#include "animation.h"
 #include "client.h"
 #include "effects/backend.h"
+#include "effects/effects.h"
 #include "layout/tree.h"
 #include "output/output.h"
 #include "server.h"
@@ -386,50 +386,6 @@ void surface_rounded_fini(surface_rounded_t *rounded) {
 	rounded_release(rounded);
 }
 
-static struct wlr_box view_rounded_frame_box(view_t *view) {
-	client_t *c = view->node->client;
-	struct wlr_box container;
-	if (c->state == STATE_FULLSCREEN && view->node->output)
-		container = view->node->output->rectangle;
-	else if (c->state == STATE_FLOATING)
-		container = c->floating_rectangle;
-	else
-		container = c->tiled_rectangle;
-
-	struct wlr_box anim;
-	if (animation_get_geometry_progress(view, &anim)) {
-		container.x = anim.x;
-		container.y = anim.y;
-		container.width = anim.width;
-		container.height = anim.height;
-	}
-
-	view_layout_t layout = {0};
-	view_resolve_layout(view, container, decoration_insets_for(view), &layout);
-	struct wlr_box frame = layout.frame;
-
-	struct wlr_box anim_off = {0};
-	struct wlr_box anim_size = {0};
-	if (animation_get_resize_border(view, &anim_off,
-			&anim_size) && anim_size.width > 0 && anim_size.height > 0) {
-		frame = (struct wlr_box){
-			.x = anim_off.x,
-			.y = anim_off.y,
-			.width = anim_size.width,
-			.height = anim_size.height,
-		};
-	}
-
-	if (c->state != STATE_FULLSCREEN) {
-		int bw = node_border_width(view->node);
-		frame.x -= bw;
-		frame.y -= bw;
-		frame.width += 2 * bw;
-		frame.height += 2 * bw;
-	}
-	return frame;
-}
-
 void surface_rounded_damage_output(view_t *view) {
 	if (!view || !view->node || !view->node->client)
 		return;
@@ -440,7 +396,14 @@ void surface_rounded_damage_output(view_t *view) {
 	if (!so)
 		return;
 
-	struct wlr_box box = view_rounded_frame_box(view);
+	struct wlr_box box = effects_rounded_frame_rect(view);
+	if (view->node->client->state != STATE_FULLSCREEN) {
+		int bw = node_border_width(view->node);
+		box.x -= bw;
+		box.y -= bw;
+		box.width += 2 * bw;
+		box.height += 2 * bw;
+	}
 	if (box.width <= 0 || box.height <= 0)
 		return;
 	box.x -= output->lx;

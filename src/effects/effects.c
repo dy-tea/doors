@@ -442,7 +442,6 @@ static void hide_workspace_slide_out_tree(output_t *output, node_t *node,
 
 static struct wlr_box get_client_rect(view_t *tl);
 static struct wlr_box get_animated_client_rect(view_t *tl);
-static struct wlr_box rounded_frame_rect(view_t *tl);
 static struct wlr_box get_animated_visible_rect(view_t *tl);
 
 // union of rects hidden during shared backdrop capture
@@ -745,7 +744,7 @@ static bool region_intersects_damage(effects_output_t *ctx, pixman_region32_t *d
 static void build_blur_mask_params(view_t *tl, output_t *output, int w, int h,
 		struct be_corner_mask_params *params) {
 	client_t *c = tl->node->client;
-	struct wlr_box frame = rounded_frame_rect(tl);
+	struct wlr_box frame = effects_rounded_frame_rect(tl);
 	int bw_i = (c->state == STATE_FULLSCREEN) ? 0 : node_border_width(tl->node);
 	float inner_r = (c->border_radius > (float)bw_i) ? c->border_radius - (float)bw_i : 0.0f;
 	memset(params, 0, sizeof(*params));
@@ -893,7 +892,7 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 		// recompute mask only when window shape changed or backdrop behind it changed
 		bool shape_changed = !tl->blur->blur_mask_valid || region_dirty ||
 			memcmp(&tl->blur->blur_mask_params, &params, sizeof(params)) != 0;
-		struct wlr_box anim_r = rounded_frame_rect(tl);
+		struct wlr_box anim_r = effects_rounded_frame_rect(tl);
 		bool backdrop_changed = region_intersects_damage(ctx, damage, anim_r.x - output->lx,
 			anim_r.y - output->ly, anim_r.width, anim_r.height);
 		if (!shape_changed && !backdrop_changed)
@@ -964,7 +963,7 @@ static struct wlr_box clip_blur_rect_to_frame(const pixman_box32_t *box, const i
 
 static void update_masked_blur_window(view_t *tl, output_t *output, struct wlr_buffer *buf,
 		const pixman_box32_t *boxes, int n_rects) {
-	struct wlr_box frame = rounded_frame_rect(tl);
+	struct wlr_box frame = effects_rounded_frame_rect(tl);
 	int tree_x = 0, tree_y = 0, sox = 0, soy = 0;
 	if (!wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y) || !view_get_surface_offset(tl,
 			&sox, &soy)) {
@@ -1391,7 +1390,7 @@ static bool rebuild_live_acrylic(output_t *output, pixman_region32_t *damage,
 
 		client_t *c = tl->node->client;
 		if (c && c->border_radius > 0.0f && c->state != STATE_FULLSCREEN) {
-			struct wlr_box content_r = rounded_frame_rect(tl);
+			struct wlr_box content_r = effects_rounded_frame_rect(tl);
 			float ow = (float)w, oh = (float)h;
 			float win_u = (float)(content_r.x - output->lx) / ow;
 			float win_v = (float)(content_r.y - output->ly) / oh;
@@ -1442,7 +1441,7 @@ static void push_acrylic_to_toplevels(output_t *output) {
 
 		client_t *c = tl->node->client;
 		bool masked = c && c->border_radius > 0.0f && c->state != STATE_FULLSCREEN;
-		struct wlr_box r = masked ? rounded_frame_rect(tl) : get_animated_client_rect(tl);
+		struct wlr_box r = masked ? effects_rounded_frame_rect(tl) : get_animated_client_rect(tl);
 
 		struct wlr_fbox src;
 		int dw, dh;
@@ -1564,7 +1563,7 @@ static void push_mica_to_toplevels(output_t *output) {
 				tl->blur->mica_win_gen = ctx->mica_gen;
 				tl->blur->mica_win_valid = true;
 			}
-			struct wlr_box frame = rounded_frame_rect(tl);
+			struct wlr_box frame = effects_rounded_frame_rect(tl);
 			int tree_x = 0, tree_y = 0;
 			if (!wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y)) {
 				wlr_scene_buffer_set_buffer(tl->blur->mica_node, NULL);
@@ -1769,7 +1768,7 @@ static bool blur_render_shadow(view_t *tl) {
 	if (c->state == STATE_FULLSCREEN)
 		return false;
 
-	const struct wlr_box frame = rounded_frame_rect(tl);
+	const struct wlr_box frame = effects_rounded_frame_rect(tl);
 	if (frame.width <= 0 || frame.height <= 0)
 		return false;
 
@@ -1897,7 +1896,7 @@ static bool blur_render_glow(view_t *tl) {
 	if (settings.glow_range <= 0.0f)
 		return false;
 
-	const struct wlr_box frame = rounded_frame_rect(tl);
+	const struct wlr_box frame = effects_rounded_frame_rect(tl);
 	if (frame.width <= 0 || frame.height <= 0)
 		return false;
 
@@ -2130,7 +2129,7 @@ void effects_dirty_rounded_view(view_t *view) {
 
 // the box the rounded border, corner masks and material effects wrap, in output
 // coordinates
-static struct wlr_box rounded_frame_rect(view_t *tl) {
+struct wlr_box effects_rounded_frame_rect(view_t *tl) {
 	tl->decoration_insets = decoration_insets_for(tl);
 	struct wlr_box container_r = get_animated_client_rect(tl);
 	view_layout_t layout = {0};
@@ -2512,7 +2511,7 @@ static void process_rounded_view(output_t *output, view_t *tl) {
 		return;
 
 	client_t *c = tl->node->client;
-	struct wlr_box frame = rounded_frame_rect(tl);
+	struct wlr_box frame = effects_rounded_frame_rect(tl);
 	if (frame.width <= 0 || frame.height <= 0)
 		return;
 
@@ -3119,7 +3118,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 				int size = (int)settings.shadow_size;
 				if (tl->shadow->shadow_node && size > 0) {
 					int bw_i = node_border_width(tl->node);
-					const struct wlr_box frame = rounded_frame_rect(tl);
+					const struct wlr_box frame = effects_rounded_frame_rect(tl);
 					int buf_w = frame.width + 2 * (bw_i + size);
 					int buf_h = frame.height + 2 * (bw_i + size);
 					if (buf_w > 0 && buf_h > 0) {
@@ -3289,7 +3288,7 @@ after_capture:
 			if (transaction_layout_pending(tl->node))
 				continue;
 
-			struct wlr_box content = rounded_frame_rect(tl);
+			struct wlr_box content = effects_rounded_frame_rect(tl);
 
 			if (tl->geometry.width <= 0 || tl->geometry.height <= 0)
 				continue;

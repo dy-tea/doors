@@ -190,14 +190,11 @@ static void apply_float_rect(node_t *n, struct wlr_box r) {
 	// keep the position, but hold the size to the rule limits
 	r = float_frame_apply_limits(n, r);
 	const struct wlr_scene_tree *st = client_get_scene_tree(c);
-	if (st != NULL && (st->node.x != r.x || st->node.y != r.y)) {
-		if (n->output)
-			effects_dirty_rounded_view(n->client->view);
-	}
-
 	c->floating_rectangle = r;
 	c->arranged_rectangle = r;
 	n->pending.rectangle = r;
+	if (st != NULL && (st->node.x != r.x || st->node.y != r.y))
+		effects_dirty_rounded_view(c->view);
 
 	node_set_dirty(n);
 }
@@ -243,8 +240,7 @@ void float_node_move_drag(node_t *n, const double x, const double y) {
 	struct wlr_scene_tree *st = client_get_scene_tree(c);
 	if (st != NULL && (st->node.x != nx || st->node.y != ny)) {
 		wlr_scene_node_set_position(&st->node, nx, ny);
-		if (n->output)
-			effects_dirty_rounded_view(n->client->view);
+		effects_dirty_rounded_view(c->view);
 	}
 
 	node_set_dirty(n);

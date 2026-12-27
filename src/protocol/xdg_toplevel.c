@@ -208,9 +208,9 @@ static void xdg_toplevel_set_floating(xdg_toplevel_t *toplevel, node_t *n, outpu
 	});
 	wlr_scene_node_set_position(&toplevel->view.scene_tree->node, n->client->floating_rectangle.x,
 		n->client->floating_rectangle.y);
-	effects_dirty_rounded_view(&toplevel->view);
 	n->client->last_state = STATE_TILED;
 	n->client->state = STATE_FLOATING;
+	effects_dirty_rounded_view(&toplevel->view);
 	node_set_hidden(n, false);
 	client_set_visible(n->client, true);
 }

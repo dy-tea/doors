@@ -386,8 +386,7 @@ static void process_cursor_move(void) {
 		struct wlr_scene_node *stn = &view->scene_tree->node;
 		if (stn->x != x || stn->y != y) {
 			wlr_scene_node_set_position(stn, x, y);
-			if (view->node->output)
-				effects_dirty_rounded_view(view);
+			effects_dirty_rounded_view(view);
 		}
 	}
 
@@ -411,8 +410,7 @@ static void apply_floating_frame(view_t *view, const struct wlr_box frame) {
 		struct wlr_scene_node *stn = &view->scene_tree->node;
 		if (stn->x != frame.x || stn->y != frame.y) {
 			wlr_scene_node_set_position(stn, frame.x, frame.y);
-			if (view->node->output)
-				effects_dirty_rounded_view(view);
+			effects_dirty_rounded_view(view);
 		}
 	}
 
