@@ -485,6 +485,7 @@ static void overview_stop(const bool restore_visibility) {
 		wlr_scene_node_set_enabled(&overview.tree->node, false);
 	if (overview.refresh_timer != NULL)
 		wl_event_source_timer_update(overview.refresh_timer, 0);
+	desktop_snapshot_fini();
 
 	overview.open = false;
 	overview.closing = false;
@@ -682,6 +683,7 @@ void overview_fini(void) {
 		overview.refresh_timer = NULL;
 	}
 	overview_clear_rows();
+	desktop_snapshot_fini();
 	if (overview.tree != NULL) {
 		wlr_scene_node_destroy(&overview.tree->node);
 		overview.tree = NULL;
