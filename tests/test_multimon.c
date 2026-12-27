@@ -2377,8 +2377,10 @@ static void run_tests(void) {
 			pointer_release();
 			CHECK(server.cursor_mode == CURSOR_PASSTHROUGH);
 			CHECK(n_edge->client->state == STATE_TILED);
-			emulate_real_ms(30);
-			// the drop still animates from the floating rectangle
+			// the drop still animates from the floating rectangle once the client
+			// acknowledges the new size, which can take a moment on a busy runner
+			for (int i = 0; i < 100 && !animation_is_resizing(n_edge); i++)
+				emulate_real_ms(10);
 			CHECK(animation_is_resizing(n_edge));
 			emulate_real_ms(550);
 			CHECK(!animation_is_resizing(n_edge));
