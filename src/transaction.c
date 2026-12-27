@@ -321,9 +321,9 @@ static void arrange_node_geometry(node_t *node, transaction_inst_t *instruction)
 		}
 	}
 
-	if (node->output && scene_tree && (scene_tree->node.x != rect->x || scene_tree->node.y != rect->y ||
-		tiled_resized))
-		effects_dirty_rounded(node->output);
+	if (node->output && scene_tree && node->client && node->client->view &&
+		(scene_tree->node.x != rect->x || scene_tree->node.y != rect->y || tiled_resized))
+		effects_dirty_rounded_view(node->client->view);
 
 	if (!interactive && !drag_move && node->client->view && tiled_resized)
 		animation_start_resize(node->client->view, instruction->previous_tiled_rectangle, *rect);

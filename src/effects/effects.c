@@ -2121,16 +2121,11 @@ static bool blur_render_border(view_t *tl, struct wlr_box content) {
 	return true;
 }
 
-void effects_dirty_rounded(output_t *output) {
-	view_t *tl;
-	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->rounded || !tl->node || !tl->node->client)
-			continue;
-		if (tl->node->output && tl->node->output == output) {
-			tl->rounded->round_dirty = true;
-			surface_rounded_damage_output(tl);
-		}
-	}
+void effects_dirty_rounded_view(view_t *view) {
+	if (!view || !view->rounded || !view->node || !view->node->client)
+		return;
+	view->rounded->round_dirty = true;
+	surface_rounded_damage_output(view);
 }
 
 // the box the rounded border, corner masks and material effects wrap, in output
