@@ -652,6 +652,7 @@ static void gles2_fini(void) {
 	if (!g)
 		return;
 	egl_make_current();
+	glFinish();
 	glDeleteProgram(g->prog_kawase);
 	glDeleteProgram(g->prog_blur_down);
 	glDeleteProgram(g->prog_blur_up);
@@ -749,6 +750,7 @@ static void gles2_output_fini(be_output_state_t *state) {
 	if (!g)
 		return;
 	egl_make_current();
+	glFinish();
 	destroy_fbo((GLuint *)&state->capture.native_handle[0],
 		(GLuint *)&state->capture.native_handle[1]);
 	destroy_fbo((GLuint *)&state->combined_capture.native_handle[0],
@@ -847,7 +849,7 @@ static void gles2_frame_begin(void) {
 }
 
 static void gles2_frame_end(void) {
-	glFinish();
+	glFlush();
 	egl_unset_current();
 }
 
