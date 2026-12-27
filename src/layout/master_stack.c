@@ -2,11 +2,13 @@
 #include "layout/layout.h"
 #include "layout/master_stack.h"
 #include "output/output.h"
+#include "server.h"
 #include "tree.h"
 #include "view.h"
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
 
@@ -18,6 +20,8 @@ typedef struct {
 	int count;
 	double drag_initial_ratio, drag_extent;
 	int drag_sign;
+	uint64_t drag_divider;
+	int drag_offset;
 } master_stack_state_t;
 
 // the desktop's master-stack state, created with defaults on first use
@@ -69,6 +73,8 @@ static int ms_count(desktop_t *d) {
 typedef struct {
 	uint64_t order;
 	bool master;
+	uint64_t above, below;
+	int offset, min_offset, max_offset;
 } master_stack_client_t;
 
 static uint64_t next_client_order = 1;
@@ -284,8 +290,39 @@ static int master_span_size(desktop_t *d, int span, int gap_count, int gap) {
 static void apply_group(output_t *m, desktop_t *d, node_t **nodes, const int count,
 		const struct wlr_box area, const int gap, const bool vertical, struct wlr_box *geoms) {
 	distribute_area(area, geoms, count, gap, vertical);
-	for (int i = 0; i < count; i++)
+	const int min_height = vertical && count ? MIN(32, geoms[count - 1].height) : 0;
+	int room = 0;
+	for (int i = 0; vertical && i < count; i++)
+		room += geoms[i].height - min_height;
+	int previous = 0;
+	// Each internal divider belongs to the upper slot, relative to its equal share.
+	for (int i = 0; i < count; i++) {
+		master_stack_client_t *slot = ms_client(nodes[i]->client);
+		if (!slot)
+			continue;
+		slot->above = vertical && i > 0 ? ms_client_order(nodes[i - 1]->client) : 0;
+		const uint64_t below = vertical && i + 1 < count ? ms_client_order(nodes[i + 1]->client) : 0;
+		if (slot->below != below)
+			slot->offset = 0;
+		slot->below = below;
+		if (!below)
+			continue;
+
+		room -= geoms[i].height + previous - min_height;
+		slot->offset = CLAMP(slot->offset, min_height - geoms[i].height, room);
+		previous = slot->offset;
+		geoms[i].height += slot->offset;
+		geoms[i + 1].y += slot->offset;
+		geoms[i + 1].height -= slot->offset;
+	}
+	for (int i = 0; i < count; i++) {
+		master_stack_client_t *slot = ms_client(nodes[i]->client);
+		if (slot && slot->below) {
+			slot->min_offset = slot->offset - geoms[i].height + min_height;
+			slot->max_offset = slot->offset + geoms[i + 1].height - min_height;
+		}
 		set_node_geom(nodes[i], geoms[i], m, d);
+	}
 }
 
 static bool arrange_center(output_t *m, desktop_t *d, node_t **nodes, const int mc, const int sc,
@@ -862,7 +899,26 @@ bool master_stack_swap(output_t *m, desktop_t *d, const direction_t direction) {
 	return true;
 }
 
-// a drag along the master/stack split resizes the master area instead of a tree split
+static master_stack_client_t *column_divider(desktop_t *d, node_t *n, bool top) {
+	master_stack_client_t *slot = n ? ms_client(n->client) : NULL;
+	if (!slot || !top)
+		return slot && slot->below ? slot : NULL;
+	if (!slot->above)
+		return NULL;
+
+	node_t **nodes = NULL;
+	const int count = collect_tiled_leaves(d, &nodes);
+	master_stack_client_t *upper = NULL;
+	for (int i = 0; i < count; i++) {
+		if (ms_client_order(nodes[i]->client) == slot->above) {
+			upper = ms_client(nodes[i]->client);
+			break;
+		}
+	}
+	free(nodes);
+	return upper && upper->below == slot->order ? upper : NULL;
+}
+
 static bool master_stack_resize(output_t *m, desktop_t *d, const direction_t dir,
 		const double delta) {
 	if (d == NULL)
@@ -873,7 +929,17 @@ static bool master_stack_resize(output_t *m, desktop_t *d, const direction_t dir
 	const bool horizontal_split = orientation == MASTER_LEFT || orientation == MASTER_RIGHT ||
 		orientation == MASTER_CENTER;
 
-	// the other axis still resizes the split tree
+	if (!horizontal && m && d->focus && d->focus->client && IS_TILED(d->focus->client)) {
+		master_stack_client_t *slot = column_divider(d, d->focus, false);
+		if (!slot)
+			slot = column_divider(d, d->focus, true);
+		if (slot) {
+			const int offset = slot->offset + (int)(delta * m->usable_area.height);
+			slot->offset = CLAMP(offset, slot->min_offset, slot->max_offset);
+			arrange(m, d, true);
+			return true;
+		}
+	}
 	if (horizontal != horizontal_split)
 		return true;
 
@@ -908,12 +974,12 @@ static bool master_stack_resize_edges(const desktop_t *d, const node_t *n, uint3
 	int count = 0, mc = 0;
 	const int index = master_stack_node_index((desktop_t *)d, n, &count, &mc);
 	const int sc = count - mc;
-	if (index < 0 || mc <= 0 || sc <= 0)
+	if (index < 0)
 		return true;
 
 	const master_area_orientation_t orientation = ms_effective_orientation((desktop_t *)d, sc);
 	const bool master = index < mc;
-	switch (orientation) {
+	if (mc > 0 && sc > 0) switch (orientation) {
 	case MASTER_LEFT:
 		*edges = master ? WLR_EDGE_RIGHT : WLR_EDGE_LEFT;
 		break;
@@ -935,6 +1001,11 @@ static bool master_stack_resize_edges(const desktop_t *d, const node_t *n, uint3
 		break;
 	}
 
+	const master_stack_client_t *slot = ms_client(n->client);
+	if (slot && slot->above)
+		*edges |= WLR_EDGE_TOP;
+	if (slot && slot->below)
+		*edges |= WLR_EDGE_BOTTOM;
 	return true;
 }
 
@@ -948,6 +1019,16 @@ static bool master_stack_pointer_resize_begin(output_t *m, desktop_t *d, node_t 
 		return false;
 
 	s->drag_extent = 0.0;
+	s->drag_divider = 0;
+	if (edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) {
+		master_stack_client_t *slot = column_divider(d, n, edges & WLR_EDGE_TOP);
+		if (slot) {
+			s->drag_divider = slot->order;
+			s->drag_offset = slot->offset;
+			if (!(edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)))
+				return true;
+		}
+	}
 
 	int count = 0, mc = 0;
 	const int index = master_stack_node_index(d, n, &count, &mc);
@@ -985,14 +1066,22 @@ static bool master_stack_pointer_resize_begin(output_t *m, desktop_t *d, node_t 
 static bool master_stack_pointer_resize_update(output_t *m, desktop_t *d, node_t *n,
 		const double delta) {
 	(void)m;
-	(void)n;
 	if (d == NULL)
 		return false;
 
 	master_stack_state_t *s = ms_state(d);
-	if (s == NULL || s->drag_extent <= 0.0)
+	if (s == NULL)
 		return false;
 
+	if (s->drag_divider && n && n->client) {
+		// Corner drags pass the horizontal delta to the layout callback.
+		const double dy = s->drag_extent > 0 && server.cursor ? server.cursor->y - server.grab_y : delta;
+		master_stack_client_t *slot = column_divider(d, n, ms_client_order(n->client) != s->drag_divider);
+		if (slot && slot->order == s->drag_divider)
+			slot->offset = CLAMP((int)(s->drag_offset + dy), slot->min_offset, slot->max_offset);
+	}
+	if (s->drag_extent <= 0.0)
+		return s->drag_divider != 0;
 	double ratio = s->drag_initial_ratio + (double)s->drag_sign * delta / s->drag_extent;
 	ratio = CLAMP(ratio, 0.1, 0.9);
 	s->ratio = (float)ratio;
