@@ -23,6 +23,7 @@ static const str_pair_t rule_flag_names[] = {
 	{"shadow", RULE_TYPE_SHADOW},
 	{"glow", RULE_TYPE_GLOW},
 	{"block_out_from_screenshare", RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE},
+	{"allow_tearing", RULE_TYPE_ALLOW_TEARING},
 	{"shortcuts_inhibitor", RULE_TYPE_SHORTCUTS_INHIBITOR},
 	{"animations_disable", RULE_TYPE_ANIM_DISABLE},
 	{"no_dim", RULE_TYPE_NO_DIM},

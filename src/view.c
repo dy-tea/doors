@@ -1268,6 +1268,7 @@ void view_send_frame_done(view_t *view) {
 
 bool view_init(view_t *view, view_type_t type) {
 	view->type = type;
+	view->tearing_hint = WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC;
 	wl_list_init(&view->link);
 
 	// create parent scene tree container

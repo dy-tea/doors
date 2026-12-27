@@ -64,6 +64,7 @@ struct output_config {
 	enum output_config_render_bit_depth render_bit_depth;
 	enum output_config_subpixel subpixel;
 	struct wlr_color_transform *color_transform;
+	int allow_tearing;
 	int max_render_time;
 	bool hdr_enabled, hdr_set;
 };

@@ -240,6 +240,8 @@ bool list_rules(char *buf, size_t buf_size) {
 		if (r->consequence.has & RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE)
 			ipc_buff(&b, "block_out_from_screenshare=%s ",
 				r->consequence.flags & RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE ? "on" : "off");
+		if (r->consequence.has & RULE_TYPE_ALLOW_TEARING)
+			ipc_buff(&b, "allow_tearing=%s ", r->consequence.flags & RULE_TYPE_ALLOW_TEARING ? "on" : "off");
 		if (r->consequence.has & RULE_TYPE_SHORTCUTS_INHIBITOR)
 			ipc_buff(&b, "shortcuts_inhibitor=%s ",
 				r->consequence.flags & RULE_TYPE_SHORTCUTS_INHIBITOR ? "on" : "off");
@@ -633,6 +635,11 @@ void rule_apply_consequence(node_t *node, client_t *client, const rule_consequen
 
 	if (rule->has & RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE)
 		client->flags.block_out_from_screenshare = rule_flag(rule, RULE_TYPE_BLOCK_OUT_FROM_SCREENSHARE);
+
+	if (rule->has & RULE_TYPE_ALLOW_TEARING) {
+		client->flags.allow_tearing = rule_flag(rule, RULE_TYPE_ALLOW_TEARING);
+		client->flags.allow_tearing_from_rule = true;
+	}
 
 	if (rule->has & RULE_TYPE_GROUP)
 		client->flags.deny_group = !rule_flag(rule, RULE_TYPE_GROUP);
@@ -1081,12 +1088,32 @@ static bool rule_reconcile_geometry(node_t *node, const rule_consequence_t *rule
 	return changed;
 }
 
+static bool rule_reconcile_tearing(client_t *client, const rule_consequence_t *rule) {
+	const bool has = rule != NULL && (rule->has & RULE_TYPE_ALLOW_TEARING);
+	if (has) {
+		const bool allow = rule_flag(rule, RULE_TYPE_ALLOW_TEARING);
+		if (!client->flags.allow_tearing_from_rule || client->flags.allow_tearing != allow) {
+			client->flags.allow_tearing = allow;
+			client->flags.allow_tearing_from_rule = true;
+			return true;
+		}
+		return false;
+	}
+	if (client->flags.allow_tearing_from_rule) {
+		client->flags.allow_tearing = 0;
+		client->flags.allow_tearing_from_rule = 0;
+		return true;
+	}
+	return false;
+}
+
 static bool rule_reconcile_effects(node_t *node, const rule_consequence_t *rule) {
 	client_t *client = node->client;
 	if (client == NULL)
 		return false;
 
 	bool changed = false;
+	changed |= rule_reconcile_tearing(client, rule);
 	changed |= rule_reconcile_opacity(client, rule);
 	changed |= rule_reconcile_border_colors(client, rule);
 	changed |= rule_reconcile_border_size(client, rule);

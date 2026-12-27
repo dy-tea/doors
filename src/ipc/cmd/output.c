@@ -263,6 +263,15 @@ static void out_hdr(ipc_args_t *a) {
 	apply_ok(a, "Output hdr");
 }
 
+static void out_tearing(ipc_args_t *a) {
+	long value;
+	if (!ipc_enum(a, "state", parse_bool_values, &value))
+		return;
+
+	ctx_of(a)->oc->allow_tearing = value ? 1 : 0;
+	apply_ok(a, "Output allow_tearing");
+}
+
 static struct wlr_color_transform *load_icc(const char *path) {
 	int fd = open(path, O_RDONLY | O_NOCTTY | O_CLOEXEC);
 	if (fd == -1)
@@ -671,6 +680,8 @@ const ipc_sub_t output_subs[] = {
 	IPC_SUB("color_profile", NULL, "output <name> color_profile gamma22|srgb|icc <path>",
 		out_color_profile),
 	IPC_SUB("hdr", NULL, "output <name> hdr on|off", out_hdr),
+	IPC_SUBA("allow_tearing", "tearing", "\0--allow-tearing",
+		"output <name> allow_tearing|tearing on|off", out_tearing),
 	IPC_SUB("max_render_time", NULL, "output <name> max_render_time off|<ms>", out_max_render_time),
 	IPC_SUBA("focus", "-f", "--focus", "output <name> focus|-f|--focus", out_focus),
 	IPC_SUBA("rename", "-n", "--rename", "output <name> rename|-n|--rename <name>", out_rename),

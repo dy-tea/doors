@@ -234,12 +234,18 @@ static bool output_has_fullscreen_cover(const output_t *output) {
 }
 
 static bool output_can_tear(const output_t *output) {
-	if (output == NULL || !settings.allow_tearing || !output_has_fullscreen_cover(output))
+	if (output == NULL || !output_has_fullscreen_cover(output))
+		return false;
+
+	if (!(output->allow_tearing_set ? output->allow_tearing : settings.allow_tearing))
 		return false;
 
 	const client_t *client = output_fullscreen_client(output);
 	if (client == NULL || client->view == NULL)
 		return false;
+
+	if (client->flags.allow_tearing_from_rule)
+		return client->flags.allow_tearing;
 
 	return client->view->tearing_hint == WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC;
 }
@@ -338,6 +344,12 @@ static bool output_try_direct_scanout(output_t *output) {
 	state.tearing_page_flip = output_can_tear(output);
 
 	bool ok = wlr_output_test_state(output->wlr_output, &state);
+	if (!ok && state.tearing_page_flip) {
+		wlr_log(WLR_DEBUG, "Direct scanout test failed on %s, retrying without tearing page-flip",
+			output->name);
+		state.tearing_page_flip = false;
+		ok = wlr_output_test_state(output->wlr_output, &state);
+	}
 	if (!ok) {
 		wlr_log(WLR_DEBUG, "Direct scanout test failed for %s", output->name);
 		wlr_buffer_unlock(buf);
@@ -735,6 +747,8 @@ void output_create(struct wlr_output *wlr_output) {
 
 	// init output info
 	output->enabled = false;
+	output->allow_tearing = false;
+	output->allow_tearing_set = false;
 	output->max_render_time = -1;
 	strncpy(output->name, wlr_output->name, SMALEN - 1);
 	output->name[SMALEN - 1] = 0;

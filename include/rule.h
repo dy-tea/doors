@@ -53,6 +53,7 @@
 #define RULE_TYPE_NO_MAX_SIZE (1ull << 43)
 #define RULE_TYPE_BORDER_COLOR (1ull << 44)
 #define RULE_TYPE_BORDER_COLOR_INACTIVE (1ull << 45)
+#define RULE_TYPE_ALLOW_TEARING (1ull << 46)
 
 // match kinds
 #define RULE_MATCH_XWAYLAND (1ull << 0)

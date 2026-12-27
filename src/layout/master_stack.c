@@ -979,9 +979,10 @@ static bool master_stack_resize_edges(const desktop_t *d, const node_t *n, uint3
 
 	const master_area_orientation_t orientation = ms_effective_orientation((desktop_t *)d, sc);
 	const bool master = index < mc;
-	if (mc > 0 && sc > 0) switch (orientation) {
-	case MASTER_LEFT:
-		*edges = master ? WLR_EDGE_RIGHT : WLR_EDGE_LEFT;
+	if (mc > 0 && sc > 0)
+		switch (orientation) {
+		case MASTER_LEFT:
+			*edges = master ? WLR_EDGE_RIGHT : WLR_EDGE_LEFT;
 		break;
 	case MASTER_RIGHT:
 		*edges = master ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT;
