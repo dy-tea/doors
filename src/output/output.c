@@ -19,6 +19,7 @@
 #include "str.h"
 #include "tree.h"
 #include "types.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -34,6 +35,8 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/util/box.h>
 #include <wlr/util/log.h>
+#include <wlr/util/region.h>
+#include <wlr/util/transform.h>
 
 static void handle_output_destroy(struct wl_listener *listener, void *data);
 static int output_present_timeout(void *data);
@@ -481,6 +484,53 @@ void output_schedule_frame(output_t *output) {
 		return;
 	output->frame_scheduled = true;
 	wlr_output_schedule_frame(output->wlr_output);
+}
+
+// add box in output-local logical coordinates
+void output_damage_rect(output_t *output, int x, int y, int w, int h) {
+	if (!output || !output->wlr_output || w <= 0 || h <= 0)
+		return;
+	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(server.scene,
+		output->wlr_output);
+	if (!scene_output)
+		return;
+	pixman_region32_t damage;
+	pixman_region32_init_rect(&damage, x, y, w, h);
+	pixman_region32_intersect_rect(&damage, &damage, 0, 0, output->width, output->height);
+	if (pixman_region32_empty(&damage)) {
+		pixman_region32_fini(&damage);
+		return;
+	}
+	const float scale = output->wlr_output->scale;
+	wlr_region_scale(&damage, &damage, scale);
+	if (floorf(scale) != scale)
+		wlr_region_expand(&damage, &damage, 1);
+	int tw = 0, th = 0;
+	wlr_output_transformed_resolution(output->wlr_output, &tw, &th);
+	wlr_region_transform(&damage, &damage, wlr_output_transform_invert(output->wlr_output->transform),
+		tw, th);
+	wlr_damage_ring_add(&scene_output->damage_ring, &damage);
+	pixman_region32_fini(&damage);
+}
+
+void output_get_damage_logical(output_t *output, pixman_region32_t *out) {
+	pixman_region32_clear(out);
+	if (!output || !output->wlr_output)
+		return;
+	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(server.scene,
+		output->wlr_output);
+	if (!scene_output)
+		return;
+	pixman_region32_copy(out, &scene_output->damage_ring.current);
+	if (pixman_region32_empty(out))
+		return;
+	int tw = 0, th = 0;
+	wlr_output_transformed_resolution(output->wlr_output, &tw, &th);
+	int bw = tw, bh = th;
+	wlr_output_transform_coords(output->wlr_output->transform, &bw, &bh);
+	wlr_region_transform(out, out, output->wlr_output->transform, bw, bh);
+	wlr_region_scale(out, out, 1.0f / output->wlr_output->scale);
+	pixman_region32_intersect_rect(out, out, 0, 0, output->width, output->height);
 }
 
 static int output_present_timeout(void *data) {

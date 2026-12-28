@@ -43,6 +43,7 @@ const struct wlr_drm_format_set *wlr_renderer_get_render_formats(struct wlr_rend
 #include "vk_border_corner_mask_frag_src.h"
 #include "vk_border_frag_src.h"
 #include "vk_rounding_frag_src.h"
+#include "vk_region_mask_frag_src.h"
 #include "vk_effect_tex_vert_src.h"
 #include "vk_nightlight_frag_src.h"
 #include "vk_sepia_frag_src.h"
@@ -190,8 +191,10 @@ struct vk_data {
 	VkRenderPass color_clear_render_pass;
 	VkDescriptorSetLayout ds_layout;
 	VkDescriptorSetLayout ds_border_layout;
+	VkDescriptorSetLayout ds_mask_layout;
 	VkPipelineLayout pipe_layout;
 	VkPipelineLayout border_pipe_layout;
+	VkPipelineLayout mask_pipe_layout;
 	VkSampler sampler;
 	VkDescriptorPool desc_pool;
 	VkDescriptorPool desc_pool_bufs[3];
@@ -210,6 +213,7 @@ struct vk_data {
 	VkShaderModule frag_glow;
 	VkShaderModule frag_border;
 	VkShaderModule frag_rounding;
+	VkShaderModule frag_region_mask;
 	VkShaderModule frag_corner_mask;
 
 	VkPipeline pipe_blit;
@@ -225,6 +229,7 @@ struct vk_data {
 	VkPipeline pipe_glow;
 	VkPipeline pipe_border;
 	VkPipeline pipe_rounding;
+	VkPipeline pipe_region_mask;
 	VkPipeline pipe_corner_mask;
 	VkPipeline pipe_corner_mask_clear;
 	VkShaderModule screen_shader_module;
@@ -284,6 +289,21 @@ struct vk_data {
 
 	struct vk_fbo *scratch_fbo;
 
+	struct {
+		struct vk_image img;
+		VkBuffer buf;
+		VkDeviceMemory mem;
+		void *map;
+		size_t buf_size;
+		int w, h;
+		bool initialized;
+	} region_mask[3];
+	struct vk_image old_region_masks[8];
+	int n_old_region_masks;
+	VkBuffer old_region_mask_bufs[8];
+	VkDeviceMemory old_region_mask_mems[8];
+	int n_old_region_mask_bufs;
+
 #define VK_MAX_DRAW_CALLS 256
 	VkDescriptorSet desc_sets[3][VK_MAX_DRAW_CALLS];
 	int ds_idx[3];
@@ -324,7 +344,8 @@ static VkShaderModule vk_compile_shader(const char *glsl_src, VkShaderStageFlagB
 	return module;
 }
 
-static VkPipeline vk_create_pipe(VkShaderModule frag_mod, bool use_border_layout, int blend_mode) {
+static VkPipeline vk_create_pipe_with_layout(VkShaderModule frag_mod, VkPipelineLayout layout,
+		int blend_mode) {
 	VkPipelineShaderStageCreateInfo stages[2] = {
 		{
 			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -418,7 +439,7 @@ static VkPipeline vk_create_pipe(VkShaderModule frag_mod, bool use_border_layout
 		.pDepthStencilState = &ds,
 		.pColorBlendState = &cb,
 		.pDynamicState = &dyn_state,
-		.layout = use_border_layout ? vk->border_pipe_layout : vk->pipe_layout,
+		.layout = layout,
 		.renderPass = vk->render_pass,
 		.subpass = 0,
 	};
@@ -427,6 +448,11 @@ static VkPipeline vk_create_pipe(VkShaderModule frag_mod, bool use_border_layout
 		return VK_NULL_HANDLE;
 
 	return pipe;
+}
+
+static VkPipeline vk_create_pipe(VkShaderModule frag_mod, bool use_border_layout, int blend_mode) {
+	return vk_create_pipe_with_layout(frag_mod,
+		use_border_layout ? vk->border_pipe_layout : vk->pipe_layout, blend_mode);
 }
 
 static int vk_find_mem_type(VkPhysicalDevice phys_dev, VkMemoryPropertyFlags flags,
@@ -1170,6 +1196,18 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 	if (vkCreateDescriptorSetLayout(vk->device, &bdsci, NULL, &vk->ds_border_layout) != VK_SUCCESS)
 		return false;
 
+	VkDescriptorSetLayoutBinding mbind[2] = {
+		{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, &vk->sampler},
+		{1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, &vk->sampler},
+	};
+	VkDescriptorSetLayoutCreateInfo mdsci = {
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		.bindingCount = 2,
+		.pBindings = mbind,
+	};
+	if (vkCreateDescriptorSetLayout(vk->device, &mdsci, NULL, &vk->ds_mask_layout) != VK_SUCCESS)
+		return false;
+
 	VkPushConstantRange pcr = {
 		VK_SHADER_STAGE_FRAGMENT_BIT,
 		0,
@@ -1187,6 +1225,16 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 
 	plci.pSetLayouts = &vk->ds_border_layout;
 	if (vkCreatePipelineLayout(vk->device, &plci, NULL, &vk->border_pipe_layout) != VK_SUCCESS)
+		return false;
+
+	VkPushConstantRange mask_pcr = {
+		VK_SHADER_STAGE_FRAGMENT_BIT,
+		0,
+		16
+	};
+	plci.pSetLayouts = &vk->ds_mask_layout;
+	plci.pPushConstantRanges = &mask_pcr;
+	if (vkCreatePipelineLayout(vk->device, &plci, NULL, &vk->mask_pipe_layout) != VK_SUCCESS)
 		return false;
 
 	// compile shaders
@@ -1212,6 +1260,7 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 		{vk_glow_frag_src, &vk->frag_glow},
 		{vk_border_frag_src, &vk->frag_border},
 		{vk_rounding_frag_src, &vk->frag_rounding},
+		{vk_region_mask_frag_src, &vk->frag_region_mask},
 		{vk_border_corner_mask_frag_src, &vk->frag_corner_mask},
 	};
 	for (size_t i = 0; i < sizeof(frag_shaders) / sizeof(frag_shaders[0]); i++)
@@ -1251,9 +1300,11 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 	for (size_t i = 0; i < sizeof(pipelines) / sizeof(pipelines[0]); i++)
 		*pipelines[i].dest = vk_create_pipe(pipelines[i].frag, pipelines[i].border_layout,
 			pipelines[i].blend_mode);
+	vk->pipe_region_mask = vk_create_pipe_with_layout(vk->frag_region_mask, vk->mask_pipe_layout, 0);
 
 	if (!vk->pipe_blit || !vk->pipe_kawase || !vk->pipe_blur_down || !vk->pipe_blur_up ||
-			!vk->pipe_rounding || !vk->pipe_corner_mask || !vk->pipe_corner_mask_clear) {
+			!vk->pipe_rounding || !vk->pipe_region_mask || !vk->pipe_corner_mask ||
+			!vk->pipe_corner_mask_clear) {
 		wlr_log(WLR_ERROR, "Pipelines failed to create");
 		return false;
 	}
@@ -1267,7 +1318,7 @@ static bool vk_init(struct wlr_renderer *r, struct wlr_allocator *a) {
 
 	VkDescriptorPoolSize ps = {
 		VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-		VK_MAX_DRAW_CALLS + 64
+		2 * (VK_MAX_DRAW_CALLS + 64)
 	};
 	VkDescriptorPoolCreateInfo dpci = {
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -1511,6 +1562,7 @@ static void vk_fini(void) {
 		&vk->pipe_glow,
 		&vk->pipe_border,
 		&vk->pipe_rounding,
+		&vk->pipe_region_mask,
 		&vk->pipe_corner_mask,
 		&vk->pipe_corner_mask_clear,
 	};
@@ -1531,6 +1583,7 @@ static void vk_fini(void) {
 		&vk->frag_glow,
 		&vk->frag_border,
 		&vk->frag_rounding,
+		&vk->frag_region_mask,
 		&vk->frag_corner_mask,
 	};
 	for (size_t i = 0; i < sizeof(destroy_pipes) / sizeof(destroy_pipes[0]); i++) {
@@ -1571,10 +1624,14 @@ static void vk_fini(void) {
 			vkDestroyDescriptorPool(vk->device, vk->desc_pool_bufs[i], NULL);
 	if (vk->sampler)
 		vkDestroySampler(vk->device, vk->sampler, NULL);
+	if (vk->mask_pipe_layout)
+		vkDestroyPipelineLayout(vk->device, vk->mask_pipe_layout, NULL);
 	if (vk->border_pipe_layout)
 		vkDestroyPipelineLayout(vk->device, vk->border_pipe_layout, NULL);
 	if (vk->pipe_layout)
 		vkDestroyPipelineLayout(vk->device, vk->pipe_layout, NULL);
+	if (vk->ds_mask_layout)
+		vkDestroyDescriptorSetLayout(vk->device, vk->ds_mask_layout, NULL);
 	if (vk->ds_border_layout)
 		vkDestroyDescriptorSetLayout(vk->device, vk->ds_border_layout, NULL);
 	if (vk->ds_layout)
@@ -1594,6 +1651,21 @@ static void vk_fini(void) {
 			vkDestroyImageView(vk->device, vk->deferred_views[i][j], NULL);
 		for (int j = 0; j < vk->n_cached_views[i]; j++)
 			vkDestroyImageView(vk->device, vk->cached_views[i][j], NULL);
+	}
+	for (int i = 0; i < 3; i++) {
+		vk_destroy_image(&vk->region_mask[i].img);
+		if (vk->region_mask[i].buf)
+			vkDestroyBuffer(vk->device, vk->region_mask[i].buf, NULL);
+		if (vk->region_mask[i].mem)
+			vkFreeMemory(vk->device, vk->region_mask[i].mem, NULL);
+	}
+	for (int i = 0; i < vk->n_old_region_masks; i++)
+		vk_destroy_image(&vk->old_region_masks[i]);
+	for (int i = 0; i < vk->n_old_region_mask_bufs; i++) {
+		if (vk->old_region_mask_bufs[i])
+			vkDestroyBuffer(vk->device, vk->old_region_mask_bufs[i], NULL);
+		if (vk->old_region_mask_mems[i])
+			vkFreeMemory(vk->device, vk->old_region_mask_mems[i], NULL);
 	}
 	if (vk->scratch_fbo) {
 		vk_destroy_fbo(vk->scratch_fbo);
@@ -2936,6 +3008,222 @@ static bool vk_apply_corner_mask(be_output_state_t *state, be_effect_resource_t 
 	return true;
 }
 
+static bool vk_ensure_region_mask_image(int slot, int w, int h) {
+	if (vk->region_mask[slot].img.image && vk->region_mask[slot].w == w &&
+		vk->region_mask[slot].h == h)
+		return true;
+	if (vk->region_mask[slot].img.image) {
+		if (vk->n_old_region_masks < 8)
+			vk->old_region_masks[vk->n_old_region_masks++] = vk->region_mask[slot].img;
+		else
+			vk_destroy_image(&vk->region_mask[slot].img);
+		memset(&vk->region_mask[slot].img, 0, sizeof(vk->region_mask[slot].img));
+		vk->region_mask[slot].initialized = false;
+	}
+	if (!vk_create_image(w, h, vk->vk_fmt, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+		false, &vk->region_mask[slot].img))
+		return false;
+	vk->region_mask[slot].w = w;
+	vk->region_mask[slot].h = h;
+	vk->region_mask[slot].initialized = false;
+	return true;
+}
+
+static bool vk_ensure_region_mask_buffer(int slot, size_t size) {
+	if (vk->region_mask[slot].buf && vk->region_mask[slot].buf_size >= size)
+		return true;
+	if (vk->region_mask[slot].buf) {
+		if (vk->n_old_region_mask_bufs < 8) {
+			vk->old_region_mask_bufs[vk->n_old_region_mask_bufs] = vk->region_mask[slot].buf;
+			vk->old_region_mask_mems[vk->n_old_region_mask_bufs] = vk->region_mask[slot].mem;
+			vk->n_old_region_mask_bufs++;
+		}
+		vk->region_mask[slot].buf = VK_NULL_HANDLE;
+		vk->region_mask[slot].mem = VK_NULL_HANDLE;
+		vk->region_mask[slot].map = NULL;
+	}
+	VkBufferCreateInfo bci = {
+		.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+		.size = size,
+		.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+	};
+	if (vkCreateBuffer(vk->device, &bci, NULL, &vk->region_mask[slot].buf) != VK_SUCCESS)
+		return false;
+	VkMemoryRequirements mr;
+	vkGetBufferMemoryRequirements(vk->device, vk->region_mask[slot].buf, &mr);
+	int mti = vk_find_mem_type(vk->phys_dev,
+		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, mr.memoryTypeBits);
+	if (mti < 0)
+		return false;
+	VkMemoryAllocateInfo ai = {
+		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+		.allocationSize = mr.size,
+		.memoryTypeIndex = (uint32_t)mti,
+	};
+	if (vkAllocateMemory(vk->device, &ai, NULL, &vk->region_mask[slot].mem) != VK_SUCCESS)
+		return false;
+	vkBindBufferMemory(vk->device, vk->region_mask[slot].buf, vk->region_mask[slot].mem, 0);
+	if (vkMapMemory(vk->device, vk->region_mask[slot].mem, 0, size, 0,
+		&vk->region_mask[slot].map) != VK_SUCCESS)
+		return false;
+	vk->region_mask[slot].buf_size = size;
+	return true;
+}
+
+static bool vk_apply_region_mask(be_effect_resource_t dst, be_effect_resource_t src,
+		const uint8_t *mask_rgba, int mask_w, int mask_h, struct be_region_mask_params *p) {
+	if (!vk->pipe_region_mask || !be_resource_readable(&src) || !be_resource_valid(&dst))
+		return false;
+	if (!mask_rgba || mask_w <= 0 || mask_h <= 0)
+		return false;
+	struct vk_fbo *dst_fbo = vk_fbo_of(dst.handle);
+	if (!dst_fbo)
+		return false;
+	vk->frame_dirty = true;
+	vk_ensure_cb_begun();
+
+	int slot = vk->frame_slot;
+	if (!vk_ensure_region_mask_image(slot, mask_w, mask_h))
+		return false;
+	size_t data_size = (size_t)mask_w * (size_t)mask_h * 4;
+	if (!vk_ensure_region_mask_buffer(slot, data_size))
+		return false;
+	memcpy(vk->region_mask[slot].map, mask_rgba, data_size);
+
+	VkImage mask_img = vk->region_mask[slot].img.image;
+	if (!vk->region_mask[slot].initialized) {
+		VkImageMemoryBarrier b = {
+			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+			.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+			.newLayout = VK_IMAGE_LAYOUT_GENERAL,
+			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.image = mask_img,
+			.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+			.srcAccessMask = 0,
+			.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+		};
+		vkCmdPipelineBarrier(vk->frame_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+			VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+		vk->region_mask[slot].initialized = true;
+	} else {
+		vk_dep(mask_img, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+			VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+	}
+	VkBufferImageCopy copy = {
+		.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+		.imageExtent = {
+			(uint32_t)mask_w,
+			(uint32_t)mask_h,
+			1
+		},
+	};
+	vkCmdCopyBufferToImage(vk->frame_cb, vk->region_mask[slot].buf, mask_img, VK_IMAGE_LAYOUT_GENERAL,
+		1, &copy);
+	vk_dep(mask_img, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+		VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+
+	VkImage src_img = vk_img_of(src.handle);
+	VkImageView src_view = vk_lookup_or_create_view(src_img);
+	if (src_view == VK_NULL_HANDLE)
+		return false;
+	vk_dep(src_img,
+		VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+		VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+		VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+
+	int s = vk->frame_slot;
+	if (vk->ds_idx[s] >= VK_MAX_DRAW_CALLS)
+		return false;
+	VkDescriptorSetAllocateInfo dsai = {
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+		.descriptorPool = vk->desc_pool,
+		.descriptorSetCount = 1,
+		.pSetLayouts = &vk->ds_mask_layout,
+	};
+	VkDescriptorSet ds;
+	if (vkAllocateDescriptorSets(vk->device, &dsai, &ds) != VK_SUCCESS)
+		return false;
+	vk->desc_sets[s][vk->ds_idx[s]++] = ds;
+	VkDescriptorImageInfo dii[2] = {
+		{vk->sampler, src_view, VK_IMAGE_LAYOUT_GENERAL},
+		{vk->sampler, vk->region_mask[slot].img.view, VK_IMAGE_LAYOUT_GENERAL},
+	};
+	VkWriteDescriptorSet writes[2] = {
+		{
+			.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+			.dstSet = ds,
+			.dstBinding = 0,
+			.descriptorCount = 1,
+			.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			.pImageInfo = &dii[0],
+		},
+		{
+			.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+			.dstSet = ds,
+			.dstBinding = 1,
+			.descriptorCount = 1,
+			.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			.pImageInfo = &dii[1],
+		},
+	};
+	vkUpdateDescriptorSets(vk->device, 2, writes, 0, NULL);
+
+	int w = p->dst_w, h = p->dst_h;
+	VkClearValue clear_val = {
+		{
+			{0.0f, 0.0f, 0.0f, 0.0f}
+		}
+	};
+	VkRenderPassBeginInfo rp = {
+		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+		.renderPass = vk->color_clear_render_pass,
+		.framebuffer = dst_fbo->fb,
+		.renderArea = {
+			{0, 0},
+			{
+				(uint32_t)w,
+				(uint32_t)h
+			}
+		},
+		.clearValueCount = 1,
+		.pClearValues = &clear_val,
+	};
+	VkViewport vp = {
+		0,
+		0,
+		(float)w,
+		(float)h,
+		0,
+		1
+	};
+	VkRect2D sc = {
+		{0, 0},
+		{
+			(uint32_t)w,
+			(uint32_t)h
+		}
+	};
+	float pc[4] = {
+		p->u,
+		p->v,
+		p->su,
+		p->sv
+	};
+	vkCmdBeginRenderPass(vk->frame_cb, &rp, VK_SUBPASS_CONTENTS_INLINE);
+	vkCmdSetViewport(vk->frame_cb, 0, 1, &vp);
+	vkCmdSetScissor(vk->frame_cb, 0, 1, &sc);
+	vkCmdBindDescriptorSets(vk->frame_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->mask_pipe_layout, 0, 1,
+		&ds, 0, NULL);
+	vkCmdPushConstants(vk->frame_cb, vk->mask_pipe_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
+		pc);
+	vkCmdBindPipeline(vk->frame_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->pipe_region_mask);
+	vkCmdDraw(vk->frame_cb, 4, 1, 0, 0);
+	vkCmdEndRenderPass(vk->frame_cb);
+	vk_after_draw(dst_fbo->img.image);
+	return true;
+}
+
 static bool vk_apply_screen_shader(be_effect_resource_t src, be_effect_resource_t dst, int w, int h,
 		struct be_screen_shader_params *p) {
 	if (!vk->screen_shader_pipe || !be_resource_readable(&src) || !be_resource_valid(&dst))
@@ -3142,6 +3430,7 @@ const effects_backend_t vk_backend = {
 	.render_border = vk_render_border,
 	.apply_corner_mask = vk_apply_corner_mask,
 	.apply_rounding = vk_apply_rounding,
+	.apply_region_mask = vk_apply_region_mask,
 	.apply_screen_shader = vk_apply_screen_shader,
 	.capture_readback = vk_capture_readback,
 	.get_screen_shader_source = vk_get_screen_shader_source,

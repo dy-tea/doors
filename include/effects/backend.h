@@ -149,6 +149,11 @@ struct be_round_params {
 	const struct be_round_layer *layers;
 };
 
+struct be_region_mask_params {
+	int dst_w, dst_h;
+	float u, v, su, sv;
+};
+
 struct be_acrylic_params {
 	float tint[4];
 	float tint_strength;
@@ -214,6 +219,9 @@ typedef struct effects_backend_t {
 		be_effect_resource_t bg, struct be_corner_mask_params *p);
 
 	bool (*apply_rounding)(be_effect_resource_t dst, struct be_round_params *p);
+
+	bool (*apply_region_mask)(be_effect_resource_t dst, be_effect_resource_t src,
+		const uint8_t *mask_rgba, int mask_w, int mask_h, struct be_region_mask_params *p);
 
 	bool (*apply_screen_shader)(be_effect_resource_t src, be_effect_resource_t dst, int w, int h,
 		struct be_screen_shader_params *p);

@@ -2,6 +2,7 @@
 
 #include "fwd.h"
 
+#include <pixman.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
@@ -88,6 +89,8 @@ void output_update_geometry(output_t *output);
 void output_update_scale(output_t *output, float scale);
 output_t *output_get_valid(void);
 void output_schedule_frame(output_t *output);
+void output_damage_rect(output_t *output, int x, int y, int w, int h);
+void output_get_damage_logical(output_t *output, pixman_region32_t *out);
 bool output_supports_hdr(const output_t *output, const char **unsupported_reason_ptr);
 void output_set_focused(output_t *m);
 output_t *output_focused(void);

@@ -42,6 +42,7 @@ typedef struct effects_output_t {
 	struct wlr_scene_buffer *screen_shader_node;
 
 	pixman_region32_t scratch_region_a, scratch_region_b, scratch_region_c;
+	pixman_region32_t damage_logical;
 
 	struct wlr_backend *capture_backend;
 	struct wlr_output *capture_output;

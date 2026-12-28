@@ -89,6 +89,28 @@ void blur_pool_set_buffer_null(blur_node_pool_t *p) {
 	}
 }
 
+void region_blur_cache_node_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	region_blur_cache_t *cache = wl_container_of(listener, cache, node_destroy);
+	wl_list_remove(&cache->node_destroy.link);
+	cache->node = NULL;
+}
+
+void region_blur_cache_fini(region_blur_cache_t *cache) {
+	if (!cache)
+		return;
+	if (cache->node)
+		wlr_scene_node_destroy(&cache->node->node);
+	cache->node = NULL;
+	if (cache->buf)
+		effects_destroy_buffer(&cache->buf, cache->native);
+	free(cache->mask);
+	cache->mask = NULL;
+	cache->mask_cap = 0;
+	cache->buf_w = 0;
+	cache->buf_h = 0;
+}
+
 typedef struct {
 	struct wlr_scene_buffer **node;
 	struct wlr_buffer **buf;
@@ -133,8 +155,7 @@ void surface_set_effect(struct wlr_scene_tree *scene_tree, const node_t *node, s
 				struct wlr_scene_output *so = wlr_scene_get_scene_output(server.scene,
 					node->output->wlr_output);
 				if (so) {
-					pixman_region32_union_rect(&so->damage_ring.current, &so->damage_ring.current, 0, 0,
-						(unsigned int)node->output->width, (unsigned int)node->output->height);
+					wlr_damage_ring_add_whole(&so->damage_ring);
 					output_schedule_frame(node->output);
 				}
 			}
@@ -148,8 +169,7 @@ void surface_set_effect(struct wlr_scene_tree *scene_tree, const node_t *node, s
 						struct wlr_scene_output *so = wlr_scene_get_scene_output(server.scene,
 							node->output->wlr_output);
 						if (so) {
-							pixman_region32_union_rect(&so->damage_ring.current, &so->damage_ring.current, 0, 0,
-								(unsigned int)node->output->width, (unsigned int)node->output->height);
+							wlr_damage_ring_add_whole(&so->damage_ring);
 							output_schedule_frame(node->output);
 						}
 					}
@@ -173,8 +193,11 @@ void surface_set_effect(struct wlr_scene_tree *scene_tree, const node_t *node, s
 			}
 		}
 		// clear blur_region when blur effect is disabled
-		if (effect == EFFECT_BLUR)
+		if (effect == EFFECT_BLUR) {
 			pixman_region32_clear(&(*blur)->blur_region);
+			if ((*blur)->region_cache.node)
+				wlr_scene_node_set_enabled(&(*blur)->region_cache.node->node, false);
+		}
 	}
 }
 
@@ -392,9 +415,6 @@ void surface_rounded_damage_output(view_t *view) {
 	output_t *output = view->node->output;
 	if (!output)
 		return;
-	struct wlr_scene_output *so = wlr_scene_get_scene_output(server.scene, output->wlr_output);
-	if (!so)
-		return;
 
 	struct wlr_box box = effects_rounded_frame_rect(view);
 	if (view->node->client->state != STATE_FULLSCREEN) {
@@ -406,17 +426,8 @@ void surface_rounded_damage_output(view_t *view) {
 	}
 	if (box.width <= 0 || box.height <= 0)
 		return;
-	box.x -= output->lx;
-	box.y -= output->ly;
-
-	pixman_region32_t damage;
-	pixman_region32_init_rect(&damage, box.x, box.y, box.width, box.height);
-	pixman_region32_intersect_rect(&damage, &damage, 0, 0, output->width, output->height);
-	if (!pixman_region32_empty(&damage)) {
-		pixman_region32_union(&so->damage_ring.current, &so->damage_ring.current, &damage);
-		output_schedule_frame(output);
-	}
-	pixman_region32_fini(&damage);
+	output_damage_rect(output, box.x - output->lx, box.y - output->ly, box.width, box.height);
+	output_schedule_frame(output);
 }
 
 void surface_set_border_radius(struct wlr_scene_tree *scene_tree,

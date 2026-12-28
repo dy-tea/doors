@@ -1366,6 +1366,7 @@ void view_destroy(view_t *view) {
 
 void view_free_effects(view_t *view) {
 	if (view->blur) {
+		region_blur_cache_fini(&view->blur->region_cache);
 		blur_destroy_nodes(view->blur);
 
 		if (view->blur->blur_buf)

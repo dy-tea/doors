@@ -147,8 +147,7 @@ static void layer_surface_damage_output(layer_surface_t *layer) {
 	if (!scene_output)
 		return;
 
-	pixman_region32_union_rect(&scene_output->damage_ring.current, &scene_output->damage_ring.current,
-		0, 0, (unsigned int)layer->output->width, (unsigned int)layer->output->height);
+	wlr_damage_ring_add_whole(&scene_output->damage_ring);
 	output_schedule_frame(layer->output);
 }
 
@@ -163,14 +162,15 @@ void layer_surface_set_blur(layer_surface_t *ls, bool enabled) {
 			// ensure next frame recaptures the background for this new blur node
 			struct wlr_scene_output *so = wlr_scene_get_scene_output(server.scene, ls->output->wlr_output);
 			if (so) {
-				pixman_region32_union_rect(&so->damage_ring.current, &so->damage_ring.current, 0, 0,
-					(unsigned int)ls->output->width, (unsigned int)ls->output->height);
+				wlr_damage_ring_add_whole(&so->damage_ring);
 				output_schedule_frame(ls->output);
 			}
 		}
 	} else if (!enabled && blur_pool_count(&ls->blur_pool) > 0) {
 		blur_pool_destroy(&ls->blur_pool);
 		pixman_region32_clear(&ls->blur_region);
+		if (ls->region_cache.node)
+			wlr_scene_node_set_enabled(&ls->region_cache.node->node, false);
 		ls->blur_region_dirty = true;
 	}
 }
@@ -216,6 +216,7 @@ static void layer_surface_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&layer->link);
 
 	pixman_region32_fini(&layer->blur_region);
+	region_blur_cache_fini(&layer->region_cache);
 	free(layer->blur_pool.nodes);
 	layer->blur_pool.nodes = NULL;
 
@@ -420,13 +421,13 @@ void handle_new_layer_surface(struct wl_listener *listener, void *data) {
 
 	struct wlr_scene_tree *layer_tree = output_shell_layer(output, layer->layer);
 
+	layer->destroy.notify = layer_surface_destroy;
+	wl_signal_add(&layer_surface->events.destroy, &layer->destroy);
+
 	layer->scene_layer = wlr_scene_layer_surface_v1_create(layer_tree, layer_surface);
 	layer->scene_tree = layer->scene_layer->tree;
 
 	layer->scene_tree->node.data = layer;
-
-	layer->destroy.notify = layer_surface_destroy;
-	wl_signal_add(&layer_surface->events.destroy, &layer->destroy);
 
 	layer->new_popup.notify = handle_new_layer_popup;
 	wl_signal_add(&layer_surface->events.new_popup, &layer->new_popup);

@@ -30,8 +30,22 @@ void blur_pool_set_buffer(blur_node_pool_t *p, struct wlr_buffer *buf);
 void blur_pool_set_buffer_null(blur_node_pool_t *p);
 void blur_pool_destroy(blur_node_pool_t *p);
 
+typedef struct region_blur_cache_t {
+	struct wlr_scene_buffer *node;
+	struct wl_listener node_destroy;
+	struct wlr_buffer *buf;
+	uint64_t native[2];
+	int buf_w, buf_h;
+	uint8_t *mask;
+	size_t mask_cap;
+} region_blur_cache_t;
+
+void region_blur_cache_fini(region_blur_cache_t *cache);
+void region_blur_cache_node_destroy(struct wl_listener *listener, void *data);
+
 typedef struct surface_blur_t {
 	blur_node_pool_t blur_pool;
+	region_blur_cache_t region_cache;
 	struct wlr_scene_buffer *mica_node;
 	struct wlr_scene_buffer *acrylic_node;
 	bool blur_scene_hidden;

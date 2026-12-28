@@ -26,6 +26,7 @@ typedef struct layer_surface_t {
 	layer_rule_consequence_t rule;
 
 	blur_node_pool_t blur_pool;
+	region_blur_cache_t region_cache;
 	bool blur_scene_hidden, blur_region_dirty;
 	pixman_region32_t blur_region;
 
