@@ -870,6 +870,11 @@ static void gles2_frame_end(void) {
 	egl_unset_current();
 }
 
+static void gles2_frame_flush(void) {
+	gles2_frame_end();
+	gles2_frame_begin();
+}
+
 static bool gles2_blit(be_effect_resource_t src, be_effect_resource_t dst, int w, int h,
 		const pixman_box32_t *scissor, int n_scissor) {
 	if (!be_resource_readable(&src) || !be_resource_valid(&dst)) {
@@ -1310,7 +1315,8 @@ static bool gles2_apply_corner_mask(be_output_state_t *state, be_effect_resource
 		return false;
 
 	uint64_t dst_fbo = dst.handle;
-	int dst_w = dst.width, dst_h = dst.height;
+	int dst_w = p->out_w > 0 ? p->out_w : dst.width;
+	int dst_h = p->out_h > 0 ? p->out_h : dst.height;
 
 	if (p->pre_blit) {
 		glEnable(GL_BLEND);
@@ -1554,6 +1560,7 @@ const effects_backend_t gles2_backend = {
 	.destroy_buffer = gles2_destroy_buffer,
 	.frame_begin = gles2_frame_begin,
 	.frame_end = gles2_frame_end,
+	.frame_flush = gles2_frame_flush,
 	.blit = gles2_blit,
 	.blur = gles2_blur,
 	.apply_mica_tint = gles2_apply_mica_tint,

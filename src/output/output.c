@@ -393,10 +393,6 @@ static void output_repaint_frame(output_t *output) {
 	bool animating = animation_update_output(output, now);
 	overview_update_animation_rows(output);
 
-	// ensure blur nodes track animated window positions during workspace slide
-	if (animating)
-		animation_update_slide_blur(output);
-
 	if (effects_state.available && (fs_effects || !has_fs))
 		effects_output_frame(output, scene_output);
 

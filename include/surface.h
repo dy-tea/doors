@@ -51,16 +51,21 @@ typedef struct surface_blur_t {
 	bool blur_scene_hidden;
 	struct wlr_buffer *blur_buf;
 	uint64_t blur_native[2];
+	int blur_buf_cap_w, blur_buf_cap_h;
 	struct wlr_buffer *acrylic_buf;
 	uint64_t acrylic_native[2];
 	struct wlr_buffer *mica_win_buf;
 	uint64_t mica_win_native[2];
+	int mica_win_cap_w, mica_win_cap_h;
 	bool mica_win_valid;
 	uint32_t mica_win_gen;
 	struct be_corner_mask_params mica_win_params;
 	pixman_region32_t blur_region;
 	bool blur_region_dirty, blur_mask_valid;
+	uint32_t blur_mask_gen;
 	struct be_corner_mask_params blur_mask_params;
+	struct wlr_box last_damage_rect;
+	bool last_damage_valid;
 } surface_blur_t;
 
 static inline size_t blur_count(const surface_blur_t *b) {
@@ -125,6 +130,8 @@ struct surface_rounded_t {
 	struct wlr_buffer *round_buf;
 	uint64_t round_native[2];
 	int round_buf_w, round_buf_h;
+	struct wlr_box round_last_frame;
+	bool round_last_frame_valid;
 	struct wlr_scene_buffer *round_raw_buf;
 	struct wl_listener round_commit;
 	struct wl_listener round_raw_destroy;

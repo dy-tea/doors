@@ -44,6 +44,10 @@ typedef struct effects_output_t {
 	pixman_region32_t scratch_region_a, scratch_region_b, scratch_region_c;
 	pixman_region32_t damage_logical;
 
+	pixman_region32_t moving_blur_region;
+	uint32_t mica_src_gen;
+	bool mica_src_valid;
+
 	struct wlr_backend *capture_backend;
 	struct wlr_output *capture_output;
 	struct wlr_scene_output *capture_scene_output;

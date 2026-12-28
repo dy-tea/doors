@@ -1491,28 +1491,6 @@ static void update_blur_for_desktop_slide(output_t *output, const animation_entr
 	}
 }
 
-void animation_update_slide_blur(output_t *output) {
-	if (!output)
-		return;
-
-	animation_entry_t *entry;
-	wl_list_for_each(entry, &animations, link) {
-		if (entry->kind == ANIM_KIND_DESKTOP_SLIDE) {
-			if (entry->output == output)
-				update_blur_for_desktop_slide(output, entry);
-			continue;
-		}
-		if (entry->kind != ANIM_KIND_WORKSPACE_SLIDE)
-			continue;
-		if (entry->node && entry->node->output != output)
-			continue;
-		if (!entry->node || !entry->output || entry->output != output)
-			continue;
-
-		update_blur_for_slide_animation(output, entry);
-	}
-}
-
 bool animation_update_output(output_t *output, const struct timespec now) {
 	bool active = false;
 	animation_entry_t *entry, *tmp;
@@ -1632,16 +1610,8 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 		} else {
 			apply_slide_position(entry);
 
-			if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE) {
+			if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE)
 				update_blur_for_slide_animation(output, entry);
-				if (entry->node && entry->node->client && entry->node->client->view) {
-					view_t *tl = entry->node->client->view;
-					if (tl->rounded) {
-						tl->rounded->round_dirty = true;
-						tl->rounded->border_dirty = true;
-					}
-				}
-			}
 
 			if (is_entry_done(entry)) {
 				surface_set_opacity(&entry->scene_tree->node, entry->node->client->opacity);

@@ -135,6 +135,7 @@ struct be_corner_mask_params {
 
 struct be_round_layer {
 	struct wlr_texture *tex;
+	struct wlr_buffer *keepalive;
 	float dst[4];
 	float uv_affine[8];
 	float solid_color[4];
@@ -194,6 +195,7 @@ typedef struct effects_backend_t {
 
 	void (*frame_begin)(void);
 	void (*frame_end)(void);
+	void (*frame_flush)(void);
 	void (*flush_staging)(void);
 
 	bool (*blit)(be_effect_resource_t src, be_effect_resource_t dst, int w, int h,

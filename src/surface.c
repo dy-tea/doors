@@ -189,6 +189,8 @@ void surface_set_effect(struct wlr_scene_tree *scene_tree, const node_t *node, s
 				effects_destroy_buffer(f.buf, f.native);
 			if (effect == EFFECT_MICA) {
 				effects_destroy_buffer(&(*blur)->mica_win_buf, (*blur)->mica_win_native);
+				(*blur)->mica_win_cap_w = 0;
+				(*blur)->mica_win_cap_h = 0;
 				(*blur)->mica_win_valid = false;
 			}
 		}
@@ -398,6 +400,7 @@ static void rounded_release(surface_rounded_t *r) {
 	r->round_deco_synced = false;
 	r->round_dirty = true;
 	r->round_params_valid = false;
+	r->round_last_frame_valid = false;
 }
 
 void surface_rounded_clear_buffers(view_t *view) {

@@ -192,6 +192,34 @@ static bool ensure_sized_buf(struct wlr_buffer **buf_out, uint64_t native[2], in
 	return true;
 }
 
+static bool ensure_capacity_buf(struct wlr_buffer **buf_out, uint64_t native[2], int *cap_w,
+		int *cap_h, int w, int h) {
+	if (w <= 0 || h <= 0)
+		return false;
+	if (*buf_out && native[0] && *cap_w >= w && *cap_h >= h)
+		return true;
+
+	int nw = w + w / 4;
+	int nh = h + h / 4;
+	if (*cap_w > nw)
+		nw = *cap_w;
+	if (*cap_h > nh)
+		nh = *cap_h;
+	// round up so small size steps reuse allocation
+	nw = ((nw + 63) / 64) * 64;
+	nh = ((nh + 63) / 64) * 64;
+
+	if (*buf_out)
+		effects_destroy_buffer(buf_out, native);
+
+	if (!ensure_output_buf(buf_out, native, nw, nh))
+		return false;
+
+	*cap_w = nw;
+	*cap_h = nh;
+	return true;
+}
+
 bool effects_init(void) {
 	ONCE();
 	effects_state = (effects_state_t){0};
@@ -276,6 +304,7 @@ effects_output_t *effects_output_init(int width, int height) {
 	pixman_region32_init(&ctx->scratch_region_b);
 	pixman_region32_init(&ctx->scratch_region_c);
 	pixman_region32_init(&ctx->damage_logical);
+	pixman_region32_init(&ctx->moving_blur_region);
 
 	if (!create_capture_output(ctx, width, height)) {
 		wlr_log(WLR_ERROR, "Failed to create capture output");
@@ -283,6 +312,7 @@ effects_output_t *effects_output_init(int width, int height) {
 		pixman_region32_fini(&ctx->scratch_region_b);
 		pixman_region32_fini(&ctx->scratch_region_c);
 		pixman_region32_fini(&ctx->damage_logical);
+		pixman_region32_fini(&ctx->moving_blur_region);
 		effects_state.backend->output_fini(&ctx->be_state);
 		free(ctx);
 		return NULL;
@@ -320,6 +350,7 @@ void effects_output_fini(effects_output_t *ctx) {
 	pixman_region32_fini(&ctx->scratch_region_b);
 	pixman_region32_fini(&ctx->scratch_region_c);
 	pixman_region32_fini(&ctx->damage_logical);
+	pixman_region32_fini(&ctx->moving_blur_region);
 	destroy_capture_output(ctx);
 	destroy_capture_swapchains(ctx);
 	free(ctx);
@@ -356,20 +387,30 @@ void effects_output_resize(effects_output_t *ctx, int width, int height) {
 	ctx->layer_blur_gen = 0;
 	effects_destroy_buffer(&ctx->screen_shader_buf, ctx->screen_shader_native);
 
+	ctx->mica_src_valid = false;
+	pixman_region32_clear(&ctx->moving_blur_region);
+
 	// free per-toplevel blur/acrylic buffers since output dimensions changed
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
 		if (tl->blur) {
 			effects_destroy_buffer(&tl->blur->blur_buf, tl->blur->blur_native);
+			tl->blur->blur_buf_cap_w = 0;
+			tl->blur->blur_buf_cap_h = 0;
 			tl->blur->blur_mask_valid = false;
+			tl->blur->blur_mask_gen = 0;
+			tl->blur->last_damage_valid = false;
 			effects_destroy_buffer(&tl->blur->acrylic_buf, tl->blur->acrylic_native);
 			effects_destroy_buffer(&tl->blur->mica_win_buf, tl->blur->mica_win_native);
+			tl->blur->mica_win_cap_w = 0;
+			tl->blur->mica_win_cap_h = 0;
 			tl->blur->mica_win_valid = false;
 		}
 		if (tl->rounded) {
 			effects_destroy_buffer(&tl->rounded->round_buf, tl->rounded->round_native);
 			tl->rounded->round_buf_w = 0;
 			tl->rounded->round_buf_h = 0;
+			tl->rounded->round_last_frame_valid = false;
 			if (tl->rounded->round_overlay)
 				wlr_scene_buffer_set_buffer(tl->rounded->round_overlay, NULL);
 			tl->rounded->round_dirty = true;
@@ -532,34 +573,36 @@ static be_effect_resource_t capture_bg_to_tex1_ex(output_t *output, effects_outp
 	if (!exclude_slide_out && !mica_only && bg_valid) {
 		if (!pixman_region32_empty(&ctx->damage_logical)) {
 			pixman_region32_copy(&ctx->scratch_region_b, &ctx->damage_logical);
-			collect_hidden_blur_rects(output, &ctx->scratch_region_a, hide_blur_toplevels);
-			pixman_region32_subtract(&ctx->scratch_region_c, &ctx->scratch_region_b, &ctx->scratch_region_a);
-			// damage fully inside hidden rects may still change the backdrop when
-			// it reaches a visible surface stacked behind a blurred one
-			bool reaches_visible = damage_reaches_visible_surface(output, ctx, &ctx->scratch_region_b,
-				hide_blur_toplevels);
-			if (pixman_region32_empty(&ctx->scratch_region_c) && !reaches_visible) {
-				wlr_scene_output_set_position(ctx->capture_scene_output, -0x7fff, -0x7fff);
-				if (changed)
-					*changed = false;
-				if (hide_blur_toplevels ? ctx->frame_capture.valid : ctx->combined_frame_capture.valid)
-					return hide_blur_toplevels ? ctx->frame_capture : ctx->combined_frame_capture;
-			}
-			// when hidden-area damage reaches visible surfaces, the whole damage
-			// must be re-rendered (the parts behind blurred windows changed too)
-			pixman_region32_t *cap_rgn = reaches_visible ? &ctx->scratch_region_b : &ctx->scratch_region_c;
-			wlr_region_scale_xy(cap_rgn, cap_rgn, (float)ctx->blur_w / (float)w,
-				(float)ctx->blur_h / (float)h);
-			pixman_region32_intersect_rect(cap_rgn, cap_rgn, 0, 0, ctx->blur_w, ctx->blur_h);
-			if (!pixman_region32_empty(cap_rgn)) {
-				pixman_box32_t *ext = pixman_region32_extents(cap_rgn);
-				region = (struct wlr_box){
-					ext->x1,
-					ext->y1,
-					ext->x2 - ext->x1,
-					ext->y2 - ext->y1
-				};
-				region_capture = true;
+			if (hide_blur_toplevels && !pixman_region32_empty(&ctx->moving_blur_region))
+				pixman_region32_subtract(&ctx->scratch_region_b, &ctx->scratch_region_b,
+					&ctx->moving_blur_region);
+			if (!pixman_region32_empty(&ctx->scratch_region_b)) {
+				collect_hidden_blur_rects(output, &ctx->scratch_region_a, hide_blur_toplevels);
+				pixman_region32_subtract(&ctx->scratch_region_c, &ctx->scratch_region_b,
+					&ctx->scratch_region_a);
+				bool reaches_visible = damage_reaches_visible_surface(output, ctx, &ctx->scratch_region_b,
+					hide_blur_toplevels);
+				if (pixman_region32_empty(&ctx->scratch_region_c) && !reaches_visible) {
+					wlr_scene_output_set_position(ctx->capture_scene_output, -0x7fff, -0x7fff);
+					if (changed)
+						*changed = false;
+					if (hide_blur_toplevels ? ctx->frame_capture.valid : ctx->combined_frame_capture.valid)
+						return hide_blur_toplevels ? ctx->frame_capture : ctx->combined_frame_capture;
+				}
+				pixman_region32_t *cap_rgn = reaches_visible ? &ctx->scratch_region_b : &ctx->scratch_region_c;
+				wlr_region_scale_xy(cap_rgn, cap_rgn, (float)ctx->blur_w / (float)w,
+					(float)ctx->blur_h / (float)h);
+				pixman_region32_intersect_rect(cap_rgn, cap_rgn, 0, 0, ctx->blur_w, ctx->blur_h);
+				if (!pixman_region32_empty(cap_rgn)) {
+					pixman_box32_t *ext = pixman_region32_extents(cap_rgn);
+					region = (struct wlr_box){
+						ext->x1,
+						ext->y1,
+						ext->x2 - ext->x1,
+						ext->y2 - ext->y1
+					};
+					region_capture = true;
+				}
 			}
 		}
 		if (!region_capture) {
@@ -646,9 +689,8 @@ static be_effect_resource_t capture_bg_to_tex1_ex(output_t *output, effects_outp
 		wlr_damage_ring_add_box(&ctx->capture_scene_output->damage_ring, &region);
 	else
 		wlr_damage_ring_add_whole(&ctx->capture_scene_output->damage_ring);
-
 	struct wlr_scene_output_state_options opts = {
-		.swapchain = ctx->blur_swapchain
+		.swapchain = ctx->blur_swapchain,
 	};
 	bool ok = wlr_scene_output_build_state(ctx->capture_scene_output, &cap_state, &opts);
 
@@ -815,7 +857,7 @@ static void clear_view_blur_buffers(output_t *output) {
 }
 
 static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blurred,
-		pixman_region32_t *damage, bool only_missing) {
+		bool only_missing) {
 	effects_output_t *ctx = output->effects;
 	int w = output->width, h = output->height;
 	bool any = false;
@@ -878,7 +920,10 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 			// free the per-window buffer once it's no longer needed
 			if (tl->blur->blur_buf)
 				effects_destroy_buffer(&tl->blur->blur_buf, tl->blur->blur_native);
+			tl->blur->blur_buf_cap_w = 0;
+			tl->blur->blur_buf_cap_h = 0;
 			tl->blur->blur_mask_valid = false;
+			tl->blur->blur_mask_gen = 0;
 			tl->blur->blur_region_dirty = false;
 			continue;
 		}
@@ -891,35 +936,24 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 		struct be_corner_mask_params params;
 		build_blur_mask_params(tl, output, w, h, &params);
 
-		// recompute mask only when window shape changed or backdrop behind it changed
-		bool shape_changed = !tl->blur->blur_mask_valid || region_dirty ||
-			memcmp(&tl->blur->blur_mask_params, &params, sizeof(params)) != 0;
-		struct wlr_box anim_r = effects_rounded_frame_rect(tl);
-		bool backdrop_changed = region_intersects_damage(ctx, damage, anim_r.x - output->lx,
-			anim_r.y - output->ly, anim_r.width, anim_r.height);
-		if (!shape_changed && !backdrop_changed)
+		if (!(!tl->blur->blur_mask_valid || region_dirty || memcmp(&tl->blur->blur_mask_params, &params,
+			sizeof(params))) != 0 && tl->blur->blur_mask_gen == ctx->blur_gen)
 			continue;
 		tl->blur->blur_region_dirty = false;
 
-		// per-window buffer only covers window's content rect, so it is
-		// resized whenever window changes size
 		if (params.out_w <= 0 || params.out_h <= 0)
 			continue;
-		if (tl->blur->blur_mask_valid && (tl->blur->blur_mask_params.out_w != params.out_w ||
-				tl->blur->blur_mask_params.out_h != params.out_h)) {
-			effects_destroy_buffer(&tl->blur->blur_buf, tl->blur->blur_native);
-			tl->blur->blur_mask_valid = false;
-		}
-
-		if (!ensure_output_buf(&tl->blur->blur_buf, tl->blur->blur_native, params.out_w, params.out_h)) {
+		// reuse buffer across animated resizes
+		if (!ensure_capacity_buf(&tl->blur->blur_buf, tl->blur->blur_native, &tl->blur->blur_buf_cap_w,
+				&tl->blur->blur_buf_cap_h, params.out_w, params.out_h)) {
 			blur_set_buffer_null(tl->blur);
 			continue;
 		}
 
 		be_buffer_t win_blur_buf = {
 			.native_handle = {tl->blur->blur_native[0], tl->blur->blur_native[1]},
-			.width = params.out_w,
-			.height = params.out_h,
+			.width = tl->blur->blur_buf_cap_w,
+			.height = tl->blur->blur_buf_cap_h,
 			.state = BE_RESOURCE_COLOR_ATTACHMENT,
 			.owned = false,
 		};
@@ -935,6 +969,7 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 			be_buffer_resource_from_buffer(&out_blur_buf, BE_RESOURCE_SHADER_READ, ctx->blur_gen), &params);
 		tl->blur->blur_mask_params = params;
 		tl->blur->blur_mask_valid = true;
+		tl->blur->blur_mask_gen = ctx->blur_gen;
 		any = true;
 	}
 	return any;
@@ -1222,8 +1257,8 @@ static void push_blur_to_toplevels(output_t *output) {
 			if (boxes && buf == tl->blur->blur_buf && tl->blur->blur_mask_valid) {
 				struct wlr_box frame = effects_rounded_frame_rect(tl);
 				int tree_x = 0, tree_y = 0, sox = 0, soy = 0;
-				int buf_w = tl->blur->blur_mask_params.out_w;
-				int buf_h = tl->blur->blur_mask_params.out_h;
+				int buf_w = tl->blur->blur_buf_cap_w;
+				int buf_h = tl->blur->blur_buf_cap_h;
 				if (wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y) && view_get_surface_offset(tl,
 						&sox, &soy) && buf_w > 0 && buf_h > 0) {
 					int frame_lx = frame.x - tree_x;
@@ -1676,6 +1711,8 @@ static bool rebuild_mica(output_t *output, be_effect_resource_t pre_captured_bg)
 	if (ctx->mica_gen == 0)
 		ctx->mica_gen = 1;
 	ctx->mica_dirty = false;
+	ctx->mica_src_gen = src.generation;
+	ctx->mica_src_valid = true;
 	return true;
 }
 
@@ -1701,20 +1738,16 @@ static void push_mica_to_toplevels(output_t *output) {
 			build_blur_mask_params(tl, output, w, h, &params);
 			if (!tl->blur->mica_win_valid || tl->blur->mica_win_gen != ctx->mica_gen ||
 					memcmp(&tl->blur->mica_win_params, &params, sizeof(params)) != 0) {
-				if (tl->blur->mica_win_valid && (tl->blur->mica_win_params.out_w != params.out_w ||
-						tl->blur->mica_win_params.out_h != params.out_h)) {
-					effects_destroy_buffer(&tl->blur->mica_win_buf, tl->blur->mica_win_native);
-					tl->blur->mica_win_valid = false;
-				}
-				if (params.out_w <= 0 || params.out_h <= 0 || !ensure_output_buf(&tl->blur->mica_win_buf,
-						tl->blur->mica_win_native, params.out_w, params.out_h)) {
+				if (params.out_w <= 0 || params.out_h <= 0 || !ensure_capacity_buf(&tl->blur->mica_win_buf,
+						tl->blur->mica_win_native, &tl->blur->mica_win_cap_w, &tl->blur->mica_win_cap_h, params.out_w,
+						params.out_h)) {
 					wlr_scene_buffer_set_buffer(tl->blur->mica_node, NULL);
 					continue;
 				}
 				be_buffer_t win = {
 					.native_handle = {tl->blur->mica_win_native[0], tl->blur->mica_win_native[1]},
-					.width = params.out_w,
-					.height = params.out_h,
+					.width = tl->blur->mica_win_cap_w,
+					.height = tl->blur->mica_win_cap_h,
 					.state = BE_RESOURCE_COLOR_ATTACHMENT,
 					.owned = false,
 				};
@@ -1800,6 +1833,82 @@ static struct wlr_box get_client_rect(view_t *tl) {
 		return c->floating_rectangle;
 	else
 		return c->tiled_rectangle;
+}
+
+static struct wlr_box view_blur_damage_rect(view_t *tl, const output_t *output) {
+	struct wlr_box r = effects_rounded_frame_rect(tl);
+	client_t *c = tl->node->client;
+	int expand = node_border_width(tl->node) + 2;
+	if (tl->shadow && c->flags.shadow) {
+		int s = (int)settings.shadow_size;
+		if (s < 0)
+			s = 0;
+		float ox = fabsf(settings.shadow_offset_x);
+		float oy = fabsf(settings.shadow_offset_y);
+		expand += s + (int)ceilf(ox > oy ? ox : oy);
+	}
+	r.x = r.x - expand - output->lx;
+	r.y = r.y - expand - output->ly;
+	r.width += 2 * expand;
+	r.height += 2 * expand;
+	return r;
+}
+
+static void update_moving_blur_region(output_t *output, effects_output_t *ctx) {
+	pixman_region32_clear(&ctx->moving_blur_region);
+	view_t *tl;
+	wl_list_for_each(tl, &server.views, link) {
+		if (!tl->blur)
+			continue;
+		bool has = blur_count(tl->blur) > 0 || tl->blur->mica_node || tl->blur->acrylic_node;
+		if (!has || !tl->node || !tl->node->client || !tl->node->client->flags.shown ||
+				tl->node->output != output || !tl->scene_tree || !tl->scene_tree->node.enabled) {
+			tl->blur->last_damage_valid = false;
+			continue;
+		}
+		struct wlr_box r = view_blur_damage_rect(tl, output);
+		const struct wlr_box *prev = &tl->blur->last_damage_rect;
+		if (tl->blur->last_damage_valid && (prev->x != r.x || prev->y != r.y || prev->width != r.width ||
+				prev->height != r.height)) {
+			pixman_region32_union_rect(&ctx->moving_blur_region, &ctx->moving_blur_region, prev->x, prev->y,
+				prev->width, prev->height);
+			pixman_region32_union_rect(&ctx->moving_blur_region, &ctx->moving_blur_region, r.x, r.y, r.width,
+				r.height);
+		}
+		tl->blur->last_damage_rect = r;
+		tl->blur->last_damage_valid = true;
+	}
+}
+
+static bool mica_backdrop_damaged(output_t *output, effects_output_t *ctx, bool workspace_warmup) {
+	if (workspace_warmup)
+		return true;
+	if (pixman_region32_empty(&ctx->damage_logical))
+		return false;
+
+	pixman_region32_t dmg;
+	pixman_region32_init(&dmg);
+	pixman_region32_copy(&dmg, &ctx->damage_logical);
+	if (!pixman_region32_empty(&ctx->moving_blur_region))
+		pixman_region32_subtract(&dmg, &dmg, &ctx->moving_blur_region);
+
+	view_t *tl;
+	wl_list_for_each(tl, &server.views, link) {
+		if (!tl->node || !tl->node->client || !tl->node->client->flags.shown ||
+			tl->node->output != output || !tl->scene_tree || !tl->scene_tree->node.enabled)
+			continue;
+		struct wlr_box r = view_blur_damage_rect(tl, output);
+		pixman_region32_t rgn;
+		pixman_region32_init_rect(&rgn, r.x, r.y, r.width, r.height);
+		pixman_region32_subtract(&dmg, &dmg, &rgn);
+		pixman_region32_fini(&rgn);
+		if (pixman_region32_empty(&dmg))
+			break;
+	}
+
+	bool damaged = !pixman_region32_empty(&dmg);
+	pixman_region32_fini(&dmg);
+	return damaged;
 }
 
 // interpolate client rect with active animation progress (resize, move, or slide)
@@ -2304,6 +2413,11 @@ struct wlr_box effects_rounded_frame_rect(view_t *tl) {
 	view_layout_t layout = {0};
 	view_resolve_layout(tl, container_r, tl->decoration_insets, &layout);
 
+	if (tl->rounded && tl->rounded->round_last_frame_valid && tl->saved_surface_tree &&
+		tl->saved_surface_tree->node.enabled && !tl->content_tree->node.enabled &&
+		!animation_is_resizing(tl->node) && !animation_get_geometry_progress(tl, NULL))
+		return tl->rounded->round_last_frame;
+
 	// a resize animation owns the border geometry while it runs
 	struct wlr_box anim_offset = {0};
 	struct wlr_box anim_size = {0};
@@ -2385,9 +2499,11 @@ static bool rounded_is_dirty(output_t *output) {
 			continue;
 		if (!tl->node->output || tl->node->output != output)
 			continue;
-		if (rounded_view_eligible(tl, output))
-			return tl->rounded->round_dirty || !tl->rounded->round_active ||
-				!tl->rounded->round_params_valid;
+		if (rounded_view_eligible(tl, output)) {
+			if (tl->rounded->round_dirty || !tl->rounded->round_active || !tl->rounded->round_params_valid)
+				return true;
+			continue;
+		}
 		if (tl->rounded->round_active || tl->rounded->round_raw_buf || tl->rounded->round_overlay)
 			return true;
 	}
@@ -2550,6 +2666,7 @@ static void round_collect_layer_cb(struct wlr_scene_buffer *buffer, int sx, int 
 	struct be_round_layer layer;
 	memset(&layer, 0, sizeof(layer));
 	layer.tex = tex;
+	layer.keepalive = buffer->buffer;
 	layer.dst[0] = (float)(gx - s->frame_x) * s->scale;
 	layer.dst[1] = (float)(gy - s->frame_y) * s->scale;
 	layer.dst[2] = (float)dw * s->scale;
@@ -2590,20 +2707,20 @@ static uint64_t round_params_hash(int buf_w, int buf_h, const struct be_round_pa
 	return h;
 }
 
-static void process_rounded_view(output_t *output, view_t *tl) {
+static bool process_rounded_view(output_t *output, view_t *tl) {
 	surface_rounded_t *r = tl->rounded;
 	if (!rounded_view_eligible(tl, output)) {
 		if (r->round_active || r->round_overlay || r->round_raw_buf)
 			surface_rounded_clear_buffers(tl);
 		r->round_dirty = false;
-		return;
+		return false;
 	}
 
 	struct wlr_surface *wlr_surface = view_wlr_surface(tl);
 	if (!wlr_surface) {
 		surface_rounded_clear_buffers(tl);
 		r->round_dirty = false;
-		return;
+		return false;
 	}
 
 	if (r->round_surface != wlr_surface || !r->round_commit_registered) {
@@ -2654,7 +2771,7 @@ static void process_rounded_view(output_t *output, view_t *tl) {
 	if (!raw) {
 		surface_rounded_clear_buffers(tl);
 		r->round_dirty = false;
-		return;
+		return false;
 	}
 
 	if (!r->round_active && !r->round_has_saved_opacity && raw->node.enabled) {
@@ -2677,22 +2794,22 @@ static void process_rounded_view(output_t *output, view_t *tl) {
 
 	struct wlr_texture *tex = wlr_surface_get_texture(wlr_surface);
 	if (!tex || tex->width <= 0 || tex->height <= 0)
-		return;
+		return false;
 
 	client_t *c = tl->node->client;
 	struct wlr_box frame = effects_rounded_frame_rect(tl);
 	if (frame.width <= 0 || frame.height <= 0)
-		return;
+		return false;
 
 	int tree_x, tree_y;
 	if (!wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y))
-		return;
+		return false;
 
 	float scale = output->wlr_output->scale;
 	int buf_w = round_px((double)frame.width * scale);
 	int buf_h = round_px((double)frame.height * scale);
 	if (buf_w <= 0 || buf_h <= 0)
-		return;
+		return false;
 
 	int titlebar_h = 0;
 	float titlebar_color[4] = {0};
@@ -2747,7 +2864,7 @@ static void process_rounded_view(output_t *output, view_t *tl) {
 		if (r->round_overlay)
 			wlr_scene_node_set_enabled(&r->round_overlay->node, false);
 		r->round_dirty = false;
-		return;
+		return false;
 	}
 
 	struct be_round_params params = {0};
@@ -2768,13 +2885,14 @@ static void process_rounded_view(output_t *output, view_t *tl) {
 			r->round_buf_w = 0;
 			r->round_buf_h = 0;
 			free(scan.layers);
-			return;
+			return false;
 		}
 		r->round_buf_w = buf_w;
 		r->round_buf_h = buf_h;
 		r->round_params_valid = false;
 	}
 
+	bool updated = false;
 	bool content_changed = r->round_dirty || !r->round_params_valid || r->round_hash != layer_hash;
 	if (content_changed) {
 		be_buffer_t round_buf = {
@@ -2788,8 +2906,9 @@ static void process_rounded_view(output_t *output, view_t *tl) {
 		if (!effects_backend->apply_rounding(target, &params)) {
 			free(scan.layers);
 			r->round_dirty = false;
-			return;
+			return false;
 		}
+		updated = true;
 		r->round_hash = layer_hash;
 		r->round_params_valid = true;
 		r->round_dirty = false;
@@ -2800,7 +2919,7 @@ static void process_rounded_view(output_t *output, view_t *tl) {
 	if (!r->round_overlay) {
 		r->round_overlay = wlr_scene_buffer_create(tl->scene_tree, NULL);
 		if (!r->round_overlay)
-			return;
+			return false;
 		wlr_scene_node_place_above(&r->round_overlay->node, &tl->content_tree->node);
 		if (tl->decoration_tree)
 			wlr_scene_node_place_below(&r->round_overlay->node, &tl->decoration_tree->node);
@@ -2831,17 +2950,23 @@ static void process_rounded_view(output_t *output, view_t *tl) {
 	float overlay_opacity = r->round_has_saved_opacity ? r->round_saved_opacity : 1.0f;
 	if (r->round_overlay->opacity != overlay_opacity)
 		wlr_scene_buffer_set_opacity(r->round_overlay, overlay_opacity);
+	r->round_last_frame = frame;
+	r->round_last_frame_valid = true;
+	return updated;
 }
 
-static void process_rounded_surfaces(output_t *output) {
+static bool process_rounded_surfaces(output_t *output) {
+	bool updated = false;
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
 		if (!tl->rounded || !tl->node || !tl->node->client)
 			continue;
 		if (!tl->node->output || tl->node->output != output)
 			continue;
-		process_rounded_view(output, tl);
+		if (process_rounded_view(output, tl))
+			updated = true;
 	}
+	return updated;
 }
 
 static be_effect_resource_t capture_full_scene_to_tex(output_t *output, effects_output_t *ctx) {
@@ -2997,13 +3122,24 @@ void effects_evict_buffers(void) {
 
 			// memory eviction
 			if (tl->blur->blur_buf && (!visible || !settings.blur_enabled)) {
+				blur_set_buffer_null(tl->blur);
 				effects_destroy_buffer(&tl->blur->blur_buf, tl->blur->blur_native);
+				tl->blur->blur_buf_cap_w = 0;
+				tl->blur->blur_buf_cap_h = 0;
 				tl->blur->blur_mask_valid = false;
+				tl->blur->blur_mask_gen = 0;
 			}
-			if (tl->blur->acrylic_buf && (!visible || !settings.blur_enabled))
+			if (tl->blur->acrylic_buf && (!visible || !settings.blur_enabled)) {
+				if (tl->blur->acrylic_node && tl->blur->acrylic_node->buffer == tl->blur->acrylic_buf)
+					wlr_scene_buffer_set_buffer(tl->blur->acrylic_node, NULL);
 				effects_destroy_buffer(&tl->blur->acrylic_buf, tl->blur->acrylic_native);
+			}
 			if (tl->blur->mica_win_buf && (!visible || !settings.mica_enabled)) {
+				if (tl->blur->mica_node && tl->blur->mica_node->buffer == tl->blur->mica_win_buf)
+					wlr_scene_buffer_set_buffer(tl->blur->mica_node, NULL);
 				effects_destroy_buffer(&tl->blur->mica_win_buf, tl->blur->mica_win_native);
+				tl->blur->mica_win_cap_w = 0;
+				tl->blur->mica_win_cap_h = 0;
 				tl->blur->mica_win_valid = false;
 			}
 		}
@@ -3147,6 +3283,7 @@ static void invalidate_output_backdrop(effects_output_t *ctx) {
 	ctx->blur_gen = 0;
 	ctx->layer_blur_gen = 0;
 	ctx->mica_dirty = true;
+	ctx->mica_src_valid = false;
 	ctx->workspace_buffers_invalid = true;
 
 	view_t *tl;
@@ -3154,6 +3291,8 @@ static void invalidate_output_backdrop(effects_output_t *ctx) {
 		if (!tl->blur)
 			continue;
 		tl->blur->blur_mask_valid = false;
+		tl->blur->blur_mask_gen = 0;
+		tl->blur->last_damage_valid = false;
 		tl->blur->mica_win_valid = false;
 		effects_destroy_buffer(&tl->blur->acrylic_buf, tl->blur->acrylic_native);
 	}
@@ -3256,14 +3395,19 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 		!rounded_dirty)
 		return;
 
+	update_moving_blur_region(output, ctx);
+
 	if (rounded_dirty && effects_backend->flush_staging)
 		effects_backend->flush_staging();
 	effects_backend->frame_begin();
-	process_rounded_surfaces(output);
+	bool rounded_updated = process_rounded_surfaces(output);
 
 	// only the border / screen shader needs the context this frame
 	if (!effects_work)
 		goto after_capture;
+
+	if (rounded_updated)
+		effects_backend->frame_flush();
 
 	{
 		view_t *tl;
@@ -3369,7 +3513,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 	// toplevel blur
 	if (settings.blur_enabled && has_window_blur) {
 		if (bg_damaged || blur_stale)
-			rebuild_live_blur(output, shared_bg, &ctx->damage_logical, workspace_warmup);
+			rebuild_live_blur(output, shared_bg, workspace_warmup);
 		push_blur_to_toplevels(output);
 	}
 
@@ -3391,7 +3535,9 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 	}
 
 	// apply mica before corner masks, rebuild whenever backdrop changes
-	if (mica_dirty || (settings.mica_enabled && bg_damaged)) {
+	if (mica_dirty || (settings.mica_enabled && bg_damaged && mica_backdrop_damaged(output, ctx,
+			workspace_warmup) && (!shared_bg.valid || !ctx->mica_src_valid ||
+			ctx->mica_src_gen != shared_bg.generation))) {
 		be_effect_resource_t mica_bg = shared_bg.valid ? shared_bg : capture_bg_to_tex1(output, ctx, true,
 			NULL, NULL);
 		if (mica_bg.valid)

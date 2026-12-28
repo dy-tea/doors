@@ -1084,6 +1084,10 @@ void view_save_buffer(view_t *view) {
 		view->saved_content = content;
 		wlr_scene_node_set_enabled(&view->content_tree->node, false);
 		wlr_scene_node_set_enabled(&view->saved_surface_tree->node, true);
+		if (view->rounded) {
+			view->rounded->round_dirty = true;
+			surface_rounded_damage_output(view);
+		}
 	}
 }
 
@@ -1371,6 +1375,8 @@ void view_free_effects(view_t *view) {
 
 		if (view->blur->blur_buf)
 			effects_destroy_buffer(&view->blur->blur_buf, view->blur->blur_native);
+		view->blur->blur_buf_cap_w = 0;
+		view->blur->blur_buf_cap_h = 0;
 
 		if (view->blur->mica_node) {
 			wlr_scene_node_destroy(&view->blur->mica_node->node);
@@ -1387,6 +1393,8 @@ void view_free_effects(view_t *view) {
 
 		if (view->blur->mica_win_buf)
 			effects_destroy_buffer(&view->blur->mica_win_buf, view->blur->mica_win_native);
+		view->blur->mica_win_cap_w = 0;
+		view->blur->mica_win_cap_h = 0;
 
 		pixman_region32_fini(&view->blur->blur_region);
 		free(view->blur);

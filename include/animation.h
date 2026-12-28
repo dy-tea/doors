@@ -70,7 +70,6 @@ bool animation_has_fade_out(struct wlr_scene_tree *scene_tree);
 void animation_cancel_scene_tree(const struct wlr_scene_tree *scene_tree);
 
 bool animation_update_output(output_t *output, struct timespec now);
-void animation_update_slide_blur(output_t *output);
 
 bool animation_is_resizing(node_t *node);
 bool animation_get_geometry_progress(view_t *view, struct wlr_box *out);

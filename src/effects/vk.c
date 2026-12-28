@@ -274,7 +274,12 @@ struct vk_data {
 	struct wlr_buffer *held_captures[VK_MAX_HELD_CAPTURES];
 	int n_held_captures;
 
+	struct wlr_buffer *deferred_buffers[3][64];
+	int n_deferred_buffers[3];
+
 	VkImageView deferred_views[3][64];
+	struct vk_image deferred_images[3][64];
+	int n_deferred_images[3];
 	int n_deferred_views[3];
 
 	struct wl_list pending_sb_destroys; // vk_shared_buffer.pending_link
@@ -298,8 +303,6 @@ struct vk_data {
 		int w, h;
 		bool initialized;
 	} region_mask[3];
-	struct vk_image old_region_masks[8];
-	int n_old_region_masks;
 	VkBuffer old_region_mask_bufs[8];
 	VkDeviceMemory old_region_mask_mems[8];
 	int n_old_region_mask_bufs;
@@ -1647,8 +1650,13 @@ static void vk_fini(void) {
 	for (int i = 0; i < 3; i++) {
 		vkWaitForFences(vk->device, 1, &vk->frame_fence[i], VK_TRUE, UINT64_MAX);
 		vkDestroyFence(vk->device, vk->frame_fence[i], NULL);
+		for (int j = 0; j < vk->n_deferred_buffers[i]; j++)
+			wlr_buffer_unlock(vk->deferred_buffers[i][j]);
+		vk->n_deferred_buffers[i] = 0;
 		for (int j = 0; j < vk->n_deferred_views[i]; j++)
 			vkDestroyImageView(vk->device, vk->deferred_views[i][j], NULL);
+		for (int j = 0; j < vk->n_deferred_images[i]; j++)
+			vk_destroy_image(&vk->deferred_images[i][j]);
 		for (int j = 0; j < vk->n_cached_views[i]; j++)
 			vkDestroyImageView(vk->device, vk->cached_views[i][j], NULL);
 	}
@@ -1659,8 +1667,6 @@ static void vk_fini(void) {
 		if (vk->region_mask[i].mem)
 			vkFreeMemory(vk->device, vk->region_mask[i].mem, NULL);
 	}
-	for (int i = 0; i < vk->n_old_region_masks; i++)
-		vk_destroy_image(&vk->old_region_masks[i]);
 	for (int i = 0; i < vk->n_old_region_mask_bufs; i++) {
 		if (vk->old_region_mask_bufs[i])
 			vkDestroyBuffer(vk->device, vk->old_region_mask_bufs[i], NULL);
@@ -2056,6 +2062,13 @@ static void vk_frame_rotate(void) {
 	int s = vk->frame_slot;
 
 	vkWaitForFences(vk->device, 1, &vk->frame_fence[s], VK_TRUE, UINT64_MAX);
+
+	for (int i = 0; i < vk->n_deferred_images[s]; i++)
+		vk_destroy_image(&vk->deferred_images[s][i]);
+	vk->n_deferred_images[s] = 0;
+	for (int i = 0; i < vk->n_deferred_buffers[s]; i++)
+		wlr_buffer_unlock(vk->deferred_buffers[s][i]);
+	vk->n_deferred_buffers[s] = 0;
 
 	for (int i = 0; i < vk->n_cached_views[s]; i++)
 		vkDestroyImageView(vk->device, vk->cached_views[s][i], NULL);
@@ -2796,6 +2809,24 @@ static bool vk_apply_rounding(be_effect_resource_t dst, struct be_round_params *
 			(uint32_t)h
 		}
 	};
+	int s = vk->frame_slot;
+	for (int i = 0; i < p->layer_count; i++) {
+		const struct be_round_layer *layer = &p->layers[i];
+		if (layer->solid || !layer->tex)
+			continue;
+		if (layer->keepalive && vk->n_deferred_buffers[s] < 64)
+			vk->deferred_buffers[s][vk->n_deferred_buffers[s]++] = wlr_buffer_lock(layer->keepalive);
+		struct wlr_vk_image_attribs attrs;
+		wlr_vk_texture_get_image_attribs(layer->tex, &attrs);
+		if (attrs.layout == VK_IMAGE_LAYOUT_GENERAL) {
+			vk_dep(attrs.image,
+				VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+				VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT,
+				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+		}
+	}
+
 	vkCmdBeginRenderPass(vk->frame_cb, &rp, VK_SUBPASS_CONTENTS_INLINE);
 	vkCmdSetViewport(vk->frame_cb, 0, 1, &vp);
 	vkCmdBindPipeline(vk->frame_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->pipe_rounding);
@@ -2810,7 +2841,6 @@ static bool vk_apply_rounding(be_effect_resource_t dst, struct be_round_params *
 		float extra[4];
 	} pc;
 
-	int s = vk->frame_slot;
 	bool drew = false;
 	for (int i = 0; i < p->layer_count; i++) {
 		const struct be_round_layer *layer = &p->layers[i];
@@ -2822,14 +2852,6 @@ static bool vk_apply_rounding(be_effect_resource_t dst, struct be_round_params *
 			VkImageView src_view = vk_lookup_or_create_view_fmt(attrs.image, attrs.format);
 			if (src_view == VK_NULL_HANDLE)
 				continue;
-			if (attrs.layout == VK_IMAGE_LAYOUT_GENERAL) {
-				vk_dep(attrs.image,
-					VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT |
-					VK_ACCESS_TRANSFER_WRITE_BIT,
-					VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-					VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT,
-					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-			}
 			if (vk->ds_idx[s] >= VK_MAX_DRAW_CALLS)
 				continue;
 			VkDescriptorSetAllocateInfo dsai = {
@@ -2890,7 +2912,8 @@ static bool vk_apply_corner_mask(be_output_state_t *state, be_effect_resource_t 
 	if (!dst.valid || !dst.handle || dst.width <= 0 || dst.height <= 0)
 		return false;
 	uint64_t dst_fbo = dst.handle;
-	int dst_w = dst.width, dst_h = dst.height;
+	int dst_w = p->out_w > 0 ? p->out_w : dst.width;
+	int dst_h = p->out_h > 0 ? p->out_h : dst.height;
 	struct vk_fbo *dst_fbo_obj = vk_fbo_of(dst_fbo);
 	if (!dst_fbo_obj)
 		return false;
@@ -3013,10 +3036,10 @@ static bool vk_ensure_region_mask_image(int slot, int w, int h) {
 		vk->region_mask[slot].h == h)
 		return true;
 	if (vk->region_mask[slot].img.image) {
-		if (vk->n_old_region_masks < 8)
-			vk->old_region_masks[vk->n_old_region_masks++] = vk->region_mask[slot].img;
+		if (vk->n_deferred_images[slot] < 64)
+			vk->deferred_images[slot][vk->n_deferred_images[slot]++] = vk->region_mask[slot].img;
 		else
-			vk_destroy_image(&vk->region_mask[slot].img);
+			wlr_log(WLR_ERROR, "Deferred image list full, leaking region mask image");
 		memset(&vk->region_mask[slot].img, 0, sizeof(vk->region_mask[slot].img));
 		vk->region_mask[slot].initialized = false;
 	}
@@ -3420,6 +3443,7 @@ const effects_backend_t vk_backend = {
 	.destroy_buffer = vk_destroy_buffer,
 	.frame_begin = vk_frame_begin,
 	.frame_end = vk_frame_end,
+	.frame_flush = vk_frame_flush,
 	.flush_staging = vk_flush_staging,
 	.blit = vk_blit,
 	.blur = vk_blur,
