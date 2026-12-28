@@ -3159,7 +3159,7 @@ static bool workspace_effect_buffers_missing(output_t *output) {
 	return false;
 }
 
-void effects_output_frame(output_t *output, struct wlr_scene_output *scene_output) {
+void effects_output_frame(output_t *output) {
 	if (!effects_state.available)
 		return;
 	effects_output_t *ctx = output->effects;

@@ -394,7 +394,7 @@ static void output_repaint_frame(output_t *output) {
 	overview_update_animation_rows(output);
 
 	if (effects_state.available && (fs_effects || !has_fs))
-		effects_output_frame(output, scene_output);
+		effects_output_frame(output);
 
 	// skip frame when there is nothing new to draw
 	if (!animating && !wlr_scene_output_needs_frame(scene_output))
