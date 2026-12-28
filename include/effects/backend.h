@@ -249,31 +249,17 @@ static inline void effects_destroy_buffer(struct wlr_buffer **buf, uint64_t *nat
 	*buf = NULL;
 }
 
-static inline be_effect_resource_t be_buffer_resource(const be_buffer_t *buffer,
-		enum be_resource_state expected_state, uint32_t generation) {
-	if (!buffer || buffer->native_handle[1] == 0 || buffer->width <= 0 || buffer->height <= 0) {
+// 0 for write targets, 1 for shader reads
+static inline be_effect_resource_t be_buffer_resource_make(const uint64_t native[2], int width,
+		int height, int handle_index, enum be_resource_state state, uint32_t generation) {
+	if (!native || native[handle_index] == 0 || width <= 0 || height <= 0) {
 		return (be_effect_resource_t){0};
 	}
 	return (be_effect_resource_t){
-		.handle = buffer->native_handle[1],
-		.width = buffer->width,
-		.height = buffer->height,
-		.state = buffer->state,
-		.generation = generation,
-		.valid = buffer->state == expected_state,
-	};
-}
-
-static inline be_effect_resource_t be_buffer_target(be_buffer_t *buffer, int width, int height,
-		uint32_t generation) {
-	if (!buffer || buffer->native_handle[0] == 0 || width <= 0 || height <= 0) {
-		return (be_effect_resource_t){0};
-	}
-	return (be_effect_resource_t){
-		.handle = buffer->native_handle[0],
+		.handle = native[handle_index],
 		.width = width,
 		.height = height,
-		.state = BE_RESOURCE_COLOR_ATTACHMENT,
+		.state = state,
 		.generation = generation,
 		.valid = true,
 	};
@@ -281,32 +267,11 @@ static inline be_effect_resource_t be_buffer_target(be_buffer_t *buffer, int wid
 
 static inline be_effect_resource_t be_buffer_target_from_buffer(const be_buffer_t *buffer,
 		uint32_t generation) {
-	if (!buffer || buffer->native_handle[0] == 0) {
+	if (!buffer) {
 		return (be_effect_resource_t){0};
 	}
-	return (be_effect_resource_t){
-		.handle = buffer->native_handle[0],
-		.width = buffer->width,
-		.height = buffer->height,
-		.state = BE_RESOURCE_COLOR_ATTACHMENT,
-		.generation = generation,
-		.valid = buffer->width > 0 && buffer->height > 0,
-	};
-}
-
-static inline be_effect_resource_t be_buffer_resource_from_buffer(const be_buffer_t *buffer,
-		enum be_resource_state expected_state, uint32_t generation) {
-	if (!buffer || buffer->native_handle[1] == 0) {
-		return (be_effect_resource_t){0};
-	}
-	return (be_effect_resource_t){
-		.handle = buffer->native_handle[1],
-		.width = buffer->width,
-		.height = buffer->height,
-		.state = buffer->state,
-		.generation = generation,
-		.valid = buffer->width > 0 && buffer->height > 0 && buffer->state == expected_state,
-	};
+	return be_buffer_resource_make(buffer->native_handle, buffer->width, buffer->height, 0,
+		BE_RESOURCE_COLOR_ATTACHMENT, generation);
 }
 
 /*

@@ -517,6 +517,30 @@ static void scene_set_dest_size_guarded(struct wlr_scene_buffer *b, int w, int h
 	wlr_scene_buffer_set_dest_size(b, w, h);
 }
 
+static bool view_is_shown(const view_t *tl) {
+	return tl && tl->node && tl->node->client && tl->node->client->flags.shown;
+}
+
+static bool view_on_output(const view_t *tl, const output_t *output) {
+	return view_is_shown(tl) && tl->node->output == output;
+}
+
+// show full source buffer in rect of scene buffer node
+static void scene_buffer_set_frame(struct wlr_scene_buffer *node, struct wlr_buffer *buf, int src_w,
+		int src_h, int dst_x, int dst_y, int dst_w, int dst_h) {
+	if (node->buffer != buf)
+		wlr_scene_buffer_set_buffer(node, buf);
+	struct wlr_fbox src = {
+		.x = 0,
+		.y = 0,
+		.width = src_w,
+		.height = src_h,
+	};
+	scene_set_source_box_guarded(node, &src);
+	scene_set_dest_size_guarded(node, dst_w, dst_h);
+	scene_set_pos_guarded(&node->node, dst_x, dst_y);
+}
+
 static bool src_box_fits(const struct wlr_fbox *src, const struct wlr_buffer *buf) {
 	return src->x >= 0.0f && src->y >= 0.0f && src->x + src->width <= (float)buf->width &&
 		src->y + src->height <= (float)buf->height;
@@ -541,16 +565,16 @@ static struct wlr_fbox scale_blur_src_box(const struct wlr_fbox src, const effec
 }
 
 // capture scene with all blur/mica/acrylic toplevel scene trees hidden
-static be_effect_resource_t capture_bg_to_tex1_ex(output_t *output, effects_output_t *ctx,
+static be_effect_resource_t capture_backdrop_ex(output_t *output, effects_output_t *ctx,
 	bool mica_only, struct wlr_scene_node *hide_node, bool *hide_flag, bool hide_blur_toplevels,
 	bool exclude_slide_out, bool *changed);
 
-static be_effect_resource_t capture_bg_to_tex1(output_t *output, effects_output_t *ctx,
-		bool mica_only, struct wlr_scene_node *hide_node, bool *hide_flag) {
-	return capture_bg_to_tex1_ex(output, ctx, mica_only, hide_node, hide_flag, true, false, NULL);
+static be_effect_resource_t capture_backdrop(output_t *output, effects_output_t *ctx, bool mica_only,
+		struct wlr_scene_node *hide_node, bool *hide_flag) {
+	return capture_backdrop_ex(output, ctx, mica_only, hide_node, hide_flag, true, false, NULL);
 }
 
-static be_effect_resource_t capture_bg_to_tex1_ex(output_t *output, effects_output_t *ctx,
+static be_effect_resource_t capture_backdrop_ex(output_t *output, effects_output_t *ctx,
 		bool mica_only, struct wlr_scene_node *hide_node, bool *hide_flag, bool hide_blur_toplevels,
 		bool exclude_slide_out, bool *changed) {
 	int w = output->width, h = output->height;
@@ -743,8 +767,9 @@ static be_effect_resource_t capture_bg_to_tex1_ex(output_t *output, effects_outp
 
 	be_effect_resource_t result = {0};
 	bool combined_variant = !hide_blur_toplevels;
-	be_effect_resource_t dst = be_buffer_target_from_buffer(combined_variant ?
-		&ctx->be_state.combined_capture : &ctx->be_state.capture, 0);
+	be_buffer_t *dst_buf = combined_variant ? &ctx->be_state.combined_capture : &ctx->be_state.capture;
+	be_effect_resource_t dst = be_buffer_resource_make(dst_buf->native_handle, dst_buf->width,
+		dst_buf->height, 0, BE_RESOURCE_COLOR_ATTACHMENT, 0);
 	effects_backend->capture_readback(cap_state.buffer, &ctx->be_state, dst, region.x, region.y,
 		region.width, region.height, region.x, region.y, region.width, region.height,
 		ctx->backdrop_gen + 1, &result);
@@ -771,8 +796,8 @@ static be_effect_resource_t capture_bg_to_tex1_ex(output_t *output, effects_outp
 }
 
 // captures scene with blur layer surfaces hidden but blur toplevels visible (for layer blur)
-static be_effect_resource_t capture_bg_combined(output_t *output, effects_output_t *ctx) {
-	return capture_bg_to_tex1_ex(output, ctx, false, NULL, NULL, false, false, NULL);
+static be_effect_resource_t capture_backdrop_combined(output_t *output, effects_output_t *ctx) {
+	return capture_backdrop_ex(output, ctx, false, NULL, NULL, false, false, NULL);
 }
 
 static bool region_intersects_damage(effects_output_t *ctx, pixman_region32_t *damage, int x, int y,
@@ -785,28 +810,39 @@ static bool region_intersects_damage(effects_output_t *ctx, pixman_region32_t *d
 	return !pixman_region32_empty(&ctx->scratch_region_b);
 }
 
-static void build_blur_mask_params(view_t *tl, output_t *output, int w, int h,
+static void build_blur_mask_params(view_t *tl, output_t *output, int w, int h, bool pre_blit,
 		struct be_corner_mask_params *params) {
 	client_t *c = tl->node->client;
 	struct wlr_box frame = effects_rounded_frame_rect(tl);
 	int bw_i = (c->state == STATE_FULLSCREEN) ? 0 : node_border_width(tl->node);
 	float inner_r = (c->border_radius > (float)bw_i) ? c->border_radius - (float)bw_i : 0.0f;
+	float frame_u = (float)(frame.x - output->lx) / (float)w;
+	float frame_v = (float)(frame.y - output->ly) / (float)h;
+	float frame_sw = (float)frame.width / (float)w;
+	float frame_sh = (float)frame.height / (float)h;
 	memset(params, 0, sizeof(*params));
-	params->out_w = frame.width;
-	params->out_h = frame.height;
-	params->win_u = 0.0f;
-	params->win_v = 0.0f;
-	params->win_sw = 1.0f;
-	params->win_sh = 1.0f;
 	params->win_size_px_w = (float)frame.width;
 	params->win_size_px_h = (float)frame.height;
 	params->border_radius_px = inner_r;
 	params->scale = output->wlr_output->scale;
-	params->bg_u = (float)(frame.x - output->lx) / (float)w;
-	params->bg_v = (float)(frame.y - output->ly) / (float)h;
-	params->bg_sw = (float)frame.width / (float)w;
-	params->bg_sh = (float)frame.height / (float)h;
-	params->pre_blit = false;
+	params->pre_blit = pre_blit;
+	if (pre_blit) {
+		params->win_u = frame_u;
+		params->win_v = frame_v;
+		params->win_sw = frame_sw;
+		params->win_sh = frame_sh;
+		params->bg_sw = 1.0f;
+		params->bg_sh = 1.0f;
+	} else {
+		params->out_w = frame.width;
+		params->out_h = frame.height;
+		params->win_sw = 1.0f;
+		params->win_sh = 1.0f;
+		params->bg_u = frame_u;
+		params->bg_v = frame_v;
+		params->bg_sw = frame_sw;
+		params->bg_sh = frame_sh;
+	}
 }
 
 static void fill_blur_params(struct be_blur_params *bp) {
@@ -829,28 +865,18 @@ static bool blur_into_retained(effects_output_t *ctx, be_effect_resource_t src,
 		struct be_blur_params *bp, uint64_t native[2]) {
 	be_effect_resource_t result = {0};
 	be_effect_resource_t no_dst = {0};
-	be_buffer_t out_buf = {
-		.native_handle = {native[0], native[1]},
-		.width = ctx->blur_w,
-		.height = ctx->blur_h,
-		.state = BE_RESOURCE_COLOR_ATTACHMENT,
-		.owned = false,
-	};
 	if (!effects_backend->blur(&ctx->be_state, src, ctx->blur_w, ctx->blur_h, bp, no_dst, NULL, 0,
 		&result) || !result.valid)
 		return false;
-	return effects_backend->blit(result, be_buffer_target_from_buffer(&out_buf, 0), ctx->blur_w,
-		ctx->blur_h, NULL, 0);
+	be_effect_resource_t dst = be_buffer_resource_make(native, ctx->blur_w, ctx->blur_h, 0,
+		BE_RESOURCE_COLOR_ATTACHMENT, 0);
+	return effects_backend->blit(result, dst, ctx->blur_w, ctx->blur_h, NULL, 0);
 }
 
 static void clear_view_blur_buffers(output_t *output) {
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->blur || blur_count(tl->blur) == 0 || !tl->node || !tl->node->client)
-			continue;
-		if (!tl->node->client->flags.shown)
-			continue;
-		if (!tl->node->output || tl->node->output != output)
+		if (!tl->blur || blur_count(tl->blur) == 0 || !view_on_output(tl, output))
 			continue;
 		blur_set_buffer_null(tl->blur);
 	}
@@ -877,7 +903,7 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 	if (!keep_blur) {
 		// capture shared background if not provided (fallback for non-damaged frames)
 		if (!shared_blurred.valid) {
-			shared_blurred = capture_bg_to_tex1(output, ctx, false, NULL, NULL);
+			shared_blurred = capture_backdrop(output, ctx, false, NULL, NULL);
 			if (!shared_blurred.valid) {
 				clear_view_blur_buffers(output);
 				return false;
@@ -905,11 +931,7 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 	// only windows with compositor-rounded corners need a per-window buffer
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->blur || blur_count(tl->blur) == 0 || !tl->node || !tl->node->client)
-			continue;
-		if (!tl->node->client->flags.shown)
-			continue;
-		if (!tl->node->output || tl->node->output != output)
+		if (!tl->blur || blur_count(tl->blur) == 0 || !view_on_output(tl, output))
 			continue;
 
 		bool region_dirty = tl->blur->blur_region_dirty;
@@ -934,7 +956,7 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 		}
 
 		struct be_corner_mask_params params;
-		build_blur_mask_params(tl, output, w, h, &params);
+		build_blur_mask_params(tl, output, w, h, false, &params);
 
 		if (!(!tl->blur->blur_mask_valid || region_dirty || memcmp(&tl->blur->blur_mask_params, &params,
 			sizeof(params))) != 0 && tl->blur->blur_mask_gen == ctx->blur_gen)
@@ -950,23 +972,11 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 			continue;
 		}
 
-		be_buffer_t win_blur_buf = {
-			.native_handle = {tl->blur->blur_native[0], tl->blur->blur_native[1]},
-			.width = tl->blur->blur_buf_cap_w,
-			.height = tl->blur->blur_buf_cap_h,
-			.state = BE_RESOURCE_COLOR_ATTACHMENT,
-			.owned = false,
-		};
-		be_buffer_t out_blur_buf = {
-			.native_handle = {ctx->blur_native[0], ctx->blur_native[1]},
-			.width = ctx->blur_w,
-			.height = ctx->blur_h,
-			.state = BE_RESOURCE_SHADER_READ,
-			.owned = false,
-			.generation = ctx->blur_gen,
-		};
-		effects_backend->apply_corner_mask(&ctx->be_state, be_buffer_target_from_buffer(&win_blur_buf, 0),
-			be_buffer_resource_from_buffer(&out_blur_buf, BE_RESOURCE_SHADER_READ, ctx->blur_gen), &params);
+		be_effect_resource_t win_blur_dst = be_buffer_resource_make(tl->blur->blur_native,
+			tl->blur->blur_buf_cap_w, tl->blur->blur_buf_cap_h, 0, BE_RESOURCE_COLOR_ATTACHMENT, 0);
+		be_effect_resource_t shared_blur = be_buffer_resource_make(ctx->blur_native, ctx->blur_w,
+			ctx->blur_h, 1, BE_RESOURCE_SHADER_READ, ctx->blur_gen);
+		effects_backend->apply_corner_mask(&ctx->be_state, win_blur_dst, shared_blur, &params);
 		tl->blur->blur_mask_params = params;
 		tl->blur->blur_mask_valid = true;
 		tl->blur->blur_mask_gen = ctx->blur_gen;
@@ -1121,22 +1131,10 @@ static bool render_region_blur_src(output_t *output, struct wlr_scene_tree *pare
 		wl_signal_add(&cache->node->node.events.destroy, &cache->node_destroy);
 	}
 
-	be_buffer_t dst_b = {
-		.native_handle = {cache->native[0], cache->native[1]},
-		.width = canvas_w,
-		.height = canvas_h,
-		.state = BE_RESOURCE_COLOR_ATTACHMENT,
-		.owned = false,
-	};
-	be_effect_resource_t dst = be_buffer_target_from_buffer(&dst_b, 0);
-	be_buffer_t src_b = {
-		.native_handle = {blur_native[0], blur_native[1]},
-		.width = src_w,
-		.height = src_h,
-		.state = BE_RESOURCE_SHADER_READ,
-		.owned = false,
-	};
-	be_effect_resource_t src = be_buffer_resource_from_buffer(&src_b, BE_RESOURCE_SHADER_READ, 0);
+	be_effect_resource_t dst = be_buffer_resource_make(cache->native, canvas_w, canvas_h, 0,
+		BE_RESOURCE_COLOR_ATTACHMENT, 0);
+	be_effect_resource_t src = be_buffer_resource_make(blur_native, src_w, src_h, 1,
+		BE_RESOURCE_SHADER_READ, 0);
 	struct be_region_mask_params params = {
 		.dst_w = canvas_w,
 		.dst_h = canvas_h,
@@ -1148,17 +1146,8 @@ static bool render_region_blur_src(output_t *output, struct wlr_scene_tree *pare
 	if (!effects_backend->apply_region_mask(dst, src, cache->mask, canvas_w, canvas_h, &params))
 		return false;
 
-	if (cache->node->buffer != cache->buf)
-		wlr_scene_buffer_set_buffer(cache->node, cache->buf);
-	struct wlr_fbox full_src = {
-		0,
-		0,
-		canvas_w,
-		canvas_h
-	};
-	scene_set_pos_guarded(&cache->node->node, local_x, local_y);
-	scene_set_source_box_guarded(cache->node, &full_src);
-	scene_set_dest_size_guarded(cache->node, canvas_w, canvas_h);
+	scene_buffer_set_frame(cache->node, cache->buf, canvas_w, canvas_h, local_x, local_y, canvas_w,
+		canvas_h);
 	if (!cache->node->node.enabled)
 		wlr_scene_node_set_enabled(&cache->node->node, true);
 
@@ -1230,11 +1219,7 @@ static void push_blur_to_toplevels(output_t *output) {
 	effects_output_t *ctx = output->effects;
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->blur || blur_count(tl->blur) == 0 || !tl->node || !tl->node->client ||
-			!tl->node->client->flags.shown)
-			continue;
-		output_t *m = tl->node->output;
-		if (!m || m != output)
+		if (!tl->blur || blur_count(tl->blur) == 0 || !view_on_output(tl, output))
 			continue;
 
 		client_t *c = tl->node->client;
@@ -1393,7 +1378,7 @@ static bool rebuild_live_blur_layers(output_t *output, be_effect_resource_t bg_t
 
 	// capture the background with blur toplevels visible
 	if (!bg_tex.valid)
-		bg_tex = capture_bg_combined(output, ctx);
+		bg_tex = capture_backdrop_combined(output, ctx);
 	if (!bg_tex.valid)
 		return false;
 
@@ -1535,11 +1520,7 @@ static bool rebuild_live_acrylic(output_t *output, pixman_region32_t *damage,
 
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->blur || !tl->blur->acrylic_node || !tl->node || !tl->node->client)
-			continue;
-		if (!tl->node->client->flags.shown)
-			continue;
-		if (!tl->node->output || tl->node->output != output)
+		if (!tl->blur || !tl->blur->acrylic_node || !view_on_output(tl, output))
 			continue;
 		if (only_missing && tl->blur->acrylic_buf)
 			continue;
@@ -1559,8 +1540,7 @@ static bool rebuild_live_acrylic(output_t *output, pixman_region32_t *damage,
 		if (shared_capture.valid) {
 			src = shared_capture;
 		} else {
-			src = capture_bg_to_tex1(output, ctx, false, &tl->scene_tree->node,
-				&tl->blur->blur_scene_hidden);
+			src = capture_backdrop(output, ctx, false, &tl->scene_tree->node, &tl->blur->blur_scene_hidden);
 			if (!src.valid)
 				continue;
 		}
@@ -1580,42 +1560,15 @@ static bool rebuild_live_acrylic(output_t *output, pixman_region32_t *damage,
 			.blur_passes = settings.acrylic_blur_passes,
 			.blur_radius = settings.blur_radius,
 		};
-		be_buffer_t acrylic_buf = {
-			.native_handle = {tl->blur->acrylic_native[0], tl->blur->acrylic_native[1]},
-			.width = w,
-			.height = h,
-			.state = BE_RESOURCE_COLOR_ATTACHMENT,
-			.owned = false,
-		};
-		effects_backend->apply_acrylic(&ctx->be_state, src, &ap, be_buffer_target_from_buffer(&acrylic_buf,
-			0));
+		be_effect_resource_t acrylic_buf = be_buffer_resource_make(tl->blur->acrylic_native, w, h, 0,
+			BE_RESOURCE_COLOR_ATTACHMENT, 0);
+		effects_backend->apply_acrylic(&ctx->be_state, src, &ap, acrylic_buf);
 
 		client_t *c = tl->node->client;
 		if (c && c->border_radius > 0.0f && c->state != STATE_FULLSCREEN) {
-			struct wlr_box content_r = effects_rounded_frame_rect(tl);
-			float ow = (float)w, oh = (float)h;
-			float win_u = (float)(content_r.x - output->lx) / ow;
-			float win_v = (float)(content_r.y - output->ly) / oh;
-			float win_sw = (float)content_r.width / ow;
-			float win_sh = (float)content_r.height / oh;
-			int bw_i = node_border_width(tl->node);
-			float inner_r = (c->border_radius > (float)bw_i) ? c->border_radius - (float)bw_i : 0.0f;
-
-			struct be_corner_mask_params params = {
-				.win_u = win_u,
-				.win_v = win_v,
-				.win_sw = win_sw,
-				.win_sh = win_sh,
-				.win_size_px_w = (float)content_r.width,
-				.win_size_px_h = (float)content_r.height,
-				.border_radius_px = inner_r,
-				.scale = output->wlr_output->scale,
-				.bg_sw = 1.0f,
-				.bg_sh = 1.0f,
-				.pre_blit = true,
-			};
-			effects_backend->apply_corner_mask(&ctx->be_state, be_buffer_target_from_buffer(&acrylic_buf, 0),
-				src, &params);
+			struct be_corner_mask_params params;
+			build_blur_mask_params(tl, output, w, h, true, &params);
+			effects_backend->apply_corner_mask(&ctx->be_state, acrylic_buf, src, &params);
 		}
 
 		any = true;
@@ -1626,11 +1579,7 @@ static bool rebuild_live_acrylic(output_t *output, pixman_region32_t *damage,
 static void push_acrylic_to_toplevels(output_t *output) {
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->blur || !tl->blur->acrylic_node || !tl->node || !tl->node->client ||
-			!tl->node->client->flags.shown)
-			continue;
-		output_t *m = tl->node->output;
-		if (!m || m != output)
+		if (!tl->blur || !tl->blur->acrylic_node || !view_on_output(tl, output))
 			continue;
 
 		if (!tl->blur->acrylic_buf) {
@@ -1676,7 +1625,7 @@ static bool rebuild_mica(output_t *output, be_effect_resource_t pre_captured_bg)
 	if (pre_captured_bg.valid) {
 		src = pre_captured_bg;
 	} else {
-		src = capture_bg_to_tex1(output, ctx, true, NULL, NULL);
+		src = capture_backdrop(output, ctx, true, NULL, NULL);
 		if (!src.valid) {
 			ctx->mica_dirty = false;
 			return false;
@@ -1697,15 +1646,10 @@ static bool rebuild_mica(output_t *output, be_effect_resource_t pre_captured_bg)
 		ctx->mica_dirty = false;
 		return false;
 	}
-	be_buffer_t mica_buf = {
-		.native_handle = {ctx->mica_native[0], ctx->mica_native[1]},
-		.width = ctx->blur_w,
-		.height = ctx->blur_h,
-		.state = BE_RESOURCE_COLOR_ATTACHMENT,
-		.owned = false,
-	};
+	be_effect_resource_t mica_dst = be_buffer_resource_make(ctx->mica_native, ctx->blur_w, ctx->blur_h,
+		0, BE_RESOURCE_COLOR_ATTACHMENT, 0);
 	effects_backend->apply_mica_tint(&ctx->be_state, mica_blur, settings.mica_tint,
-		settings.mica_tint_strength, be_buffer_target_from_buffer(&mica_buf, 0));
+		settings.mica_tint_strength, mica_dst);
 
 	ctx->mica_gen++;
 	if (ctx->mica_gen == 0)
@@ -1725,17 +1669,13 @@ static void push_mica_to_toplevels(output_t *output) {
 
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->blur || !tl->blur->mica_node || !tl->node || !tl->node->client ||
-			!tl->node->client->flags.shown)
-			continue;
-		output_t *m = tl->node->output;
-		if (!m || m != output)
+		if (!tl->blur || !tl->blur->mica_node || !view_on_output(tl, output))
 			continue;
 
 		client_t *c = tl->node->client;
 		if (c->border_radius > 0.0f && c->state != STATE_FULLSCREEN) {
 			struct be_corner_mask_params params;
-			build_blur_mask_params(tl, output, w, h, &params);
+			build_blur_mask_params(tl, output, w, h, false, &params);
 			if (!tl->blur->mica_win_valid || tl->blur->mica_win_gen != ctx->mica_gen ||
 					memcmp(&tl->blur->mica_win_params, &params, sizeof(params)) != 0) {
 				if (params.out_w <= 0 || params.out_h <= 0 || !ensure_capacity_buf(&tl->blur->mica_win_buf,
@@ -1744,23 +1684,11 @@ static void push_mica_to_toplevels(output_t *output) {
 					wlr_scene_buffer_set_buffer(tl->blur->mica_node, NULL);
 					continue;
 				}
-				be_buffer_t win = {
-					.native_handle = {tl->blur->mica_win_native[0], tl->blur->mica_win_native[1]},
-					.width = tl->blur->mica_win_cap_w,
-					.height = tl->blur->mica_win_cap_h,
-					.state = BE_RESOURCE_COLOR_ATTACHMENT,
-					.owned = false,
-				};
-				be_buffer_t src_buf = {
-					.native_handle = {ctx->mica_native[0], ctx->mica_native[1]},
-					.width = ctx->blur_w,
-					.height = ctx->blur_h,
-					.state = BE_RESOURCE_SHADER_READ,
-					.owned = false,
-					.generation = ctx->mica_gen,
-				};
-				effects_backend->apply_corner_mask(&ctx->be_state, be_buffer_target_from_buffer(&win, 0),
-					be_buffer_resource_from_buffer(&src_buf, BE_RESOURCE_SHADER_READ, ctx->mica_gen), &params);
+				be_effect_resource_t win_dst = be_buffer_resource_make(tl->blur->mica_win_native,
+					tl->blur->mica_win_cap_w, tl->blur->mica_win_cap_h, 0, BE_RESOURCE_COLOR_ATTACHMENT, 0);
+				be_effect_resource_t mica_src = be_buffer_resource_make(ctx->mica_native, ctx->blur_w,
+					ctx->blur_h, 1, BE_RESOURCE_SHADER_READ, ctx->mica_gen);
+				effects_backend->apply_corner_mask(&ctx->be_state, win_dst, mica_src, &params);
 				tl->blur->mica_win_params = params;
 				tl->blur->mica_win_gen = ctx->mica_gen;
 				tl->blur->mica_win_valid = true;
@@ -1861,8 +1789,7 @@ static void update_moving_blur_region(output_t *output, effects_output_t *ctx) {
 		if (!tl->blur)
 			continue;
 		bool has = blur_count(tl->blur) > 0 || tl->blur->mica_node || tl->blur->acrylic_node;
-		if (!has || !tl->node || !tl->node->client || !tl->node->client->flags.shown ||
-				tl->node->output != output || !tl->scene_tree || !tl->scene_tree->node.enabled) {
+		if (!has || !view_on_output(tl, output) || !tl->scene_tree || !tl->scene_tree->node.enabled) {
 			tl->blur->last_damage_valid = false;
 			continue;
 		}
@@ -1894,8 +1821,7 @@ static bool mica_backdrop_damaged(output_t *output, effects_output_t *ctx, bool 
 
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->node || !tl->node->client || !tl->node->client->flags.shown ||
-			tl->node->output != output || !tl->scene_tree || !tl->scene_tree->node.enabled)
+		if (!view_on_output(tl, output) || !tl->scene_tree || !tl->scene_tree->node.enabled)
 			continue;
 		struct wlr_box r = view_blur_damage_rect(tl, output);
 		pixman_region32_t rgn;
@@ -1946,9 +1872,7 @@ static void collect_hidden_blur_rects(output_t *output, pixman_region32_t *out,
 	if (include_toplevels) {
 		view_t *tl;
 		wl_list_for_each(tl, &server.views, link) {
-			if (!tl->blur || !tl->node || !tl->node->client)
-				continue;
-			if (!tl->node->client->flags.shown)
+			if (!tl->blur || !view_is_shown(tl))
 				continue;
 			if (blur_count(tl->blur) == 0 && !tl->blur->mica_node && !tl->blur->acrylic_node)
 				continue;
@@ -1987,13 +1911,7 @@ static bool damage_reaches_visible_surface(output_t *output, effects_output_t *c
 
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->node || !tl->node->client)
-			continue;
-		if (!tl->node->client->flags.shown)
-			continue;
-		if (!tl->node->output || tl->node->output != output)
-			continue;
-		if (!tl->scene_tree || !tl->scene_tree->node.enabled)
+		if (!view_on_output(tl, output) || !tl->scene_tree || !tl->scene_tree->node.enabled)
 			continue;
 		// surfaces hidden during the capture cannot change it
 		if (hide_blur_toplevels && tl->blur && (blur_count(tl->blur) > 0 || tl->blur->mica_node ||
@@ -2034,7 +1952,7 @@ static bool damage_reaches_visible_surface(output_t *output, effects_output_t *c
 	return false;
 }
 
-static bool blur_render_shadow(view_t *tl) {
+static bool render_view_shadow(view_t *tl) {
 	if (!tl->shadow)
 		return false;
 	if (!tl->node || !tl->node->client)
@@ -2096,29 +2014,13 @@ static bool blur_render_shadow(view_t *tl) {
 		.buf_w = phys_buf_w,
 		.buf_h = phys_buf_h,
 	};
-	be_buffer_t shadow_buf = {
-		.native_handle = {tl->shadow->shadow_native[0], tl->shadow->shadow_native[1]},
-		.width = phys_buf_w,
-		.height = phys_buf_h,
-		.state = BE_RESOURCE_COLOR_ATTACHMENT,
-		.owned = false,
-	};
-	effects_backend->render_shadow(&sp, be_buffer_target_from_buffer(&shadow_buf, 0));
+	be_effect_resource_t shadow_dst = be_buffer_resource_make(tl->shadow->shadow_native, phys_buf_w,
+		phys_buf_h, 0, BE_RESOURCE_COLOR_ATTACHMENT, 0);
+	effects_backend->render_shadow(&sp, shadow_dst);
 
-	if (tl->shadow->shadow_node->buffer != tl->shadow->shadow_buf)
-		wlr_scene_buffer_set_buffer(tl->shadow->shadow_node, tl->shadow->shadow_buf);
-	struct wlr_fbox src_box = {
-		0,
-		0,
-		(float)phys_buf_w,
-		(float)phys_buf_h
-	};
-	wlr_scene_buffer_set_source_box(tl->shadow->shadow_node, &src_box);
-	wlr_scene_buffer_set_dest_size(tl->shadow->shadow_node, buf_w, buf_h);
-
-	wlr_scene_node_set_position(&tl->shadow->shadow_node->node,
-		local_x + settings.shadow_offset_x - bw_i - size,
-		local_y + settings.shadow_offset_y - bw_i - size);
+	scene_buffer_set_frame(tl->shadow->shadow_node, tl->shadow->shadow_buf, phys_buf_w, phys_buf_h,
+		local_x + settings.shadow_offset_x - bw_i - size, local_y + settings.shadow_offset_y - bw_i - size,
+		buf_w, buf_h);
 	wlr_scene_node_set_enabled(&tl->shadow->shadow_node->node, true);
 
 	return true;
@@ -2162,7 +2064,7 @@ static void glow_colors(const int state, float color[4], border_theme_t *bt) {
 		bt->gradient2[i + 3] *= settings.glow_opacity;
 }
 
-static bool blur_render_glow(view_t *tl) {
+static bool render_view_glow(view_t *tl) {
 	if (!tl->node || !tl->node->client)
 		return false;
 
@@ -2223,31 +2125,15 @@ static bool blur_render_glow(view_t *tl) {
 	memcpy(gp.gradient_colors, bt.gradient, sizeof(gp.gradient_colors));
 	memcpy(gp.gradient2_colors, bt.gradient2, sizeof(gp.gradient2_colors));
 
-	be_buffer_t glow_buf = {
-		.native_handle = {tl->glow->glow_native[0], tl->glow->glow_native[1]},
-		.width = phys_buf_w,
-		.height = phys_buf_h,
-		.state = BE_RESOURCE_COLOR_ATTACHMENT,
-		.owned = false,
-	};
-	if (!effects_backend->render_glow || !effects_backend->render_glow(&gp,
-		be_buffer_target_from_buffer(&glow_buf, 0)))
+	be_effect_resource_t glow_dst = be_buffer_resource_make(tl->glow->glow_native, phys_buf_w,
+		phys_buf_h, 0, BE_RESOURCE_COLOR_ATTACHMENT, 0);
+	if (!effects_backend->render_glow || !effects_backend->render_glow(&gp, glow_dst))
 		return false;
-
-	if (tl->glow->glow_node->buffer != tl->glow->glow_buf)
-		wlr_scene_buffer_set_buffer(tl->glow->glow_node, tl->glow->glow_buf);
-	struct wlr_fbox src_box = {
-		0,
-		0,
-		(float)phys_buf_w,
-		(float)phys_buf_h
-	};
-	wlr_scene_buffer_set_source_box(tl->glow->glow_node, &src_box);
-	wlr_scene_buffer_set_dest_size(tl->glow->glow_node, frame.width, frame.height);
 
 	int tree_x = 0, tree_y = 0;
 	wlr_scene_node_coords(&tl->scene_tree->node, &tree_x, &tree_y);
-	wlr_scene_node_set_position(&tl->glow->glow_node->node, frame.x - tree_x, frame.y - tree_y);
+	scene_buffer_set_frame(tl->glow->glow_node, tl->glow->glow_buf, phys_buf_w, phys_buf_h,
+		frame.x - tree_x, frame.y - tree_y, frame.width, frame.height);
 	wlr_scene_node_set_enabled(&tl->glow->glow_node->node, true);
 	tl->glow->glow_state = state;
 
@@ -2258,7 +2144,7 @@ static int round_px(double v) {
 	return (int)(v >= 0.0 ? v + 0.5 : v - 0.5);
 }
 
-static bool blur_render_border(view_t *tl, struct wlr_box content) {
+static bool render_view_border(view_t *tl, struct wlr_box content) {
 	if (!tl->border_tree)
 		return false;
 	if (!tl->rounded)
@@ -2363,32 +2249,19 @@ static bool blur_render_border(view_t *tl, struct wlr_box content) {
 	bp.buf_w = phys_w;
 	bp.buf_h = phys_h;
 
-	be_buffer_t border_buf = {
-		.native_handle = {tl->rounded->border_shader_native[0], tl->rounded->border_shader_native[1]},
-		.width = phys_w,
-		.height = phys_h,
-		.state = BE_RESOURCE_COLOR_ATTACHMENT,
-		.owned = false,
-	};
 	if (!tl->rounded->border_cache_valid ||
 			tl->rounded->border_shader_buf != tl->rounded->cached_border_buf || memcmp(&bp,
 			&tl->rounded->cached_border_params, sizeof(bp)) != 0) {
-		effects_backend->render_border(&bp, be_buffer_target_from_buffer(&border_buf, 0));
+		be_effect_resource_t border_dst = be_buffer_resource_make(tl->rounded->border_shader_native,
+			phys_w, phys_h, 0, BE_RESOURCE_COLOR_ATTACHMENT, 0);
+		effects_backend->render_border(&bp, border_dst);
 		tl->rounded->cached_border_params = bp;
 		tl->rounded->cached_border_buf = tl->rounded->border_shader_buf;
 		tl->rounded->border_cache_valid = true;
 	}
 
-	if (tl->rounded->border_shader_node->buffer != tl->rounded->border_shader_buf)
-		wlr_scene_buffer_set_buffer(tl->rounded->border_shader_node, tl->rounded->border_shader_buf);
-	struct wlr_fbox src_box = {
-		0,
-		0,
-		(float)phys_w,
-		(float)phys_h
-	};
-	wlr_scene_buffer_set_source_box(tl->rounded->border_shader_node, &src_box);
-	wlr_scene_buffer_set_dest_size(tl->rounded->border_shader_node, ring_w, ring_h);
+	scene_buffer_set_frame(tl->rounded->border_shader_node, tl->rounded->border_shader_buf, phys_w,
+		phys_h, 0, 0, ring_w, ring_h);
 	wlr_scene_node_set_enabled(&tl->rounded->border_shader_node->node, true);
 
 	for (int i = 0; i < 4; i++)
@@ -2895,14 +2768,8 @@ static bool process_rounded_view(output_t *output, view_t *tl) {
 	bool updated = false;
 	bool content_changed = r->round_dirty || !r->round_params_valid || r->round_hash != layer_hash;
 	if (content_changed) {
-		be_buffer_t round_buf = {
-			.native_handle = {r->round_native[0], r->round_native[1]},
-			.width = buf_w,
-			.height = buf_h,
-			.state = BE_RESOURCE_COLOR_ATTACHMENT,
-			.owned = false,
-		};
-		be_effect_resource_t target = be_buffer_target_from_buffer(&round_buf, 0);
+		be_effect_resource_t target = be_buffer_resource_make(r->round_native, buf_w, buf_h, 0,
+			BE_RESOURCE_COLOR_ATTACHMENT, 0);
 		if (!effects_backend->apply_rounding(target, &params)) {
 			free(scan.layers);
 			r->round_dirty = false;
@@ -2935,17 +2802,8 @@ static bool process_rounded_view(output_t *output, view_t *tl) {
 		if (tl->border_tree)
 			wlr_scene_node_place_below(&r->round_overlay->node, &tl->border_tree->node);
 	}
-	if (r->round_overlay->buffer != r->round_buf)
-		wlr_scene_buffer_set_buffer(r->round_overlay, r->round_buf);
-	struct wlr_fbox src_box = {
-		0,
-		0,
-		(double)buf_w,
-		(double)buf_h,
-	};
-	wlr_scene_buffer_set_source_box(r->round_overlay, &src_box);
-	wlr_scene_buffer_set_dest_size(r->round_overlay, frame.width, frame.height);
-	wlr_scene_node_set_position(&r->round_overlay->node, frame.x - tree_x, frame.y - tree_y);
+	scene_buffer_set_frame(r->round_overlay, r->round_buf, buf_w, buf_h, frame.x - tree_x,
+		frame.y - tree_y, frame.width, frame.height);
 	wlr_scene_node_set_enabled(&r->round_overlay->node, true);
 	float overlay_opacity = r->round_has_saved_opacity ? r->round_saved_opacity : 1.0f;
 	if (r->round_overlay->opacity != overlay_opacity)
@@ -3006,7 +2864,9 @@ static be_effect_resource_t capture_full_scene_to_tex(output_t *output, effects_
 	}
 
 	be_effect_resource_t result = {0};
-	be_effect_resource_t dst = be_buffer_target_from_buffer(&ctx->be_state.screen_shader, 0);
+	be_effect_resource_t dst = be_buffer_resource_make(ctx->be_state.screen_shader.native_handle,
+		ctx->be_state.screen_shader.width, ctx->be_state.screen_shader.height, 0,
+		BE_RESOURCE_COLOR_ATTACHMENT, 0);
 	effects_backend->capture_readback(ctx->capture_state.buffer, &ctx->be_state, dst, 0, 0, w, h, 0, 0,
 		w, h, ctx->backdrop_gen, &result);
 
@@ -3049,26 +2909,12 @@ static void handle_screen_shader_frame(output_t *output) {
 		.time = (float)(now.tv_sec) + (float)(now.tv_nsec) * 1e-9f,
 		.scale = output->wlr_output->scale
 	};
-	be_buffer_t ss_out_buf = {
-		.native_handle = {ctx->screen_shader_native[0], ctx->screen_shader_native[1]},
-		.width = w,
-		.height = h,
-		.state = BE_RESOURCE_COLOR_ATTACHMENT,
-		.owned = false,
-	};
-	effects_backend->apply_screen_shader(src, be_buffer_target_from_buffer(&ss_out_buf, 0), w, h,
-		&ssp);
+	be_effect_resource_t ss_dst = be_buffer_resource_make(ctx->screen_shader_native, w, h, 0,
+		BE_RESOURCE_COLOR_ATTACHMENT, 0);
+	effects_backend->apply_screen_shader(src, ss_dst, w, h, &ssp);
 
-	wlr_scene_buffer_set_buffer(ctx->screen_shader_node, ctx->screen_shader_buf);
-	struct wlr_fbox src_box = {
-		0,
-		0,
-		(double)w,
-		(double)h
-	};
-	wlr_scene_buffer_set_source_box(ctx->screen_shader_node, &src_box);
-	wlr_scene_buffer_set_dest_size(ctx->screen_shader_node, w, h);
-	wlr_scene_node_set_position(&ctx->screen_shader_node->node, output->lx, output->ly);
+	scene_buffer_set_frame(ctx->screen_shader_node, ctx->screen_shader_buf, w, h, output->lx,
+		output->ly, w, h);
 	wlr_scene_node_set_enabled(&ctx->screen_shader_node->node, true);
 }
 
@@ -3169,9 +3015,7 @@ static bool effect_regions_damaged(output_t *output, pixman_region32_t *damage) 
 
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->node || !tl->node->client || !tl->node->client->flags.shown)
-			continue;
-		if (!tl->node->output || tl->node->output != output)
+		if (!view_on_output(tl, output))
 			continue;
 		if (!tl->blur || (blur_count(tl->blur) == 0 && !tl->blur->acrylic_node && !tl->blur->mica_node))
 			continue;
@@ -3231,9 +3075,7 @@ static bool effect_regions_damaged(output_t *output, pixman_region32_t *damage) 
 static bool effects_pending_update(output_t *output) {
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->node || !tl->node->client || !tl->node->client->flags.shown)
-			continue;
-		if (!tl->node->output || tl->node->output != output)
+		if (!view_on_output(tl, output))
 			continue;
 		if (tl->blur && blur_count(tl->blur) > 0 && tl->blur->blur_region_dirty)
 			return true;
@@ -3263,9 +3105,7 @@ static bool effects_border_pending(output_t *output) {
 	wl_list_for_each(tl, &server.views, link) {
 		if (!tl->rounded || !tl->rounded->border_dirty)
 			continue;
-		if (!tl->node || !tl->node->client || !tl->node->client->flags.shown)
-			continue;
-		if (!tl->node->output || tl->node->output != output)
+		if (!view_on_output(tl, output))
 			continue;
 		return true;
 	}
@@ -3302,9 +3142,7 @@ static bool workspace_effect_buffers_missing(output_t *output) {
 	effects_output_t *ctx = output->effects;
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
-		if (!tl->blur || !tl->node || !tl->node->client)
-			continue;
-		if (!tl->node->client->flags.shown || tl->node->output != output)
+		if (!tl->blur || !view_on_output(tl, output))
 			continue;
 
 		client_t *c = tl->node->client;
@@ -3414,9 +3252,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 		wl_list_for_each(tl, &server.views, link) {
 			if (!tl->shadow || (!tl->shadow->shadow_dirty && !tl->shadow->shadow_geometry_dirty))
 				continue;
-			if (!tl->node || !tl->node->client || !tl->node->client->flags.shown)
-				continue;
-			if (!tl->node->output || tl->node->output != output)
+			if (!view_on_output(tl, output))
 				continue;
 
 			if (!tl->node->client->flags.shadow) {
@@ -3452,7 +3288,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 				}
 			}
 
-			blur_render_shadow(tl);
+			render_view_shadow(tl);
 			tl->shadow->shadow_dirty = false;
 			tl->shadow->shadow_geometry_dirty = false;
 		}
@@ -3461,9 +3297,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 	{
 		view_t *tl;
 		wl_list_for_each(tl, &server.views, link) {
-			if (!tl->node || !tl->node->client || !tl->node->client->flags.shown)
-				continue;
-			if (!tl->node->output || tl->node->output != output)
+			if (!view_on_output(tl, output))
 				continue;
 
 			client_t *c = tl->node->client;
@@ -3483,7 +3317,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 				tl->glow->glow_state == view_border_state(tl))
 				continue;
 
-			blur_render_glow(tl);
+			render_view_glow(tl);
 			if (tl->glow) {
 				tl->glow->glow_dirty = false;
 				tl->glow->glow_geometry_dirty = false;
@@ -3497,9 +3331,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 		bool needs_bg = false;
 		view_t *tl;
 		wl_list_for_each(tl, &server.views, link) {
-			if (!tl->node || !tl->node->client || !tl->node->client->flags.shown)
-				continue;
-			if (!tl->node->output || tl->node->output != output)
+			if (!view_on_output(tl, output))
 				continue;
 			if (tl->blur && (blur_count(tl->blur) > 0 || tl->blur->acrylic_node)) {
 				needs_bg = true;
@@ -3507,7 +3339,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 			}
 		}
 		if (needs_bg)
-			shared_bg = capture_bg_to_tex1_ex(output, ctx, false, NULL, NULL, true, workspace_warmup, NULL);
+			shared_bg = capture_backdrop_ex(output, ctx, false, NULL, NULL, true, workspace_warmup, NULL);
 	}
 
 	// toplevel blur
@@ -3522,8 +3354,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 		bool any_acrylic = false;
 		view_t *tl;
 		wl_list_for_each(tl, &server.views, link) {
-			if (tl->blur && tl->blur->acrylic_node && tl->node && tl->node->client &&
-					tl->node->client->flags.shown && tl->node->output && tl->node->output == output) {
+			if (tl->blur && tl->blur->acrylic_node && view_on_output(tl, output)) {
 				any_acrylic = true;
 				break;
 			}
@@ -3538,7 +3369,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 	if (mica_dirty || (settings.mica_enabled && bg_damaged && mica_backdrop_damaged(output, ctx,
 			workspace_warmup) && (!shared_bg.valid || !ctx->mica_src_valid ||
 			ctx->mica_src_gen != shared_bg.generation))) {
-		be_effect_resource_t mica_bg = shared_bg.valid ? shared_bg : capture_bg_to_tex1(output, ctx, true,
+		be_effect_resource_t mica_bg = shared_bg.valid ? shared_bg : capture_backdrop(output, ctx, true,
 			NULL, NULL);
 		if (mica_bg.valid)
 			rebuild_mica(output, mica_bg);
@@ -3549,7 +3380,7 @@ void effects_output_frame(output_t *output, struct wlr_scene_output *scene_outpu
 	// apply layer blur if needed
 	if (has_layer_blur) {
 		if (unified) {
-			be_effect_resource_t layer_bg = capture_bg_combined(output, ctx);
+			be_effect_resource_t layer_bg = capture_backdrop_combined(output, ctx);
 			if (layer_bg.valid && settings.blur_enabled)
 				rebuild_live_blur_layers(output, layer_bg);
 			else if (settings.blur_enabled)
@@ -3579,9 +3410,7 @@ after_capture:
 		wl_list_for_each(tl, &server.views, link) {
 			if (!tl->rounded)
 				continue;
-			if (!tl->node || !tl->node->client || !tl->node->client->flags.shown)
-				continue;
-			if (!tl->node->output || tl->node->output != output)
+			if (!view_on_output(tl, output))
 				continue;
 			client_t *c = tl->node->client;
 
@@ -3617,7 +3446,7 @@ after_capture:
 			if (!tl->rounded->border_dirty)
 				continue;
 
-			blur_render_border(tl, content);
+			render_view_border(tl, content);
 			tl->rounded->border_dirty = false;
 		}
 	}
