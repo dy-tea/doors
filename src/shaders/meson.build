@@ -1,4 +1,5 @@
-embed = find_program('./embed.pl', native: true)
+perl = find_program('perl', native: true)
+embed = files('embed.pl')
 
 # GLES2
 gles_shaders = [
@@ -44,7 +45,7 @@ foreach shader : gles_shaders
 	var = 'gl_' + shader.underscorify() + '_src'
 	shader_headers += custom_target(
 		output,
-		command: [embed, var, 'gles2'],
+		command: [perl, embed, var, 'gles2'],
 		input: 'gles2' / shader,
 		output: output,
 		feed: true,
@@ -94,7 +95,7 @@ foreach shader : vk_shaders
 	var = 'vk_' + shader.underscorify() + '_src'
 	shader_headers += custom_target(
 		output,
-		command: [embed, var, 'vulkan'],
+		command: [perl, embed, var, 'vulkan'],
 		input: 'vulkan' / shader,
 		output: output,
 		feed: true,

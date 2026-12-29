@@ -63,8 +63,6 @@
             NIX_CFLAGS_COMPILE = "-I${pkgs.libdrm.dev}/include/libdrm";
 
             patchPhase = ''
-              chmod +x src/shaders/embed.pl
-              patchShebangs src/shaders/embed.pl
               substituteInPlace meson.build \
               --replace-fail "/usr/share/wayland-sessions" "${placeholder "out"}/share/wayland-sessions"
             '';
