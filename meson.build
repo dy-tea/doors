@@ -135,6 +135,7 @@ doors_sources = [
 		'src' / 'decoration' / 'registry.c',
 		'src' / 'decoration' / 'settings.c',
 		'src' / 'decoration' / 'titlebar.c',
+		'src' / 'desktop' / 'capture_output.c',
 		'src' / 'desktop' / 'rule.c',
 		'src' / 'desktop' / 'scene.c',
 		'src' / 'desktop' / 'snapshot.c',

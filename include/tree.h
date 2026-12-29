@@ -37,6 +37,7 @@ void node_replace_child(desktop_t *d, node_t *old, node_t *new, node_t *parent);
 void node_set_split_type(node_t *n, split_type_t type);
 void node_set_split_ratio(node_t *n, double ratio);
 void node_sync_split(node_t *n);
+void restore_tree_position(bool was_first_child, split_type_t split_type, node_t *n);
 
 static inline bool node_is_detached(node_t *n) {
 	return n != NULL && is_floating(n->client);

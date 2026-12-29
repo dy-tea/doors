@@ -202,6 +202,25 @@ void node_sync_split(node_t *n) {
 	n->current.split_ratio = n->split_ratio;
 }
 
+void restore_tree_position(const bool was_first_child, const split_type_t split_type, node_t *n) {
+	node_t *p = n->parent;
+	if (p == NULL)
+		return;
+
+	if (is_first_child(n) != was_first_child) {
+		node_t *tmp = p->first_child;
+		p->first_child = p->second_child;
+		p->second_child = tmp;
+		p->split_ratio = 1.0 - p->split_ratio;
+	}
+
+	p->split_type = split_type;
+	p->pending.split_type = p->split_type;
+	p->current.split_type = p->split_type;
+	p->pending.split_ratio = p->split_ratio;
+	p->current.split_ratio = p->split_ratio;
+}
+
 void node_set_split_type(node_t *n, split_type_t type) {
 	n->split_type = type;
 	n->pending.split_type = type;

@@ -82,26 +82,6 @@ static bool node_in_desktop_tree(const desktop_t *desk, const node_t *node) {
 	return q == desk->root;
 }
 
-static void restore_tree_position(const bool was_first_child, const split_type_t split_type,
-		node_t *n) {
-	node_t *p = n->parent;
-	if (p == NULL)
-		return;
-
-	if (is_first_child(n) != was_first_child) {
-		node_t *tmp = p->first_child;
-		p->first_child = p->second_child;
-		p->second_child = tmp;
-		p->split_ratio = 1.0 - p->split_ratio;
-	}
-
-	p->split_type = split_type;
-	p->pending.split_type = p->split_type;
-	p->current.split_type = p->split_type;
-	p->pending.split_ratio = p->split_ratio;
-	p->current.split_ratio = p->split_ratio;
-}
-
 static node_t *swallow_candidate(const node_t *child, const desktop_t *desk) {
 	const pid_t child_pid = child->client->pid;
 	if (child_pid <= 0)

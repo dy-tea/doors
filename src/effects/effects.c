@@ -1,6 +1,7 @@
 #include "animation.h"
 #include "borders.h"
 #include "decoration.h"
+#include "desktop/capture_output.h"
 #include "dim.h"
 #include "effects/backend.h"
 #include "effects/effects.h"
@@ -51,28 +52,6 @@ static const struct wlr_drm_format *s_render_fmt = NULL;
 effects_state_t effects_state = {0};
 const effects_backend_t *effects_backend = NULL;
 
-static const struct wlr_backend_impl capture_backend_impl = {0};
-
-static bool capture_output_test(struct wlr_output *output, const struct wlr_output_state *state) {
-	(void)output;
-	uint32_t supported = WLR_OUTPUT_STATE_BACKEND_OPTIONAL | WLR_OUTPUT_STATE_BUFFER |
-		WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_MODE;
-	return (state->committed & ~supported) == 0;
-}
-
-static bool capture_output_commit(struct wlr_output *output, const struct wlr_output_state *state) {
-	(void)output;
-	(void)state;
-	return true;
-}
-
-static const struct wlr_output_impl capture_output_impl = {
-	.test = capture_output_test,
-	.commit = capture_output_commit,
-};
-
-static size_t capture_output_num = 0;
-
 const struct wlr_drm_format_set *wlr_renderer_get_render_formats(struct wlr_renderer *renderer);
 
 static struct wlr_swapchain *create_swapchain_sized(int w, int h) {
@@ -109,66 +88,24 @@ static void recreate_capture_swapchains(effects_output_t *ctx, int w, int h) {
 }
 
 static bool create_capture_output(effects_output_t *ctx, int width, int height) {
-	ctx->capture_backend = calloc(1, sizeof(struct wlr_backend));
-	if (!ctx->capture_backend)
+	ctx->capture_scene_output = offscreen_output_create(&ctx->capture_backend, &ctx->capture_output,
+		"BLUR");
+	if (!ctx->capture_scene_output)
 		return false;
-	wlr_backend_init(ctx->capture_backend, &capture_backend_impl);
-	ctx->capture_backend->buffer_caps = WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_SHM;
-
-	ctx->capture_output = calloc(1, sizeof(struct wlr_output));
-	if (!ctx->capture_output) {
-		wlr_backend_finish(ctx->capture_backend);
-		free(ctx->capture_backend);
-		ctx->capture_backend = NULL;
-		return false;
-	}
-
-	struct wl_event_loop *loop = wl_display_get_event_loop(server.wl_display);
-	wlr_output_init(ctx->capture_output, ctx->capture_backend, &capture_output_impl, loop, NULL);
-
-	char name[64];
-	snprintf(name, sizeof(name), "BLUR-%zu", ++capture_output_num);
-	wlr_output_set_name(ctx->capture_output, name);
-
-	wlr_output_init_render(ctx->capture_output, server.allocator, server.renderer);
-
-	// scene output, parked off-screen so surfaces don't become associated with it
-	// while we're not actively capturing
-	ctx->capture_scene_output = wlr_scene_output_create(server.scene, ctx->capture_output);
-	if (!ctx->capture_scene_output) {
-		wlr_output_finish(ctx->capture_output);
-		free(ctx->capture_output);
-		wlr_backend_finish(ctx->capture_backend);
-		free(ctx->capture_backend);
-		ctx->capture_output = NULL;
-		ctx->capture_backend = NULL;
-		return false;
-	}
 
 	wlr_output_state_init(&ctx->capture_state);
 	wlr_output_state_set_enabled(&ctx->capture_state, true);
 	wlr_output_state_set_custom_mode(&ctx->capture_state, width, height, 0);
 
-	wlr_scene_output_set_position(ctx->capture_scene_output, -0x7fff, -0x7fff);
-	wlr_log(WLR_INFO, "Created capture output %s", name);
+	wlr_log(WLR_INFO, "Created capture output %s", ctx->capture_output->name);
 	return true;
 }
 
 static void destroy_capture_output(effects_output_t *ctx) {
-	if (ctx->capture_scene_output) {
-		wlr_scene_output_destroy(ctx->capture_scene_output);
-		ctx->capture_scene_output = NULL;
-	}
-	if (ctx->capture_output) {
-		wlr_output_finish(ctx->capture_output);
-		free(ctx->capture_output);
-		ctx->capture_output = NULL;
-	}
-	if (ctx->capture_backend) {
-		wlr_backend_finish(ctx->capture_backend);
-		free(ctx->capture_backend);
-		ctx->capture_backend = NULL;
-	}
+	offscreen_output_destroy(ctx->capture_backend, ctx->capture_output, ctx->capture_scene_output);
+	ctx->capture_scene_output = NULL;
+	ctx->capture_output = NULL;
+	ctx->capture_backend = NULL;
 	wlr_output_state_finish(&ctx->capture_state);
 }
 

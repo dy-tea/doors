@@ -120,11 +120,7 @@ static void on_idle(void) {
 	idle_power_reset_timer();
 }
 
-static void on_enable_minimize(void) {
-	xdg_toplevel_refresh_capabilities();
-}
-
-static void on_enable_maximize(void) {
+static void on_window_capabilities(void) {
 	xdg_toplevel_refresh_capabilities();
 }
 
@@ -191,8 +187,8 @@ const setting_t settings_table[] = {
 	B("hide_lone_tab", NULL, settings.hide_lone_tab, SETTING_COMMIT, NULL),
 	B("pointer_follows_focus", NULL, settings.pointer_follows_focus, SETTING_COMMIT, NULL),
 	B("auto_float_dialogs", NULL, settings.auto_float_dialogs, 0, NULL),
-	B("enable_minimize", NULL, settings.enable_minimize, 0, on_enable_minimize),
-	B("enable_maximize", NULL, settings.enable_maximize, 0, on_enable_maximize),
+	B("enable_minimize", NULL, settings.enable_minimize, 0, on_window_capabilities),
+	B("enable_maximize", NULL, settings.enable_maximize, 0, on_window_capabilities),
 	B("minimize_to_scratchpad", NULL, settings.minimize_to_scratchpad, 0, NULL),
 	B("scratchpad_restore_to_origin", NULL, settings.scratchpad_restore_to_origin, 0, NULL),
 	B("hide_scratchpad_on_desktop_change", NULL, settings.hide_scratchpad_on_desktop_change, 0, NULL),

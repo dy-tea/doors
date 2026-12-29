@@ -1,3 +1,4 @@
+#include "desktop/capture_output.h"
 #include "desktop/snapshot.h"
 #include "output/output.h"
 #include "protocol/workspace.h"
@@ -17,26 +18,6 @@
 #include <wlr/types/wlr_scene.h>
 #include <wlr/util/log.h>
 
-static const struct wlr_backend_impl capture_backend_impl = {0};
-
-static bool capture_output_test(struct wlr_output *output, const struct wlr_output_state *state) {
-	(void)output;
-	uint32_t supported = WLR_OUTPUT_STATE_BACKEND_OPTIONAL | WLR_OUTPUT_STATE_BUFFER |
-		WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_MODE;
-	return (state->committed & ~supported) == 0;
-}
-
-static bool capture_output_commit(struct wlr_output *output, const struct wlr_output_state *state) {
-	(void)output;
-	(void)state;
-	return true;
-}
-
-static const struct wlr_output_impl capture_output_impl = {
-	.test = capture_output_test,
-	.commit = capture_output_commit,
-};
-
 typedef struct capture_output_t {
 	struct wlr_backend *backend;
 	struct wlr_output *output;
@@ -44,22 +25,12 @@ typedef struct capture_output_t {
 	struct capture_output_t *next;
 } capture_output_t;
 
-static size_t capture_output_num = 0;
 static capture_output_t *capture_pool = NULL;
 
 static void capture_output_destroy(capture_output_t *capture) {
 	if (capture == NULL)
 		return;
-	if (capture->scene_output != NULL)
-		wlr_scene_output_destroy(capture->scene_output);
-	if (capture->output != NULL) {
-		wlr_output_finish(capture->output);
-		free(capture->output);
-	}
-	if (capture->backend != NULL) {
-		wlr_backend_finish(capture->backend);
-		free(capture->backend);
-	}
+	offscreen_output_destroy(capture->backend, capture->output, capture->scene_output);
 	free(capture);
 }
 
@@ -68,35 +39,11 @@ static capture_output_t *capture_output_create(void) {
 	if (capture == NULL)
 		return NULL;
 
-	capture->backend = calloc(1, sizeof(struct wlr_backend));
-	if (capture->backend == NULL) {
-		capture_output_destroy(capture);
-		return NULL;
-	}
-	wlr_backend_init(capture->backend, &capture_backend_impl);
-	capture->backend->buffer_caps = WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_SHM;
-
-	capture->output = calloc(1, sizeof(struct wlr_output));
-	if (capture->output == NULL) {
-		capture_output_destroy(capture);
-		return NULL;
-	}
-
-	struct wl_event_loop *loop = wl_display_get_event_loop(server.wl_display);
-	wlr_output_init(capture->output, capture->backend, &capture_output_impl, loop, NULL);
-
-	char name[64];
-	snprintf(name, sizeof(name), "SNAPSHOT-%zu", ++capture_output_num);
-	wlr_output_set_name(capture->output, name);
-	wlr_output_init_render(capture->output, server.allocator, server.renderer);
-
-	capture->scene_output = wlr_scene_output_create(server.scene, capture->output);
+	capture->scene_output = offscreen_output_create(&capture->backend, &capture->output, "SNAPSHOT");
 	if (capture->scene_output == NULL) {
-		capture_output_destroy(capture);
+		free(capture);
 		return NULL;
 	}
-
-	wlr_scene_output_set_position(capture->scene_output, -0x7fff, -0x7fff);
 	return capture;
 }
 
