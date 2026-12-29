@@ -521,7 +521,7 @@ in
 
       # borders
       (mkFloat "border_radius" [ "border" "radius" ] (between 0.0 1000.0) "Corner radius of windows, in pixels. A border_radius window rule overrides it. 0 draws square corners." 8.0)
-      (mkStr "normal_border_color" [ "border" "normal" "color" ] hexColor "Border colour of unfocused windows, or the base colour when a gradient is set." "444444")
+      (mkStr "normal_border_color" [ "border" "normal" "color" ] hexColor "Border colour used when no window on the desktop is focused, and the base colour for the normal gradient." "444444")
       (mkStr "active_border_color" [ "border" "active" "color" ] hexColor "Border colour of windows active on unfocused desktops." "666666")
       (mkStr "focused_border_color" [ "border" "focused" "color" ] hexColor "Border colour of the focused window." "ffffff")
       (mkStr "presel_feedback_color" [ "border" "presel-feedback-color" ] hexColor "Colour of the preselection feedback indicator." "4d9eff")

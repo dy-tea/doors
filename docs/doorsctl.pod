@@ -487,7 +487,8 @@ Opacity of fullscreen windows, multiplied with the window's own opacity.
 
 C<doorsctl config normal_border_color [I<color>]>
 
-Sets the border color for unfocused windows. Defaults to C<#444444ff>.
+Sets the border color used when no window on the desktop is focused, and the
+base color for the normal gradient. Defaults to C<#444444ff>.
 
 =item I<active_border_color>
 
