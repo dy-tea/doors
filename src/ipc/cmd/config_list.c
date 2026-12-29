@@ -3,7 +3,7 @@
 #include "decoration.h"
 #include "effects/effects.h"
 #include "ipc/helpers.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>

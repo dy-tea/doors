@@ -7,7 +7,7 @@
 #include "output/output.h"
 #include "protocol/xwayland.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "surface.h"
 #include "tabs.h"
 #include "tree.h"

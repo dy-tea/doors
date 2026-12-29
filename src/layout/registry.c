@@ -1,5 +1,6 @@
 #include "layout/layout.h"
 #include "layout/registry.h"
+#include "registry.h"
 #include "str.h"
 #include "types.h"
 #include <stdlib.h>
@@ -20,85 +21,21 @@ static const struct {
 	{LAYOUT_FLOATING, 'F', &floating_impl},
 };
 
-typedef struct layout_entry_t {
-	layout_t id;
-	char status_char;
-	const layout_impl_t *impl;
-	struct wl_list link;
-} layout_entry_t;
-
-static struct wl_list layouts;
-static size_t layout_total;
+static registry_t layouts;
 static bool layouts_ready;
 static bool defaults_ready;
-static str_pair_t *layout_ipc_table;
-
-static bool build_ipc_values(void);
-
-static layout_entry_t *entry_for(const layout_t id) {
-	layout_entry_t *entry;
-	wl_list_for_each(entry, &layouts, link) {
-		if (entry->id == id)
-			return entry;
-	}
-	return NULL;
-}
-
-static char next_status_char(void) {
-	for (char c = 'A'; c <= 'Z'; c++) {
-		bool taken = false;
-		const layout_entry_t *entry;
-		wl_list_for_each(entry, &layouts, link) {
-			if (entry->status_char == c) {
-				taken = true;
-				break;
-			}
-		}
-		if (!taken)
-			return c;
-	}
-	return '?';
-}
-
-static layout_t next_layout_id(void) {
-	layout_t id = 0;
-	const layout_entry_t *entry;
-	wl_list_for_each(entry, &layouts, link) {
-		if (entry->id >= id)
-			id = entry->id + 1;
-	}
-	return id;
-}
-
-static layout_entry_t *entry_add(const layout_impl_t *impl, const char status_char,
-		const layout_t id) {
-	if (entry_for(id) != NULL) {
-		wlr_log(WLR_ERROR, "layout id %d is already registered", (int)id);
-		return NULL;
-	}
-
-	layout_entry_t *entry = malloc(sizeof(*entry));
-	if (entry == NULL)
-		return NULL;
-
-	entry->impl = impl;
-	entry->status_char = status_char;
-	entry->id = id;
-	wl_list_insert(layouts.prev, &entry->link);
-	layout_total++;
-	return entry;
-}
 
 static void layouts_ensure(void) {
 	if (layouts_ready)
 		return;
 
 	layouts_ready = true;
-	wl_list_init(&layouts);
+	registry_init(&layouts);
 
 	for (size_t i = 0; i < REGISTRY_LEN(builtin_layouts); i++) {
 		const layout_impl_t *impl = builtin_layouts[i].impl;
-		if (entry_add(impl, builtin_layouts[i].status_char, builtin_layouts[i].id) == NULL)
+		if (registry_entry_add(&layouts, "layout", (uint32_t)builtin_layouts[i].id, impl, impl->name,
+			builtin_layouts[i].status_char) == NULL)
 			wlr_log(WLR_ERROR, "failed to register built-in layout \"%s\"", impl->name);
 	}
 }
@@ -108,9 +45,9 @@ void layout_init(void) {
 	layout_defaults_init();
 	defaults_ready = true;
 
-	const layout_entry_t *entry;
-	wl_list_for_each(entry, &layouts, link)
-		layout_defaults_capture(entry->id);
+	const registry_entry_t *entry;
+	wl_list_for_each(entry, &layouts.entries, link)
+		layout_defaults_capture((layout_t)entry->id);
 }
 
 layout_t layout_register(const layout_impl_t *impl) {
@@ -122,54 +59,48 @@ layout_t layout_register(const layout_impl_t *impl) {
 	if (layout_find_by_name(impl->name, NULL))
 		return (layout_t)-1;
 
-	layout_entry_t *entry = entry_add(impl, next_status_char(), next_layout_id());
+	registry_entry_t *entry = registry_entry_add(&layouts, "layout", registry_next_id(&layouts), impl,
+		impl->name, registry_next_status_char(&layouts));
 	if (entry == NULL) {
 		wlr_log(WLR_ERROR, "failed to allocate registry entry for layout \"%s\"", impl->name);
 		return (layout_t)-1;
 	}
 
 	if (defaults_ready)
-		layout_defaults_capture(entry->id);
+		layout_defaults_capture((layout_t)entry->id);
 
-	if (!build_ipc_values())
+	if (!registry_rebuild_ipc_values(&layouts))
 		wlr_log(WLR_ERROR, "failed to rebuild layout IPC table");
 
 	wlr_log(WLR_INFO, "registered layout \"%s\" (id %d)", impl->name, (int)entry->id);
-	return entry->id;
+	return (layout_t)entry->id;
 }
 
 size_t layout_count(void) {
 	layouts_ensure();
-	return layout_total;
+	return layouts.count;
 }
 
 const char *layout_name(const layout_t layout) {
 	layouts_ensure();
-	const layout_entry_t *entry = entry_for(layout);
-	return entry != NULL ? entry->impl->name : NULL;
+	return registry_name(&layouts, (uint32_t)layout);
 }
 
 char layout_to_char(const layout_t layout) {
 	layouts_ensure();
-	const layout_entry_t *entry = entry_for(layout);
+	const registry_entry_t *entry = registry_entry_for(&layouts, (uint32_t)layout);
 	return entry != NULL ? entry->status_char : '?';
 }
 
 bool layout_find_by_name(const char *name, layout_t *out) {
 	layouts_ensure();
-	if (name == NULL)
+	uint32_t id;
+	if (!registry_find_by_name(&layouts, name, &id))
 		return false;
 
-	const layout_entry_t *entry;
-	wl_list_for_each(entry, &layouts, link) {
-		if (streq(entry->impl->name, name)) {
-			if (out != NULL)
-				*out = entry->id;
-			return true;
-		}
-	}
-
-	return false;
+	if (out != NULL)
+		*out = (layout_t)id;
+	return true;
 }
 
 layout_t layout_id_for(const layout_impl_t *impl) {
@@ -177,48 +108,16 @@ layout_t layout_id_for(const layout_impl_t *impl) {
 	if (impl == NULL)
 		return (layout_t)-1;
 
-	const layout_entry_t *entry;
-	wl_list_for_each(entry, &layouts, link) {
-		if (entry->impl == impl)
-			return entry->id;
-	}
-
-	return (layout_t)-1;
+	uint32_t id = registry_id_for_impl(&layouts, impl);
+	return id == UINT32_MAX ? (layout_t)-1 : (layout_t)id;
 }
 
 const str_pair_t *layout_ipc_values(void) {
 	layouts_ensure();
-	if (layout_ipc_table == NULL)
-		build_ipc_values();
-	return layout_ipc_table;
+	return registry_ipc_values(&layouts);
 }
 
 const layout_impl_t *layout_get_impl(const layout_t layout) {
 	layouts_ensure();
-	const layout_entry_t *entry = entry_for(layout);
-	return entry != NULL ? entry->impl : NULL;
-}
-
-static bool build_ipc_values(void) {
-	layouts_ensure();
-
-	str_pair_t *values = malloc((layout_total + 1) * sizeof(str_pair_t));
-	if (values == NULL)
-		return false;
-
-	size_t n = 0;
-	const layout_entry_t *entry;
-	wl_list_for_each(entry, &layouts, link)
-		values[n++] = (str_pair_t){
-			entry->impl->name,
-			(long)entry->id
-		};
-	values[n] = (str_pair_t){
-		NULL,
-		0
-	};
-
-	free(layout_ipc_table);
-	layout_ipc_table = values;
-	return true;
+	return registry_get_impl(&layouts, (uint32_t)layout);
 }

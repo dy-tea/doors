@@ -1,63 +1,45 @@
 #include "ipc/args.h"
 #include "layout/layout.h"
-#include "settings_defaults.h"
+#include "settings/store.h"
 #include "str.h"
 
 const setting_t *layout_setting_find(const layout_t layout, const char *name) {
-	if (name == NULL)
-		return NULL;
-
 	const layout_impl_t *impl = layout_get_impl(layout);
-	if (impl == NULL || impl->settings == NULL)
+	if (impl == NULL)
 		return NULL;
 
-	for (size_t i = 0; i < impl->settings_count; i++) {
-		const setting_t *s = &impl->settings[i];
-		if (streq(name, s->name) || (s->alias != NULL && streq(name, s->alias)))
-			return s;
-	}
-	return NULL;
+	return settings_find(impl->settings, impl->settings_count, name);
 }
 
 const command_t *layout_command_find(const layout_t layout, const char *name) {
-	if (name == NULL)
-		return NULL;
-
 	const layout_impl_t *impl = layout_get_impl(layout);
-	if (impl == NULL || impl->commands == NULL)
+	if (impl == NULL)
 		return NULL;
 
-	for (const command_t *c = impl->commands; c->name != NULL; c++) {
-		if (streq(name, c->name))
-			return c;
-	}
-	return NULL;
+	return settings_command_find(impl->commands, name);
 }
 
 bool layout_setting_format(const layout_t layout, const char *name, char *buf, const size_t bufsz) {
-	const setting_t *s = layout_setting_find(layout, name);
-	if (s == NULL)
+	const layout_impl_t *impl = layout_get_impl(layout);
+	if (impl == NULL)
 		return false;
 
-	setting_format(s, buf, bufsz);
-	return true;
+	return settings_format(impl->settings, impl->settings_count, name, buf, bufsz);
 }
 
 bool layout_setting_set(const layout_t layout, const char *name, const char *value, char *err,
 		const size_t errsz, const bool dry_run) {
-	const setting_t *s = layout_setting_find(layout, name);
-	if (s == NULL) {
-		setting_err(err, errsz, "unknown setting \"%s\"\n", name);
-		return false;
-	}
+	const layout_impl_t *impl = layout_get_impl(layout);
+	if (impl == NULL)
+		return settings_set(NULL, 0, name, value, err, errsz, dry_run);
 
-	return setting_apply(s, value, err, errsz, dry_run);
+	return settings_set(impl->settings, impl->settings_count, name, value, err, errsz, dry_run);
 }
 
 static setting_defaults_t layout_defaults;
 
 void layout_defaults_init(void) {
-	setting_defaults_init(&layout_defaults);
+	settings_store_init(&layout_defaults);
 }
 
 void layout_defaults_capture(const layout_t layout) {
@@ -65,48 +47,28 @@ void layout_defaults_capture(const layout_t layout) {
 	if (impl == NULL)
 		return;
 
-	setting_defaults_capture(&layout_defaults, layout, impl->settings, impl->settings_count);
-}
-
-// the recorded default storage of a setting, NULL when it was not captured
-static const void *setting_default(const layout_t layout, const setting_t *s) {
-	const layout_impl_t *impl = layout_get_impl(layout);
-	if (impl == NULL)
-		return NULL;
-
-	return setting_defaults_get(&layout_defaults, layout, impl->settings, impl->settings_count, s);
+	settings_store_capture(&layout_defaults, (uint32_t)layout, impl->settings, impl->settings_count);
 }
 
 bool layout_setting_default(const layout_t layout, const char *name, char *buf,
 		const size_t bufsz) {
-	const setting_t *s = layout_setting_find(layout, name);
-	if (s == NULL)
+	const layout_impl_t *impl = layout_get_impl(layout);
+	if (impl == NULL)
 		return false;
 
-	const void *value = setting_default(layout, s);
-	if (value == NULL)
-		return false;
-
-	setting_format_value(s, value, buf, bufsz);
-	return true;
+	return settings_store_default_format(&layout_defaults, (uint32_t)layout, impl->settings,
+		impl->settings_count, name, buf, bufsz);
 }
 
 bool layout_setting_reset(const layout_t layout, const char *name, char *err, const size_t errsz,
 		const bool dry_run) {
-	const setting_t *s = layout_setting_find(layout, name);
-	if (s == NULL) {
-		setting_err(err, errsz, "unknown setting \"%s\"\n", name);
-		return false;
-	}
+	const layout_impl_t *impl = layout_get_impl(layout);
+	if (impl == NULL)
+		return settings_store_reset(&layout_defaults, (uint32_t)layout, NULL, 0, name, err, errsz,
+			dry_run);
 
-	char dflt[512];
-	if (!layout_setting_default(layout, s->name, dflt, sizeof(dflt))) {
-		setting_err(err, errsz, "%s: no recorded default\n", s->name);
-		return false;
-	}
-
-	str_rtrim(dflt);
-	return setting_apply(s, dflt, err, errsz, dry_run);
+	return settings_store_reset(&layout_defaults, (uint32_t)layout, impl->settings,
+		impl->settings_count, name, err, errsz, dry_run);
 }
 
 typedef struct {

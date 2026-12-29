@@ -1,5 +1,5 @@
-#include "settings.h"
-#include "settings_defaults.h"
+#include "settings/defaults.h"
+#include "settings/settings.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>

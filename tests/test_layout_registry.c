@@ -1,6 +1,6 @@
 #include "layout/layout.h"
 #include "rule.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "test.h"
 #include <wlr/util/box.h>

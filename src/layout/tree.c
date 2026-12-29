@@ -1,6 +1,6 @@
 #include "layout/layout.h"
 #include "layout/tree.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "tabs.h"
 #include "tree.h"
 #include "types.h"

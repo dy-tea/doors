@@ -1,8 +1,8 @@
-#include "client.h"
 #include "decoration.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "test.h"
+#include "types.h"
 #include "view.h"
 #include <wlr/util/box.h>
 

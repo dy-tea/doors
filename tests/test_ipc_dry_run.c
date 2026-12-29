@@ -6,7 +6,7 @@
 #include "output/output.h"
 #include "protocol/layer.h"
 #include "rule.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "spring.h"
 #include "test.h"
 #include <stdlib.h>

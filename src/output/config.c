@@ -3,7 +3,7 @@
 #include "output/config.h"
 #include "output/output.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include <drm_fourcc.h>
 #include <stdlib.h>

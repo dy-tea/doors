@@ -3,7 +3,6 @@
 #include "borders.h"
 #include "layout/scroller.h"
 #include "str.h"
-
 #include <stdbool.h>
 #include <stddef.h>
 #include <wlr/util/box.h>

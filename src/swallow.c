@@ -3,7 +3,7 @@
 #include "launcher.h"
 #include "macros.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "tree.h"
 #include "types.h"
 #define PCRE2_CODE_UNIT_WIDTH 8

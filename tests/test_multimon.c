@@ -9,7 +9,7 @@
 #include "overview.h"
 #include "protocol/workspace.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "test.h"
 #include "tiling_drag.h"

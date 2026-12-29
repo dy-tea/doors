@@ -1,4 +1,4 @@
-#include "settings.h"
+#include "settings/settings.h"
 #include "snap.h"
 #include <stdbool.h>
 #include <stdlib.h>

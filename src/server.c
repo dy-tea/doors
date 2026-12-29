@@ -48,7 +48,7 @@
 #include "rule.h"
 #include "scratchpad.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "spring.h"
 #include "swallow.h"
 #include "transaction.h"

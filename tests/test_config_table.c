@@ -1,5 +1,5 @@
 #include "config_internal.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "test.h"
 #include <stddef.h>

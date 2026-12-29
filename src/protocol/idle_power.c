@@ -3,7 +3,7 @@
 #include "protocol/idle.h"
 #include "protocol/idle_power.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_output.h>
 

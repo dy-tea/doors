@@ -4,7 +4,7 @@
 #include "macros.h"
 #include "output/output.h"
 #include "protocol/xwayland.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "surface.h"
 #include "tree.h"
 #include "types.h"

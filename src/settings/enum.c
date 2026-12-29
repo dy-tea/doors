@@ -1,6 +1,6 @@
 #include "ipc/args.h"
-#include "settings.h"
-#include "settings_enum.h"
+#include "settings/enum.h"
+#include "settings/settings.h"
 
 const str_pair_t automatic_scheme_values[] = {
 	{"longest_side", SCHEME_LONGEST_SIDE},

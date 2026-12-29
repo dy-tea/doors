@@ -1,7 +1,7 @@
 #include "ipc/args.h"
 #include "ipc/ipc.h"
 #include "layout/layout.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "test.h"
 #include <stdio.h>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "output/output.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "types.h"
 #include "view.h"
 

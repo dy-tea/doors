@@ -10,7 +10,7 @@
 #include "output/output.h"
 #include "rule.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "transaction.h"
 #include "version.h"

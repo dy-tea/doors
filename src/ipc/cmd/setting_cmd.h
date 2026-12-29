@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ipc/args.h"
-#include "settings.h"
+#include "settings/settings.h"
 
 #include <stdbool.h>
 #include <stddef.h>

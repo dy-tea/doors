@@ -10,7 +10,7 @@
 #include "protocol/xdg_toplevel.h"
 #include "protocol/xwayland.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "transaction.h"
 #include "tree.h"
 #include "tree_focus.h"

@@ -1,7 +1,7 @@
 #include "client.h"
 #include "decoration.h"
 #include "effects/effects.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "tabs.h"
 #include "text.h"
 #include "types.h"

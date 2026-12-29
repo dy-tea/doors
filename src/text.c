@@ -1,5 +1,5 @@
 #include "cairo_buffer.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "text.h"
 #include <math.h>

@@ -10,7 +10,7 @@
 #include "rule.h"
 #include "server.h"
 #include "str.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "surface.h"
 #include "tabs.h"
 #include "transaction.h"

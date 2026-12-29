@@ -2,7 +2,7 @@
 
 #include "input/gesture.h"
 #include "macros.h"
-#include "settings.h"
+#include "settings/settings.h"
 
 #include <stdint.h>
 #include <wayland-server.h>

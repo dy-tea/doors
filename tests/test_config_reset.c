@@ -1,6 +1,6 @@
 #include "config_internal.h"
 #include "ipc/ipc.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "test.h"
 #include <sys/socket.h>

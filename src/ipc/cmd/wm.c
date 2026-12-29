@@ -9,8 +9,8 @@
 #include "protocol/workspace.h"
 #include "protocol/xdg_toplevel.h"
 #include "server.h"
-#include "settings.h"
-#include "settings_enum.h"
+#include "settings/enum.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "transaction.h"
 #include <fcntl.h>

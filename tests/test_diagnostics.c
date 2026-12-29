@@ -2,7 +2,7 @@
 #include "ipc/json.h"
 #include "rule.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "test.h"
 #include <fcntl.h>

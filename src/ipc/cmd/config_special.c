@@ -5,7 +5,7 @@
 #include "effects/effects.h"
 #include "ipc/helpers.h"
 #include "parse.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "spring.h"
 #include "str.h"
 #include "transaction.h"

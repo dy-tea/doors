@@ -3,7 +3,7 @@
 #include "log.h"
 #include "realtime.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include <stdio.h>
 

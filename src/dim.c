@@ -1,10 +1,9 @@
 #include "cairo_buffer.h"
-#include "client.h"
 #include "dim.h"
 #include "layout/tree.h"
 #include "output/output.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "tree.h"
 #include "types.h"
 #include <stdlib.h>

@@ -1,8 +1,7 @@
 #pragma once
 
 #include "fwd.h"
-#include "settings.h"
-
+#include "settings/settings.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

@@ -19,7 +19,7 @@
 #include "layout/tree.h"
 #include "output/output.h"
 #include "plugin.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "tree.h"
 #include "tree_focus.h"
 #include "types.h"

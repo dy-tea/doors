@@ -10,7 +10,7 @@
 #include "protocol/lock.h"
 #include "protocol/popup.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include <stdlib.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_damage_ring.h>

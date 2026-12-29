@@ -1,5 +1,5 @@
 #include "animation.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "swallow.h"
 #include "tabs.h"
 #include "test.h"

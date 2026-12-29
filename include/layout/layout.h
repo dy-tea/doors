@@ -1,6 +1,6 @@
 #pragma once
 
-#include "settings.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "types.h"
 #include "rule.h"

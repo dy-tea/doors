@@ -7,7 +7,7 @@
 #include "overview.h"
 #include "protocol/workspace.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "tiling_drag.h"
 #include "tree.h"
 #include "tree_focus.h"

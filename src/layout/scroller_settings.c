@@ -6,7 +6,7 @@
 #include "layout/scroller_internal.h"
 #include "output/output.h"
 #include "parse.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "transaction.h"
 #include <limits.h>
 #include <stdlib.h>

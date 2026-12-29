@@ -1,5 +1,5 @@
 #include "animation.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "test.h"
 #include <string.h>
 

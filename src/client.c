@@ -1,7 +1,7 @@
 #include "client.h"
 #include "overview.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "tree.h"
 #include "types.h"
 #include "view.h"

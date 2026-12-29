@@ -3,7 +3,7 @@
 #include "macros.h"
 #include "output/output.h"
 #include "server.h"
-#include "settings.h"
+#include "settings/settings.h"
 #include "tree.h"
 #include <errno.h>
 #include <fcntl.h>
