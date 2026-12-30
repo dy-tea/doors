@@ -1043,10 +1043,14 @@ void view_save_buffer(view_t *view) {
 	if (!view || !view->scene_tree || !view->content_tree)
 		return;
 
-	// keep visible snapshot, but refresh it when a running resize is retargeted
-	if (view->saved_surface_tree && view->saved_surface_tree->node.enabled &&
-		!animation_is_resizing(view->node))
-		return;
+	if (view->saved_surface_tree && view->saved_surface_tree->node.enabled) {
+		if (!animation_is_resizing(view->node))
+			return;
+		const struct wlr_box *target = &view->last_requested;
+		if (target->width > 0 && target->height > 0 && view->saved_content.width >= target->width &&
+			view->saved_content.height >= target->height)
+			return;
+	}
 
 	view_remove_saved_buffer(view);
 

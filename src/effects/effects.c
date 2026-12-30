@@ -534,9 +534,6 @@ static be_effect_resource_t capture_backdrop_ex(output_t *output, effects_output
 	if (!exclude_slide_out && !mica_only && bg_valid) {
 		if (!pixman_region32_empty(&ctx->damage_logical)) {
 			pixman_region32_copy(&ctx->scratch_region_b, &ctx->damage_logical);
-			if (hide_blur_toplevels && !pixman_region32_empty(&ctx->moving_blur_region))
-				pixman_region32_subtract(&ctx->scratch_region_b, &ctx->scratch_region_b,
-					&ctx->moving_blur_region);
 			if (!pixman_region32_empty(&ctx->scratch_region_b)) {
 				collect_hidden_blur_rects(output, &ctx->scratch_region_a, hide_blur_toplevels);
 				pixman_region32_subtract(&ctx->scratch_region_c, &ctx->scratch_region_b,
@@ -1108,6 +1105,37 @@ static bool render_region_blur(output_t *output, effects_output_t *ctx,
 		(float)canvas_h / (float)output->height);
 }
 
+static bool scale_region_x(const pixman_region32_t *region, int src_w, int dst_w,
+		pixman_region32_t *out) {
+	if (!region || src_w <= 0 || dst_w <= 0 || !out)
+		return false;
+	pixman_region32_init(out);
+	int n_rects = 0;
+	const pixman_box32_t *boxes = pixman_region32_rectangles(region, &n_rects);
+	for (int i = 0; i < n_rects; i++) {
+		int x1 = (int)floor((double)boxes[i].x1 * (double)dst_w / (double)src_w);
+		int x2 = (int)ceil((double)boxes[i].x2 * (double)dst_w / (double)src_w);
+		if (x2 > x1)
+			pixman_region32_union_rect(out, out, x1, boxes[i].y1, x2 - x1, boxes[i].y2 - boxes[i].y1);
+	}
+	return true;
+}
+
+static bool clip_region_x(const pixman_region32_t *region, int max_w, pixman_region32_t *out) {
+	if (!region || max_w <= 0 || !out)
+		return false;
+	pixman_region32_init(out);
+	int n_rects = 0;
+	const pixman_box32_t *boxes = pixman_region32_rectangles(region, &n_rects);
+	for (int i = 0; i < n_rects; i++) {
+		int x1 = MAX(boxes[i].x1, 0);
+		int x2 = MIN(boxes[i].x2, max_w);
+		if (x2 > x1)
+			pixman_region32_union_rect(out, out, x1, boxes[i].y1, x2 - x1, boxes[i].y2 - boxes[i].y1);
+	}
+	return true;
+}
+
 static void hide_region_blur_node(region_blur_cache_t *cache) {
 	if (cache && cache->node && cache->node->node.enabled)
 		wlr_scene_node_set_enabled(&cache->node->node, false);
@@ -1208,16 +1236,41 @@ static void push_blur_to_toplevels(output_t *output) {
 			int lx = 0, ly = 0, sox = 0, soy = 0;
 			int canvas_w = tl->geometry.width;
 			int canvas_h = tl->geometry.height;
+			pixman_region32_t scaled_region = {0};
+			bool scaled = false;
+			const pixman_region32_t *region = &tl->blur->blur_region;
+			const bool live_client = tl->content_tree && tl->content_tree->node.enabled;
+			const bool frozen_snapshot = !live_client && tl->saved_surface_tree &&
+				tl->saved_surface_tree->node.enabled;
+			if ((live_client || frozen_snapshot) && canvas_w > 0) {
+				struct wlr_box anim = get_animated_visible_rect(tl);
+				if (anim.width > 0 && anim.width != canvas_w &&
+						(frozen_snapshot ? scale_region_x(&tl->blur->blur_region, canvas_w, anim.width,
+						&scaled_region) : anim.width < canvas_w && clip_region_x(&tl->blur->blur_region, anim.width,
+						&scaled_region))) {
+					region = &scaled_region;
+					canvas_w = anim.width;
+					scaled = true;
+				}
+			}
 			if (canvas_w > 0 && canvas_h > 0 && wlr_scene_node_coords(&tl->scene_tree->node, &lx,
 					&ly) && view_get_surface_offset(tl, &sox, &soy)) {
-				if (render_region_blur(output, ctx, tl->scene_tree, &tl->blur->region_cache,
-						&tl->blur->blur_region, sox, soy, canvas_w, canvas_h, lx, ly, ctx->blur_native)) {
+				if (render_region_blur(output, ctx, tl->scene_tree, &tl->blur->region_cache, region, sox, soy,
+						canvas_w, canvas_h, lx, ly, ctx->blur_native)) {
+					if (scaled)
+						pixman_region32_fini(&scaled_region);
 					blur_set_buffer_null(tl->blur);
 					continue;
 				}
 			}
 			hide_region_blur_node(&tl->blur->region_cache);
-			update_region_blur_nodes(output, ctx, tl, buf, boxes, n_rects);
+			const pixman_box32_t *draw_boxes = boxes;
+			int draw_rects = n_rects;
+			if (scaled)
+				draw_boxes = pixman_region32_rectangles(region, &draw_rects);
+			update_region_blur_nodes(output, ctx, tl, buf, draw_boxes, draw_rects);
+			if (scaled)
+				pixman_region32_fini(&scaled_region);
 			continue;
 		}
 		hide_region_blur_node(&tl->blur->region_cache);

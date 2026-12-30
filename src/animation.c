@@ -1107,17 +1107,25 @@ static void resize_layout_frozen(animation_entry_t *entry, const struct wlr_box 
 		geo_h >= content_area.height;
 	const bool saved_covers = content.width >= content_area.width &&
 		content.height >= content_area.height;
-	const int anchor_x = resize_entry_anchor(entry, true);
-	const int anchor_y = resize_entry_anchor(entry, false);
+	int anchor_x = resize_entry_anchor(entry, true);
+	int anchor_y = resize_entry_anchor(entry, false);
+	// pin snapshot to start when client can fill final slot
+	const struct wlr_box target_content = view_frame_to_content((struct wlr_box){
+		.width = entry->to.width,
+		.height = entry->to.height,
+	}, insets);
+	const int min_w = entry->node ? entry->node->constraints.min_width : 0;
+	const int min_h = entry->node ? entry->node->constraints.min_height : 0;
+	if (anchor_x > 0 && target_content.width > 0 && (min_w == 0 || target_content.width >= min_w))
+		anchor_x = -1;
+	if (anchor_y > 0 && target_content.height > 0 && (min_h == 0 || target_content.height >= min_h))
+		anchor_y = -1;
 	int ax = 0, ay = 0;
-	int eff_w = content.width, eff_h = content.height;
 	if (live_covers &&
 			(resize_entry_crosses_axes(entry) ? entry->resize_grow_phase : (view->content_tree->node.enabled ||
 			!saved_covers))) {
 		// reveal live client buffer
 		view_set_resize_content(view, true);
-		eff_w = geo_w;
-		eff_h = geo_h;
 		ax = view_anchor_offset(anchor_x, content_area.width, geo_w);
 		ay = view_anchor_offset(anchor_y, content_area.height, geo_h);
 		struct wlr_box clip = {
@@ -1146,13 +1154,10 @@ static void resize_layout_frozen(animation_entry_t *entry, const struct wlr_box 
 				insets.top + ay - content.y);
 		}
 	}
-	// border wraps shown surface
-	const int surf_w = eff_w < content_area.width ? eff_w : content_area.width;
-	const int surf_h = eff_h < content_area.height ? eff_h : content_area.height;
-	out->content_offset.x = ax > 0 ? ax : 0;
-	out->content_offset.y = ay > 0 ? ay : 0;
-	out->border_size.width = surf_w + insets.left + insets.right;
-	out->border_size.height = surf_h + insets.top + insets.bottom;
+	// snapshot crops inside animated frame
+	out->content_offset = (struct wlr_box){0};
+	out->border_size.width = content_area.width + insets.left + insets.right;
+	out->border_size.height = content_area.height + insets.top + insets.bottom;
 }
 
 static void resize_layout_tiled(animation_entry_t *entry, const struct wlr_box content_area,

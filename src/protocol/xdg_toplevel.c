@@ -615,8 +615,8 @@ void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	pixman_region32_t blur_region;
 	pixman_region32_init(&blur_region);
 	if (fx)
-		surface_blur_region_clip(&blur_region, &fx->blur_region, (int)toplevel->view.geometry.width,
-			(int)toplevel->view.geometry.height);
+		surface_blur_region_clip(&blur_region, &fx->blur_region, xdg_surface->surface->current.width,
+			xdg_surface->surface->current.height);
 
 	bool wants_blur = fx && !pixman_region32_empty(&blur_region);
 	bool has_blur = blur_count(toplevel->view.blur) > 0;
