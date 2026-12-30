@@ -1105,9 +1105,9 @@ static bool render_region_blur(output_t *output, effects_output_t *ctx,
 		(float)canvas_h / (float)output->height);
 }
 
-static bool scale_region_x(const pixman_region32_t *region, int src_w, int dst_w,
+static bool scale_region(const pixman_region32_t *region, int src_w, int src_h, int dst_w, int dst_h,
 		pixman_region32_t *out) {
-	if (!region || src_w <= 0 || dst_w <= 0 || !out)
+	if (!region || src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0 || !out)
 		return false;
 	pixman_region32_init(out);
 	int n_rects = 0;
@@ -1115,14 +1115,17 @@ static bool scale_region_x(const pixman_region32_t *region, int src_w, int dst_w
 	for (int i = 0; i < n_rects; i++) {
 		int x1 = (int)floor((double)boxes[i].x1 * (double)dst_w / (double)src_w);
 		int x2 = (int)ceil((double)boxes[i].x2 * (double)dst_w / (double)src_w);
-		if (x2 > x1)
-			pixman_region32_union_rect(out, out, x1, boxes[i].y1, x2 - x1, boxes[i].y2 - boxes[i].y1);
+		int y1 = (int)floor((double)boxes[i].y1 * (double)dst_h / (double)src_h);
+		int y2 = (int)ceil((double)boxes[i].y2 * (double)dst_h / (double)src_h);
+		if (x2 > x1 && y2 > y1)
+			pixman_region32_union_rect(out, out, x1, y1, x2 - x1, y2 - y1);
 	}
 	return true;
 }
 
-static bool clip_region_x(const pixman_region32_t *region, int max_w, pixman_region32_t *out) {
-	if (!region || max_w <= 0 || !out)
+static bool clip_region(const pixman_region32_t *region, int max_w, int max_h,
+		pixman_region32_t *out) {
+	if (!region || max_w <= 0 || max_h <= 0 || !out)
 		return false;
 	pixman_region32_init(out);
 	int n_rects = 0;
@@ -1130,9 +1133,47 @@ static bool clip_region_x(const pixman_region32_t *region, int max_w, pixman_reg
 	for (int i = 0; i < n_rects; i++) {
 		int x1 = MAX(boxes[i].x1, 0);
 		int x2 = MIN(boxes[i].x2, max_w);
-		if (x2 > x1)
-			pixman_region32_union_rect(out, out, x1, boxes[i].y1, x2 - x1, boxes[i].y2 - boxes[i].y1);
+		int y1 = MAX(boxes[i].y1, 0);
+		int y2 = MIN(boxes[i].y2, max_h);
+		if (x2 > x1 && y2 > y1)
+			pixman_region32_union_rect(out, out, x1, y1, x2 - x1, y2 - y1);
 	}
+	return true;
+}
+
+// fit blur region to animated window frame during resize animation
+static bool animated_blur_region(view_t *tl, const pixman_region32_t *region, int *canvas_w,
+		int *canvas_h, pixman_region32_t *out) {
+	if (!tl || !canvas_w || !canvas_h || *canvas_w <= 0 || *canvas_h <= 0)
+		return false;
+
+	const bool live_client = tl->content_tree && tl->content_tree->node.enabled;
+	const bool frozen_snapshot = !live_client && tl->saved_surface_tree &&
+		tl->saved_surface_tree->node.enabled;
+	if (!live_client && !frozen_snapshot)
+		return false;
+
+	struct wlr_box anim = get_animated_visible_rect(tl);
+	if (anim.width <= 0 || anim.height <= 0)
+		return false;
+
+	const int src_w = *canvas_w;
+	const int src_h = *canvas_h;
+	if (frozen_snapshot) {
+		if ((anim.width == src_w && anim.height == src_h) || !scale_region(region, src_w, src_h,
+			anim.width, anim.height, out))
+			return false;
+		*canvas_w = anim.width;
+		*canvas_h = anim.height;
+		return true;
+	}
+
+	const int dst_w = anim.width < src_w ? anim.width : src_w;
+	const int dst_h = anim.height < src_h ? anim.height : src_h;
+	if ((dst_w == src_w && dst_h == src_h) || !clip_region(region, dst_w, dst_h, out))
+		return false;
+	*canvas_w = dst_w;
+	*canvas_h = dst_h;
 	return true;
 }
 
@@ -1217,11 +1258,19 @@ static void push_blur_to_toplevels(output_t *output) {
 					int rel_y = soy - frame_ly;
 					int canvas_w = tl->geometry.width;
 					int canvas_h = tl->geometry.height;
-					if (canvas_w > 0 && canvas_h > 0 && render_region_blur_src(output, tl->scene_tree,
-							&tl->blur->region_cache, &tl->blur->blur_region, frame_lx + rel_x, frame_ly + rel_y, canvas_w,
-							canvas_h, tl->blur->blur_native, buf_w, buf_h, (float)rel_x / (float)buf_w,
-							(float)rel_y / (float)buf_h, (float)canvas_w / (float)buf_w,
-							(float)canvas_h / (float)buf_h)) {
+					pixman_region32_t scaled_region = {0};
+					const pixman_region32_t *region = &tl->blur->blur_region;
+					const bool scaled = animated_blur_region(tl, &tl->blur->blur_region, &canvas_w, &canvas_h,
+						&scaled_region);
+					if (scaled)
+						region = &scaled_region;
+					bool rendered = canvas_w > 0 && canvas_h > 0 && render_region_blur_src(output, tl->scene_tree,
+						&tl->blur->region_cache, region, frame_lx + rel_x, frame_ly + rel_y, canvas_w, canvas_h,
+						tl->blur->blur_native, buf_w, buf_h, (float)rel_x / (float)buf_w, (float)rel_y / (float)buf_h,
+						(float)canvas_w / (float)buf_w, (float)canvas_h / (float)buf_h);
+					if (scaled)
+						pixman_region32_fini(&scaled_region);
+					if (rendered) {
 						blur_set_buffer_null(tl->blur);
 						continue;
 					}
@@ -1237,22 +1286,11 @@ static void push_blur_to_toplevels(output_t *output) {
 			int canvas_w = tl->geometry.width;
 			int canvas_h = tl->geometry.height;
 			pixman_region32_t scaled_region = {0};
-			bool scaled = false;
 			const pixman_region32_t *region = &tl->blur->blur_region;
-			const bool live_client = tl->content_tree && tl->content_tree->node.enabled;
-			const bool frozen_snapshot = !live_client && tl->saved_surface_tree &&
-				tl->saved_surface_tree->node.enabled;
-			if ((live_client || frozen_snapshot) && canvas_w > 0) {
-				struct wlr_box anim = get_animated_visible_rect(tl);
-				if (anim.width > 0 && anim.width != canvas_w &&
-						(frozen_snapshot ? scale_region_x(&tl->blur->blur_region, canvas_w, anim.width,
-						&scaled_region) : anim.width < canvas_w && clip_region_x(&tl->blur->blur_region, anim.width,
-						&scaled_region))) {
-					region = &scaled_region;
-					canvas_w = anim.width;
-					scaled = true;
-				}
-			}
+			const bool scaled = animated_blur_region(tl, &tl->blur->blur_region, &canvas_w, &canvas_h,
+				&scaled_region);
+			if (scaled)
+				region = &scaled_region;
 			if (canvas_w > 0 && canvas_h > 0 && wlr_scene_node_coords(&tl->scene_tree->node, &lx,
 					&ly) && view_get_surface_offset(tl, &sox, &soy)) {
 				if (render_region_blur(output, ctx, tl->scene_tree, &tl->blur->region_cache, region, sox, soy,
