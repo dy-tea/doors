@@ -120,6 +120,11 @@ static bool rule_apply_key(ipc_args_t *a, rule_t *r, const char *arg) {
 		r->consequence.has |= RULE_TYPE_DESKTOP;
 		return true;
 	}
+	if (parse_kv_named(arg, "monitor", &value)) {
+		snprintf(r->consequence.monitor, SMALEN, "%s", value);
+		r->consequence.has |= RULE_TYPE_MONITOR;
+		return true;
+	}
 	if (parse_kv_named(arg, "state", &value)) {
 		long state;
 		if (!ipc_enum_names(a, "state", value, rule_state_names, &state))

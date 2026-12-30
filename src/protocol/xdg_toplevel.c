@@ -295,6 +295,8 @@ void xdg_toplevel_adopt(xdg_toplevel_t *toplevel) {
 		struct output_t *new_monitor = find_output_by_name(rule->monitor);
 		if (new_monitor) {
 			target_output = new_monitor;
+			if (new_monitor->desk)
+				d = new_monitor->desk;
 			wlr_log(WLR_DEBUG, "  Target desktop changed to: %s", target_output->name);
 		} else {
 			wlr_log(WLR_ERROR, "  Monitor %s not found", rule->monitor);
