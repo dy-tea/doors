@@ -420,7 +420,7 @@ bool rule_pattern_set(rule_pattern_t *p, const char *spec, char *errbuf, size_t 
 	rule_pattern_clear(p);
 	p->mode = RULE_MATCH_EXACT;
 
-	const char *pat = spec;
+	const char *pat = spec != NULL ? spec : "";
 	bool have_mode = false;
 
 	if (spec) {
@@ -428,7 +428,7 @@ bool rule_pattern_set(rule_pattern_t *p, const char *spec, char *errbuf, size_t 
 		if (colon && colon != spec) {
 			for (size_t i = 0; i < sizeof(rule_mode_names) / sizeof(rule_mode_names[0]); i++) {
 				size_t len = strlen(rule_mode_names[i].name);
-				if ((size_t)(colon - spec) != len || strncmp(spec, rule_mode_names[i].name, len))
+				if ((size_t)(colon - spec) != len || strncmp(spec, rule_mode_names[i].name, len) != 0)
 					continue;
 
 				p->mode = rule_mode_names[i].mode;

@@ -57,7 +57,7 @@ spring_curve_t *spring_find(const char *name) {
 double spring_evaluate(const spring_curve_t *curve, double dt, double *position, double *velocity,
 		bool *done) {
 	if (!curve || !position || !velocity)
-		return *position;
+		return position != NULL ? *position : 0.0;
 
 	double p = *position;
 	double v = *velocity;

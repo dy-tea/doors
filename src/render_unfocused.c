@@ -7,10 +7,6 @@
 #include <time.h>
 #include <wlr/types/wlr_scene.h>
 
-#ifndef MIN
-#define MIN(a, b) ((a) < (b) ? (a) : (b))
-#endif
-
 static struct wl_list render_unfocused_clients;
 static struct wl_event_source *render_unfocused_timer = NULL;
 

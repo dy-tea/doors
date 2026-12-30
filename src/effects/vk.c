@@ -23,7 +23,6 @@
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_buffer.h>
-#include <wlr/util/log.h>
 
 const struct wlr_drm_format_set *wlr_renderer_get_render_formats(struct wlr_renderer *renderer);
 
@@ -1863,9 +1862,6 @@ static bool vk_shared_get_dmabuf(struct wlr_buffer *wlr_buf,
 	return true;
 }
 
-static void vk_flush_pending_fbo_destroys(void);
-static void vk_flush_pending_sb_destroys(void);
-static void vk_free_fbo_resources(struct vk_fbo *fbo);
 static void vk_shared_destroy(struct wlr_buffer *wlr_buf);
 
 static void vk_flush_pending_sb_destroys(void) {
@@ -2029,12 +2025,7 @@ static void vk_destroy_buffer(struct wlr_buffer *buf, uint64_t native[2]) {
 		return;
 	struct vk_fbo *fbo = vk_fbo_of(native[0]);
 	if (fbo) {
-		if (vk->cb_begun) {
-			if (vk->n_pending_fbo_destroys < 256)
-				vk->pending_fbo_destroys[vk->n_pending_fbo_destroys++] = fbo;
-			else
-				vk_free_fbo_resources(fbo);
-		} else if (vk->cb_pending) {
+		if (vk->cb_begun || vk->cb_pending) {
 			if (vk->n_pending_fbo_destroys < 256)
 				vk->pending_fbo_destroys[vk->n_pending_fbo_destroys++] = fbo;
 			else
@@ -3372,8 +3363,9 @@ static bool vk_compile_screen_shader(const char *frag_src) {
 	char *converted = malloc(len);
 	if (!converted)
 		return false;
-	strcpy(converted, header);
-	char *dst = converted + strlen(header);
+	const size_t header_len = strlen(header);
+	memcpy(converted, header, header_len + 1);
+	char *dst = converted + header_len;
 	const char *src = frag_src;
 	while (*src) {
 		bool matched = false;

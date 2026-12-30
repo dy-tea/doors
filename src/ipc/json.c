@@ -96,7 +96,7 @@ static char *json_parse_string(json_parser_t *ps) {
 	ps->p++;
 
 	// escapes never make the result longer than the input
-	char *out = malloc((size_t)(strlen(ps->p)) + 1);
+	char *out = malloc(strlen(ps->p) + 1);
 	if (out == NULL) {
 		json_fail(ps, "out of memory");
 		return NULL;

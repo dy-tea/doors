@@ -22,8 +22,8 @@ typedef enum {
 } layer_rule_type_t;
 
 typedef struct {
-	uint32_t has; // what fields are set in this rule
-	uint32_t flags; // value of boolean fields
+	uint64_t has; // what fields are set in this rule
+	uint64_t flags; // value of boolean fields
 
 	// non-boolean fields
 	float opacity;

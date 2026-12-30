@@ -49,6 +49,8 @@ const char *ipc_enum_name(const str_pair_t *tbl, long value);
 
 bool ipc_enum_names(ipc_args_t *a, const char *what, const char *arg, const str_pair_t *tbl,
 	long *out);
+bool ipc_kv_bool_flag(ipc_args_t *a, const char *arg, const str_pair_t *tbl, bool invert,
+	uint64_t *flags, uint64_t *has, bool *ok);
 bool ipc_int_str(ipc_args_t *a, const char *arg, const char *what, long min, long max, int *out);
 bool ipc_bool_str(ipc_args_t *a, const char *arg, const char *what, bool *out);
 bool ipc_float_str(ipc_args_t *a, const char *arg, const char *what, float min, float max,

@@ -360,8 +360,10 @@ static void handle_new_text_input(struct wl_listener *listener, void *data) {
 		return;
 	}
 
-	if (relay->wlr_seat != wlr_text_input->seat)
+	if (relay->wlr_seat != wlr_text_input->seat) {
+		free(text_input);
 		return;
+	}
 
 	text_input->input = wlr_text_input;
 	text_input->relay = relay;

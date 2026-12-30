@@ -51,27 +51,8 @@ static const str_pair_t rule_inverted_flag_names[] = {
 };
 
 static bool rule_clear_flag(ipc_args_t *a, rule_t *r, const char *arg, bool *ok) {
-	*ok = true;
-
-	for (const str_pair_t *e = rule_inverted_flag_names; e->name; e++) {
-		const char *value;
-		if (!parse_kv_named(arg, e->name, &value))
-			continue;
-
-		long on;
-		if (!ipc_enum_names(a, e->name, value, parse_bool_values, &on)) {
-			*ok = false;
-			return true;
-		}
-
-		if (on)
-			r->consequence.flags &= ~e->value;
-		else
-			r->consequence.flags |= e->value;
-		r->consequence.has |= e->value;
-		return true;
-	}
-	return false;
+	return ipc_kv_bool_flag(a, arg, rule_inverted_flag_names, true, &r->consequence.flags,
+		&r->consequence.has, ok);
 }
 
 static const str_pair_t rule_match_names[] = {
@@ -85,27 +66,7 @@ static const str_pair_t rule_match_names[] = {
 };
 
 static bool rule_apply_match(ipc_args_t *a, rule_t *r, const char *arg, bool *ok) {
-	*ok = true;
-
-	for (const str_pair_t *e = rule_match_names; e->name; e++) {
-		const char *value;
-		if (!parse_kv_named(arg, e->name, &value) || value == NULL)
-			continue;
-
-		long on;
-		if (!ipc_enum_names(a, e->name, value, parse_bool_values, &on)) {
-			*ok = false;
-			return true;
-		}
-
-		r->match.has |= e->value;
-		if (on)
-			r->match.flags |= e->value;
-		else
-			r->match.flags &= ~e->value;
-		return true;
-	}
-	return false;
+	return ipc_kv_bool_flag(a, arg, rule_match_names, false, &r->match.flags, &r->match.has, ok);
 }
 
 static const str_pair_t rule_state_names[] = {
@@ -117,31 +78,12 @@ static const str_pair_t rule_state_names[] = {
 };
 
 static bool rule_apply_flag(ipc_args_t *a, rule_t *r, const char *arg, bool *ok) {
-	*ok = true;
-
 	// the no_* aliases offer the inverse of an existing flag
 	if (rule_clear_flag(a, r, arg, ok))
 		return true;
 
-	for (const str_pair_t *e = rule_flag_names; e->name; e++) {
-		const char *value;
-		if (!parse_kv_named(arg, e->name, &value))
-			continue;
-
-		long on;
-		if (!ipc_enum_names(a, e->name, value, parse_bool_values, &on)) {
-			*ok = false;
-			return true;
-		}
-
-		if (on)
-			r->consequence.flags |= e->value;
-		else
-			r->consequence.flags &= ~e->value;
-		r->consequence.has |= e->value;
-		return true;
-	}
-	return false;
+	return ipc_kv_bool_flag(a, arg, rule_flag_names, false, &r->consequence.flags, &r->consequence.has,
+		ok);
 }
 
 static bool rule_apply_key(ipc_args_t *a, rule_t *r, const char *arg) {

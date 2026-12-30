@@ -34,10 +34,6 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 
-extern keybind_t keybinds[MAX_KEYBINDS];
-extern size_t num_keybinds;
-extern submap_t *active_submap;
-
 static void destroy_empty_wlr_keyboard_group(void *data) {
 	keyboard_group_t *group = data;
 	struct wlr_keyboard_group *wlr_group = group->wlr_group;

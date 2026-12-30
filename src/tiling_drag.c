@@ -505,10 +505,8 @@ static desktop_t *desktop_in_edge_dir(output_t *out, const double lx, const doub
 		best = left;
 		dir = -1;
 	}
-	if (!vertical && right <= margin && right < best) {
-		best = right;
+	if (!vertical && right <= margin && right < best)
 		dir = 1;
-	}
 	if (dir == 0)
 		return NULL;
 

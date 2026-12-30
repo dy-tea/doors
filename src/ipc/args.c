@@ -250,6 +250,32 @@ bool ipc_enum_names(ipc_args_t *a, const char *what, const char *arg, const str_
 	return false;
 }
 
+bool ipc_kv_bool_flag(ipc_args_t *a, const char *arg, const str_pair_t *tbl, bool invert,
+		uint64_t *flags, uint64_t *has, bool *ok) {
+	*ok = true;
+
+	for (const str_pair_t *e = tbl; e->name; e++) {
+		const char *value;
+		if (!parse_kv_named(arg, e->name, &value))
+			continue;
+
+		long on;
+		if (!ipc_enum_names(a, e->name, value, parse_bool_values, &on)) {
+			*ok = false;
+			return true;
+		}
+
+		const uint64_t bit = (uint64_t)e->value;
+		if (invert ? !on : on)
+			*flags |= bit;
+		else
+			*flags &= ~bit;
+		*has |= bit;
+		return true;
+	}
+	return false;
+}
+
 bool ipc_enum_opt(ipc_args_t *a, const char *what, const str_pair_t *tbl, long *out) {
 	if (!ipc_peek(a))
 		return false;

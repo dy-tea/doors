@@ -258,8 +258,7 @@ bool activate_node(output_t *m, desktop_t *d, node_t *n) {
 
 	// focus only if on currently focused desktop
 	output_t *focused = output_focused();
-	bool on_current_desktop = (focused && focused->desk == d);
-	return focus_node_impl(m, d, n, on_current_desktop);
+	return focus_node_impl(m, d, n, focused && focused->desk == d);
 }
 
 node_t *find_fence_from(node_t *n, direction_t dir) {
@@ -269,7 +268,7 @@ node_t *find_fence_from(node_t *n, direction_t dir) {
 	node_t *p = n->parent;
 
 	while (p != NULL) {
-		node_t *brother = (is_first_child(n)) ? p->second_child : p->first_child;
+		node_t *brother = is_first_child(n) ? p->second_child : p->first_child;
 
 		if (brother != NULL) {
 			const bool vertical = (dir == DIR_WEST || dir == DIR_EAST);

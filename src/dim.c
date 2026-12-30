@@ -175,8 +175,8 @@ static bool view_dim_box(view_t *view, struct wlr_box *out) {
 
 	int off_x = 0, off_y = 0;
 	if (view->geometry.width > 0 && view->geometry.height > 0) {
-		const int geo_w = (int)view->geometry.width;
-		const int geo_h = (int)view->geometry.height;
+		const int geo_w = view->geometry.width;
+		const int geo_h = view->geometry.height;
 
 		if (geo_w < out->width) {
 			off_x = (out->width - geo_w) / 2;

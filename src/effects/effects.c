@@ -892,8 +892,8 @@ static bool rebuild_live_blur(output_t *output, be_effect_resource_t shared_blur
 		struct be_corner_mask_params params;
 		build_blur_mask_params(tl, output, w, h, false, &params);
 
-		if (!(!tl->blur->blur_mask_valid || region_dirty || memcmp(&tl->blur->blur_mask_params, &params,
-			sizeof(params))) != 0 && tl->blur->blur_mask_gen == ctx->blur_gen)
+		if (tl->blur->blur_mask_valid && !region_dirty && memcmp(&tl->blur->blur_mask_params, &params,
+			sizeof(params)) == 0 && tl->blur->blur_mask_gen == ctx->blur_gen)
 			continue;
 		tl->blur->blur_region_dirty = false;
 
@@ -2930,7 +2930,7 @@ static void handle_screen_shader_frame(output_t *output) {
 	// the screen shader program and time tracking are managed by the backend
 	struct be_screen_shader_params ssp = {
 		.type = SCREEN_SHADER_CUSTOM,
-		.time = (float)(now.tv_sec) + (float)(now.tv_nsec) * 1e-9f,
+		.time = (float)now.tv_sec + (float)now.tv_nsec * 1e-9f,
 		.scale = output->wlr_output->scale
 	};
 	be_effect_resource_t ss_dst = be_buffer_resource_make(ctx->screen_shader_native, w, h, 0,

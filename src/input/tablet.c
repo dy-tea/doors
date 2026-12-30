@@ -212,8 +212,10 @@ tablet_pad_t *tablet_pad_create(struct wlr_input_device *device) {
 		return NULL;
 
 	seat_t *seat = seat_default();
-	if (!seat)
+	if (!seat) {
+		free(pad);
 		return NULL;
+	}
 
 	pad->wlr_pad = wlr_tablet_pad_from_input_device(device);
 	pad->seat = seat;

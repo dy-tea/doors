@@ -15,7 +15,6 @@
 #include "protocol/global_shortcuts.h"
 #include "protocol/idle_power.h"
 #include "protocol/layer.h"
-#include "protocol/pointer_constraint.h"
 #include "protocol/xwayland.h"
 #include "server.h"
 #include "snap.h"
@@ -602,41 +601,39 @@ static void process_cursor_resize(void) {
 	view_configure(view, content);
 }
 
-static void process_cursor_motion(const uint32_t time, double dx, double dy, double dx_unaccel,
-		double dy_unaccel) {
-	if (time) {
+static void process_cursor_motion(uint32_t time);
+
+static void pointer_motion(const uint32_t time, struct wlr_input_device *device, double dx,
+		double dy, double dx_unaccel, double dy_unaccel) {
+	if (time)
 		wlr_relative_pointer_manager_v1_send_relative_motion(server.relative_pointer_manager, server.seat,
 			time * 1000, dx, dy, dx_unaccel, dy_unaccel);
 
-		const struct wlr_pointer_constraint_v1 *pc = server.active_pointer_constraint;
-		// interactive moves and tiled drags ignore pointer constraints
-		if (pc != NULL && server.cursor_mode != CURSOR_RESIZE && server.cursor_mode != CURSOR_MOVE &&
-				server.cursor_mode != CURSOR_TILING_DRAG) {
-			if (pc->surface != server.seat->pointer_state.focused_surface) {
-				pointer_constrain(NULL);
-			} else if (pc->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
-				// pointer is locked, do not move it
-				return;
-			} else {
-				node_t *node = pointer_constraint_node(pc->surface);
-				if (node != NULL) {
-					const struct wlr_box geo = node->rectangle;
+	// interactive moves and tiled drags ignore pointer constraints
+	const struct wlr_pointer_constraint_v1 *pc = server.active_pointer_constraint;
+	const bool interactive = server.cursor_mode == CURSOR_RESIZE || server.cursor_mode == CURSOR_MOVE ||
+		server.cursor_mode == CURSOR_TILING_DRAG;
+	if (pc != NULL && !interactive && device->type == WLR_INPUT_DEVICE_POINTER) {
+		struct wlr_surface *surface = NULL;
+		double sx, sy;
+		desktop_type_at(server.cursor->x, server.cursor->y, &surface, &sx, &sy);
+		if (pc->surface != surface)
+			return;
 
-					// calculate constraint
-					const double sx = server.cursor->x - geo.x - geo.width;
-					const double sy = server.cursor->y - geo.y - geo.height;
-					double cx, cy;
+		double sx_confined, sy_confined;
+		if (!wlr_region_confine(&server.pointer_confine, sx, sy, sx + dx, sy + dy, &sx_confined,
+			&sy_confined))
+			return;
 
-					// apply confine on region
-					if (wlr_region_confine(&pc->region, sx, sy, sx + dx, sy + dy, &cx, &cy)) {
-						dx = cx - sx;
-						dy = cy - sy;
-					}
-				}
-			}
-		}
+		dx = sx_confined - sx;
+		dy = sy_confined - sy;
 	}
 
+	wlr_cursor_move(server.cursor, device, dx, dy);
+	process_cursor_motion(time);
+}
+
+static void process_cursor_motion(const uint32_t time) {
 	switch (server.cursor_mode) {
 	case CURSOR_MOVE:
 		process_cursor_move();
@@ -794,8 +791,11 @@ void cursor_view_unmapped(view_t *view) {
 }
 
 void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges) {
+	if (view == NULL)
+		return;
+
 	// overview blocks window move and resize
-	if (view != NULL && view->node != NULL && overview_is_active_on(view->node->output)) {
+	if (view->node != NULL && overview_is_active_on(view->node->output)) {
 		wlr_log(WLR_DEBUG, "drag: view_begin_interactive blocked by overview mode=%d", mode);
 		return;
 	}
@@ -828,25 +828,24 @@ void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges)
 			server.grab_x = server.cursor->x;
 			server.grab_y = server.cursor->y;
 			server.resize_edges = edges;
-		} else {
+		} else if (view->node && view->node->client) {
 			// floating resize
+			const struct wlr_box *rect = &view->node->client->floating_rectangle;
 			double border_x = server.cursor->x;
 			double border_y = server.cursor->y;
 			if (edges & WLR_EDGE_LEFT)
-				border_x = view->node->client->floating_rectangle.x;
+				border_x = rect->x;
 			else if (edges & WLR_EDGE_RIGHT)
-				border_x = view->node->client->floating_rectangle.x +
-					view->node->client->floating_rectangle.width;
+				border_x = rect->x + rect->width;
 			if (edges & WLR_EDGE_TOP)
-				border_y = view->node->client->floating_rectangle.y;
+				border_y = rect->y;
 			else if (edges & WLR_EDGE_BOTTOM)
-				border_y = view->node->client->floating_rectangle.y +
-					view->node->client->floating_rectangle.height;
+				border_y = rect->y + rect->height;
 
 			server.grab_x = server.cursor->x - border_x;
 			server.grab_y = server.cursor->y - border_y;
 
-			server.grab_geobox = view->node->client->floating_rectangle;
+			server.grab_geobox = *rect;
 			server.resize_edges = edges;
 		}
 	}
@@ -855,28 +854,20 @@ void view_begin_interactive(view_t *view, enum cursor_mode mode, uint32_t edges)
 void cursor_motion(struct wl_listener *listener, void *data) {
 	(void)listener;
 	struct wlr_pointer_motion_event *event = data;
-	wlr_cursor_move(server.cursor, &event->pointer->base, event->delta_x, event->delta_y);
-	process_cursor_motion(event->time_msec, event->delta_x, event->delta_y, event->unaccel_dx,
-		event->unaccel_dy);
+	pointer_motion(event->time_msec, &event->pointer->base, event->delta_x, event->delta_y,
+		event->unaccel_dx, event->unaccel_dy);
 }
 
 void cursor_motion_absolute(struct wl_listener *listener, void *data) {
 	(void)listener;
 	struct wlr_pointer_motion_absolute_event *event = data;
 
-	// warp cursor
-	if (event->time_msec)
-		wlr_cursor_warp_absolute(server.cursor, &event->pointer->base, event->x, event->y);
-
-	// get absolute pos
-	double lx, ly, dx, dy;
+	double lx, ly;
 	wlr_cursor_absolute_to_layout_coords(server.cursor, &event->pointer->base, event->x, event->y, &lx,
 		&ly);
-	dx = lx - server.cursor->x;
-	dy = ly - server.cursor->y;
-
-	// process motion
-	process_cursor_motion(event->time_msec, dx, dy, dx, dy);
+	const double dx = lx - server.cursor->x;
+	const double dy = ly - server.cursor->y;
+	pointer_motion(event->time_msec, &event->pointer->base, dx, dy, dx, dy);
 }
 
 static uint32_t edges_from_cursor(const struct wlr_box *rect, uint32_t allowed_edges) {
@@ -1002,6 +993,18 @@ static uint32_t cursor_modifiers(void) {
 	return kbd ? wlr_keyboard_get_modifiers(kbd) : 0;
 }
 
+static void cursor_button_mask(const uint32_t button, const bool pressed) {
+	const int index = (int)button - MOUSE_BUTTON_KEYCODE_OFFSET;
+	if (index < 0 || index >= 32)
+		return;
+
+	const uint32_t mask = 1u << index;
+	if (pressed)
+		server.cursor_buttons |= mask;
+	else
+		server.cursor_buttons &= ~mask;
+}
+
 void cursor_button(struct wl_listener *listener, void *data) {
 	(void)listener;
 	struct wlr_pointer_button_event *event = data;
@@ -1045,11 +1048,11 @@ void cursor_button(struct wl_listener *listener, void *data) {
 
 		if (server.cursor_mode == CURSOR_TILING_DRAG) {
 			tiling_drag_finish();
-			server.cursor_buttons &= ~(1 << (event->button - MOUSE_BUTTON_KEYCODE_OFFSET));
+			cursor_button_mask(event->button, false);
 			return;
 		}
 		reset_cursor_mode();
-		server.cursor_buttons &= ~(1 << (event->button - MOUSE_BUTTON_KEYCODE_OFFSET));
+		cursor_button_mask(event->button, false);
 
 		if (claimed)
 			return;
@@ -1067,7 +1070,7 @@ void cursor_button(struct wl_listener *listener, void *data) {
 					server.focus_from_click = true;
 					focus_node(m, d, tab_leaf);
 					arrange(m, d, true);
-					server.cursor_buttons |= 1 << (event->button - MOUSE_BUTTON_KEYCODE_OFFSET);
+					cursor_button_mask(event->button, true);
 					return;
 				}
 			}
@@ -1084,7 +1087,7 @@ void cursor_button(struct wl_listener *listener, void *data) {
 				node_t *tab_leaf = tabs_hit_test_desktop(d, server.cursor->x, server.cursor->y);
 				if (tab_leaf != NULL) {
 					kill_node(d, tab_leaf);
-					server.cursor_buttons |= 1 << (event->button - MOUSE_BUTTON_KEYCODE_OFFSET);
+					cursor_button_mask(event->button, true);
 					return;
 				}
 			}
@@ -1110,33 +1113,32 @@ void cursor_button(struct wl_listener *listener, void *data) {
 		}
 
 		const struct wlr_xdg_surface *xdg_surface = wlr_xdg_surface_try_from_wlr_surface(surface);
-		if (xdg_surface != NULL && xdg_surface->role == WLR_XDG_SURFACE_ROLE_POPUP) {
-			// le skip
-		} else if (type == NULL) {
-			// goes to the surface below
-		} else if (wlr_layer_surface_v1_try_from_wlr_surface(surface)) {
-			layer_surface_t *layer = type;
-			if (layer) {
-				if (layer->output && layer->output->enabled)
-					output_set_focused(layer->output);
-				focus_layer_surface(layer);
+		const bool popup = xdg_surface != NULL && xdg_surface->role == WLR_XDG_SURFACE_ROLE_POPUP;
+		if (!popup && type != NULL) {
+			if (wlr_layer_surface_v1_try_from_wlr_surface(surface)) {
+				layer_surface_t *layer = type;
+				if (layer) {
+					if (layer->output && layer->output->enabled)
+						output_set_focused(layer->output);
+					focus_layer_surface(layer);
+				}
+			} else if (hover && hover->node) {
+				output_t *m = hover->node->output;
+				desktop_t *d = hover->node->desktop;
+				if (hover->type == VIEW_XWAYLAND) {
+					if (d && d != (m ? m->desk : NULL))
+						d->focus = hover->node;
+					server.focus_from_click = true;
+				} else if (!d) {
+					d = m ? m->desk : NULL;
+				}
+				focus_node(m, d, hover->node);
 			}
-		} else if (hover && hover->node) {
-			output_t *m = hover->node->output;
-			desktop_t *d = hover->node->desktop;
-			if (hover->type == VIEW_XWAYLAND) {
-				if (d && d != (m ? m->desk : NULL))
-					d->focus = hover->node;
-				server.focus_from_click = true;
-			} else if (!d) {
-				d = m ? m->desk : NULL;
-			}
-			focus_node(m, d, hover->node);
 		}
 
 		// add to cursor buttons
 		const int button_index = (int)event->button - MOUSE_BUTTON_KEYCODE_OFFSET;
-		server.cursor_buttons |= 1 << button_index;
+		cursor_button_mask(event->button, true);
 
 		if (button_index >= 0 && button_index < 5) {
 			bind_result = handle_keybind_raw(modifiers, mouse_button_to_keycode(button_index), true,

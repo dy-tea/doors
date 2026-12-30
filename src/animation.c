@@ -572,12 +572,13 @@ void animation_cancel_desktop(const desktop_t *desktop) {
 }
 
 bool animation_fade_in(view_t *view) {
-	if (!view || !view->node || !view->scene_tree || !settings.enable_animations)
+	if (!view || !view->node || !view->node->client || !view->scene_tree ||
+		!settings.enable_animations)
 		return false;
 
 	if (!anim_type_configs[ANIM_TYPE_FADE_IN].enabled)
 		return false;
-	if (view->node->client && view->node->client->flags.anim_disabled)
+	if (view->node->client->flags.anim_disabled)
 		return false;
 
 	animation_entry_t *entry = find_animation(view->node);
@@ -649,13 +650,13 @@ bool animation_fade_in_layer(layer_surface_t *layer) {
 }
 
 bool animation_fade_out(view_t *view) {
-	if (!view || !view->scene_tree || !view->node || !view->node->output ||
+	if (!view || !view->scene_tree || !view->node || !view->node->client || !view->node->output ||
 		!settings.enable_animations)
 		return false;
 
 	if (!anim_type_configs[ANIM_TYPE_FADE_OUT].enabled)
 		return false;
-	if (view->node->client && view->node->client->flags.anim_disabled)
+	if (view->node->client->flags.anim_disabled)
 		return false;
 
 	animation_entry_t *entry = create_animation_entry();
@@ -830,6 +831,7 @@ bool animation_start_workspace_slide(output_t *output, node_t *node,
 	if (node->client && node->client->flags.anim_disabled)
 		return false;
 
+	const float opacity = node->client != NULL ? node->client->opacity : 1.0f;
 	animation_entry_t *entry = find_animation(node);
 	if (entry) {
 		entry->from.x = scene_tree->node.x;
@@ -837,8 +839,8 @@ bool animation_start_workspace_slide(output_t *output, node_t *node,
 		entry->from.width = to.width;
 		entry->from.height = to.height;
 		configure_slide_entry(entry, output, to, slide_out);
-		entry->from_opacity = node->client->opacity;
-		entry->to_opacity = node->client->opacity;
+		entry->from_opacity = opacity;
+		entry->to_opacity = opacity;
 		schedule_output(output);
 		wlr_log(WLR_DEBUG, "Workspace_slide update entry=%p node=%u from=(%d,%d) to=(%d,%d)",
 			(void *)entry, node->id, entry->from.x, entry->from.y, to.x, to.y);
@@ -853,8 +855,8 @@ bool animation_start_workspace_slide(output_t *output, node_t *node,
 	entry->scene_tree = scene_tree;
 	entry->from = from;
 	configure_slide_entry(entry, output, to, slide_out);
-	entry->from_opacity = node->client->opacity;
-	entry->to_opacity = node->client->opacity;
+	entry->from_opacity = opacity;
+	entry->to_opacity = opacity;
 
 	wlr_scene_node_set_position(&scene_tree->node, entry->from.x, entry->from.y);
 	schedule_output(output);
@@ -990,13 +992,13 @@ bool animation_any_active(void) {
 }
 
 bool animation_start_resize(view_t *view, struct wlr_box from, struct wlr_box to) {
-	if (!view || !view->scene_tree || !view->content_tree || !view->node ||
+	if (!view || !view->scene_tree || !view->content_tree || !view->node || !view->node->client ||
 		!settings.enable_animations)
 		return false;
 
 	if (!anim_type_configs[ANIM_TYPE_RESIZE].enabled)
 		return false;
-	if (view->node->client && view->node->client->flags.anim_disabled)
+	if (view->node->client->flags.anim_disabled)
 		return false;
 
 	// skip if the size didn't actually change
@@ -1222,7 +1224,8 @@ static void resize_entry_update_decorations(animation_entry_t *entry,
 	if (entry->view->border_tree) {
 		update_borders(entry->view->border_tree, entry->view->border_rects, *border_size, bw,
 			content_offset->x, content_offset->y);
-		update_border_colors(entry->node->client);
+		if (entry->node && entry->node->client)
+			update_border_colors(entry->node->client);
 	}
 
 	// update rounded corners every animation tick

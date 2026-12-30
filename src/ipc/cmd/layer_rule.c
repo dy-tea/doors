@@ -30,27 +30,8 @@ static const str_pair_t layer_rule_flag_names[] = {
 };
 
 static bool layer_rule_apply_flag(ipc_args_t *a, layer_rule_t *r, const char *arg, bool *ok) {
-	*ok = true;
-
-	for (const str_pair_t *e = layer_rule_flag_names; e->name; e++) {
-		const char *value;
-		if (!parse_kv_named(arg, e->name, &value))
-			continue;
-
-		long on;
-		if (!ipc_enum_names(a, e->name, value, parse_bool_values, &on)) {
-			*ok = false;
-			return true;
-		}
-
-		if (on)
-			r->consequence.flags |= e->value;
-		else
-			r->consequence.flags &= ~e->value;
-		r->consequence.has |= e->value;
-		return true;
-	}
-	return false;
+	return ipc_kv_bool_flag(a, arg, layer_rule_flag_names, false, &r->consequence.flags,
+		&r->consequence.has, ok);
 }
 
 static void layer_rule_add(ipc_args_t *a) {
