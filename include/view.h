@@ -65,6 +65,8 @@ struct view_t {
 
 	struct wlr_box geometry;
 	struct wlr_box last_requested;
+	struct wlr_box effects_last_rect;
+	bool effects_last_rect_valid;
 
 	// -1 = start, 0 = center, 1 = end
 	int content_anchor_x, content_anchor_y;

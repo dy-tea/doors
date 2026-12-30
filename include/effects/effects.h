@@ -45,6 +45,7 @@ typedef struct effects_output_t {
 	pixman_region32_t damage_logical;
 
 	pixman_region32_t moving_blur_region;
+	pixman_region32_t moving_content_region;
 	uint32_t mica_src_gen;
 	bool mica_src_valid;
 
