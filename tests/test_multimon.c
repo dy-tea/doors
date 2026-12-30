@@ -17,6 +17,7 @@
 #include "tree.h"
 #include "tree_focus.h"
 #include "view.h"
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -120,12 +121,15 @@ static bool start_server(void) {
 	if (!renderer_available())
 		return false;
 
-	char *path = test_tmp_path("doors-multimon");
+	char *path = test_tmp_path("doors-multimon-XXXXXX");
 	if (path == NULL)
 		return false;
+	if (mkdtemp(path) == NULL) {
+		free(path);
+		return false;
+	}
 	snprintf(runtime_dir, sizeof(runtime_dir), "%s", path);
 	free(path);
-	mkdir(runtime_dir, 0700);
 	setenv("XDG_RUNTIME_DIR", runtime_dir, 1);
 
 	server_init();
@@ -147,11 +151,18 @@ static bool start_server(void) {
 }
 
 static void remove_runtime_dir(void) {
-	char path[512];
-	snprintf(path, sizeof(path), "%s/%s", runtime_dir, socket_name);
-	unlink(path);
-	snprintf(path, sizeof(path), "%s/%s.lock", runtime_dir, socket_name);
-	unlink(path);
+	DIR *dir = opendir(runtime_dir);
+	if (dir != NULL) {
+		struct dirent *entry;
+		char path[512];
+		while ((entry = readdir(dir)) != NULL) {
+			if (streq(entry->d_name, ".") || streq(entry->d_name, ".."))
+				continue;
+			snprintf(path, sizeof(path), "%s/%s", runtime_dir, entry->d_name);
+			unlink(path);
+		}
+		closedir(dir);
+	}
 	rmdir(runtime_dir);
 }
 
@@ -389,13 +400,18 @@ static void frame_counter_done(void *data, struct wl_callback *callback, uint32_
 	wl_callback_destroy(callback);
 	struct frame_counter *counter = data;
 	counter->count++;
-	int fd = open(counter->path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	char tmp[420];
+	snprintf(tmp, sizeof(tmp), "%s.tmp", counter->path);
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	if (fd >= 0) {
 		char buf[32];
 		int n = snprintf(buf, sizeof(buf), "%u\n", counter->count);
-		if (n > 0)
-			(void)!write(fd, buf, (size_t)n);
+		bool ok = n > 0 && write(fd, buf, (size_t)n) == n;
 		close(fd);
+		if (ok)
+			rename(tmp, counter->path);
+		else
+			unlink(tmp);
 	}
 	if (!counter->switched && counter->buffer_b != NULL && access(counter->trigger_path, F_OK) == 0) {
 		wl_surface_attach(counter->surface, counter->buffer_b, 0, 0);
