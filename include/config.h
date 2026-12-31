@@ -92,6 +92,7 @@ struct submap {
 	keybind_t keybinds[MAX_KEYBINDS];
 	size_t num_keybinds;
 	submap_t *parent;
+	struct wl_list link;
 };
 
 extern keybind_t keybinds[MAX_KEYBINDS];

@@ -77,7 +77,7 @@ typedef struct overview_state_t {
 	overview_row_t *rows;
 	size_t row_count;
 	struct wl_event_source *refresh_timer;
-	submap_t *saved_submap;
+	char saved_submap[MAXLEN * 2];
 	bool submap_entered;
 } overview_state_t;
 
@@ -115,7 +115,8 @@ static void overview_overview_submap_enter(void) {
 	submap_t *sm = find_submap_by_name("overview");
 	if (sm == NULL)
 		return;
-	overview.saved_submap = active_submap;
+	str_copy(overview.saved_submap, sizeof(overview.saved_submap),
+		active_submap ? active_submap->name : "");
 	overview.submap_entered = true;
 	active_submap = sm;
 	wlr_log(WLR_INFO, "Entered submap: %s", sm->name);
@@ -126,10 +127,10 @@ static void overview_overview_submap_leave(void) {
 		return;
 	const submap_t *sm = find_submap_by_name("overview");
 	if (sm != NULL && active_submap == sm) {
-		active_submap = overview.saved_submap;
+		active_submap = overview.saved_submap[0] ? find_submap_by_name(overview.saved_submap) : NULL;
 		wlr_log(WLR_INFO, "Restored submap after overview");
 	}
-	overview.saved_submap = NULL;
+	overview.saved_submap[0] = '\0';
 	overview.submap_entered = false;
 }
 

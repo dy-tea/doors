@@ -23,8 +23,11 @@ hotcornerbind_t hotcorner_bindings[MAX_HOTCORNERBINDS];
 size_t num_hotcornerbinds = 0;
 submap_t *active_submap = NULL;
 
-#define MAX_SUBMAPS 32
-static submap_t submaps[MAX_SUBMAPS];
+static struct wl_list submaps = {
+	.prev = &submaps,
+	.next = &submaps
+};
+
 static size_t num_submaps = 0;
 static submap_t *current_parsing_submap = NULL;
 static const char *parse_source_path = NULL;
@@ -850,19 +853,23 @@ static void parse_hotkey_line(const char *hotkey_str, const char *command_str) {
 }
 
 static submap_t *find_or_create_submap(const char *name) {
-	for (size_t i = 0; i < num_submaps; i++)
-		if (streq(submaps[i].name, name))
-			return &submaps[i];
+	submap_t *sm;
+	wl_list_for_each(sm, &submaps, link) {
+		if (streq(sm->name, name))
+			return sm;
+	}
 
-	if (num_submaps >= MAX_SUBMAPS) {
-		parse_error("Maximum number of submaps reached");
+	sm = calloc(1, sizeof(*sm));
+	if (sm == NULL) {
+		parse_error("Allocation failed for submap %s", name);
 		return NULL;
 	}
 
-	submap_t *sm = &submaps[num_submaps++];
 	str_copy(sm->name, sizeof(sm->name), name);
 	sm->num_keybinds = 0;
 	sm->parent = NULL;
+	wl_list_insert(&submaps, &sm->link);
+	num_submaps++;
 	return sm;
 }
 
@@ -871,11 +878,12 @@ void keybinds_clear(void) {
 		keybind_free(&keybinds[i]);
 	num_keybinds = 0;
 
-	for (size_t i = 0; i < num_submaps; i++) {
-		for (size_t j = 0; j < submaps[i].num_keybinds; j++)
-			keybind_free(&submaps[i].keybinds[j]);
-		submaps[i].num_keybinds = 0;
-		submaps[i].parent = NULL;
+	submap_t *sm, *tmp;
+	wl_list_for_each_safe(sm, tmp, &submaps, link) {
+		for (size_t j = 0; j < sm->num_keybinds; j++)
+			keybind_free(&sm->keybinds[j]);
+		wl_list_remove(&sm->link);
+		free(sm);
 	}
 	num_submaps = 0;
 
@@ -889,9 +897,11 @@ submap_t *find_submap_by_name(const char *name) {
 	if (!name || name[0] == '\0')
 		return NULL;
 
-	for (size_t i = 0; i < num_submaps; i++)
-		if (streq(submaps[i].name, name))
-			return &submaps[i];
+	submap_t *sm;
+	wl_list_for_each(sm, &submaps, link) {
+		if (streq(sm->name, name))
+			return sm;
+	}
 
 	return NULL;
 }
