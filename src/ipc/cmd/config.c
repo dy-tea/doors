@@ -15,13 +15,13 @@
 #include "protocol/xdg_toplevel.h"
 #include "realtime.h"
 #include "server.h"
+#include "setting_cmd.h"
 #include "settings/enum.h"
 #include "settings/settings.h"
 #include "settings/store.h"
 #include "str.h"
 #include "surface.h"
 #include "tabs.h"
-#include "tree.h"
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -406,13 +406,10 @@ bool config_validate_value(const char *name, const char *value, char *err, size_
 	return setting_apply(s, value, err, errsz, true);
 }
 
-typedef struct {
-	const setting_t *setting;
-	const char *name;
-} cfg_reset_target_t;
-
-static const char *cfg_reset_value(const char *name, const char *dflt, char *buf, size_t bufsz) {
-	if (cfg_find_gradient(name) && strchr(dflt, ' ') == NULL) {
+static const char *cfg_reset_value(void *ctx, const setting_reset_target_t *t, const char *dflt,
+		char *buf, size_t bufsz) {
+	(void)ctx;
+	if (cfg_find_gradient(t->name) && strchr(dflt, ' ') == NULL) {
 		str_copy(buf, bufsz, "clear");
 		return buf;
 	}
@@ -420,10 +417,32 @@ static const char *cfg_reset_value(const char *name, const char *dflt, char *buf
 	return dflt;
 }
 
+static int cfg_reset_default(void *ctx, const setting_reset_target_t *t, char *buf, size_t bufsz,
+		char *err, size_t errsz) {
+	(void)ctx;
+	(void)err;
+	(void)errsz;
+	return cfg_default_value(t->name, buf, bufsz) ? 1 : 0;
+}
+
+static void cfg_reset_format(void *ctx, const setting_reset_target_t *t, char *buf, size_t bufsz) {
+	(void)ctx;
+	if (!cfg_special_format_value(t->name, buf, bufsz))
+		snprintf(buf, bufsz, "?");
+}
+
+static bool cfg_reset_apply(void *ctx, const setting_reset_target_t *t, const char *value,
+		const bool dry_run, char *err, size_t errsz) {
+	(void)ctx;
+	if (t->setting)
+		return setting_apply(t->setting, value, err, errsz, dry_run);
+	return cfg_special_apply(t->name, value, err, errsz, dry_run);
+}
+
 static void cfg_reset(ipc_args_t *a) {
-	cfg_reset_target_t targets[CFG_INTRO_MAX];
+	setting_reset_target_t targets[CFG_INTRO_MAX];
 	size_t total = 0;
-	bool named = ipc_left(a) > 0;
+	const bool named = ipc_left(a) > 0;
 
 	if (named) {
 		ipc_foreach(a, arg) {
@@ -460,74 +479,13 @@ static void cfg_reset(ipc_args_t *a) {
 		}
 	}
 
-	IPC_REPLY_GROWING(detail);
-
-	size_t changed = 0, missing = 0;
-
-	for (size_t i = 0; i < total; i++) {
-		const setting_t *s = targets[i].setting;
-		const char *name = targets[i].name;
-
-		char dflt[CFG_VALUE_MAX];
-		if (!cfg_default_value(name, dflt, sizeof(dflt))) {
-			missing++;
-			continue;
-		}
-
-		char before[CFG_VALUE_MAX];
-		if (s)
-			setting_format(s, before, sizeof(before));
-		else if (!cfg_special_format_value(name, before, sizeof(before)))
-			snprintf(before, sizeof(before), "?");
-		str_rtrim(before);
-
-		bool same = streq(before, dflt);
-
-		// writing a value that is already there would run its side effects and
-		// commit a transaction for nothing
-		if (!same) {
-			char arg_storage[CFG_VALUE_MAX];
-			const char *value = cfg_reset_value(name, dflt, arg_storage, sizeof(arg_storage));
-
-			char err[256];
-			bool ok = s ? setting_apply(s, value, err, sizeof(err), a->dry_run) : cfg_special_apply(name,
-				value, err, sizeof(err), a->dry_run);
-			if (!ok) {
-				ipc_buf_free(&detail);
-				ipc_fail(a, "%s", err);
-				return;
-			}
-
-			changed++;
-		}
-
-		// listing every setting when nothing is named would bury the few that moved
-		if (!named && same)
-			continue;
-
-		if (same)
-			ipc_buff(&detail, "  %s %s (unchanged)\n", name, dflt);
-		else
-			ipc_buff(&detail, "  %s %s -> %s\n", name, before, dflt);
-	}
-
-	IPC_REPLY_GROWING(b);
-
-	if (changed == 0) {
-		ipc_buff(&b, "no change: %zu %s already at %s default\n", total,
-			total == 1 ? "setting" : "settings", total == 1 ? "its" : "their");
-	} else {
-		ipc_buff(&b, "%s %zu of %zu %s to %s\n", a->dry_run ? "would reset" : "reset", changed, total,
-			total == 1 ? "setting" : "settings", total == 1 ? "its default" : "their defaults");
-	}
-
-	ipc_buff(&b, "%s", detail.buf != NULL ? detail.buf : "");
-	ipc_buf_free(&detail);
-
-	if (missing)
-		ipc_buff(&b, "%zu %s had no recorded default\n", missing, missing == 1 ? "setting" : "settings");
-
-	ipc_buf_send(a, &b);
+	const setting_reset_ops_t callbacks = {
+		.default_value = cfg_reset_default,
+		.format_value = cfg_reset_format,
+		.reset_value = cfg_reset_value,
+		.apply_value = cfg_reset_apply,
+	};
+	ipc_setting_reset_targets(a, targets, total, named, &callbacks);
 }
 
 const ipc_sub_t config_subs[] = {

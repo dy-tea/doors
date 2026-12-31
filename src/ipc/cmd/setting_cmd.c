@@ -1,5 +1,6 @@
 #include "setting_cmd.h"
 #include "str.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -34,77 +35,55 @@ static void list_all(ipc_args_t *a, const ipc_setting_ops_t *ops) {
 	ipc_buf_send(a, &b);
 }
 
-// <cmd> <name> reset [<setting>...]
-static void reset(ipc_args_t *a, const ipc_setting_ops_t *ops, const uint32_t id,
-		const setting_target_t *impl) {
-	const bool named = ipc_left(a) > 0;
-	const setting_t **targets = NULL;
-	size_t total = 0;
-	char *dflt = NULL, *before = NULL;
-	ipc_buf_t detail;
-	ipc_buf_growable(&detail);
-	size_t changed = 0;
-	bool impl_state = false;
-
-	if (named) {
-		targets = calloc((size_t)ipc_left(a), sizeof(*targets));
-		if (targets == NULL) {
-			ipc_fail(a, "Out of memory\n");
-			goto out;
-		}
-
-		ipc_foreach(a, arg) {
-			const setting_t *s = ops->setting_find(id, arg);
-			if (s == NULL) {
-				if (ops->command_find(id, arg) != NULL)
-					ipc_fail(a, "\"%s\" is a command, not a setting; \"%s %s reset\" "
-						"restores its default\n", arg, ops->cmd, impl->name);
-				else
-					ipc_fail(a, "Unknown setting \"%s\" for %s \"%s\"\n", arg, ops->cmd, impl->name);
-				goto out;
-			}
-
-			targets[total++] = s;
-		}
-	} else {
-		if (impl->settings_count == 0 && impl->reset == NULL) {
-			ipc_okf(a, "%s has no settings to reset\n", impl->name);
-			goto out;
-		}
-
-		total = impl->settings_count;
-	}
-
+// restore every target and print reset report
+void ipc_setting_reset_targets(ipc_args_t *a, const setting_reset_target_t *targets,
+		const size_t total, const bool named, const setting_reset_ops_t *ops) {
 	size_t cap = 512;
 	for (size_t i = 0; i < total; i++) {
-		const setting_t *s = named ? targets[i] : &impl->settings[i];
-		if (setting_capacity(s) > cap)
+		const setting_t *s = targets[i].setting;
+		if (s != NULL && setting_capacity(s) > cap)
 			cap = setting_capacity(s);
 	}
 
-	dflt = calloc(1, cap);
-	before = calloc(1, cap);
-	if (dflt == NULL || before == NULL) {
+	char *dflt = calloc(1, cap);
+	char *before = calloc(1, cap);
+	char *input = calloc(1, cap);
+	ipc_buf_t detail;
+	ipc_buf_growable(&detail);
+	size_t changed = 0, missing = 0;
+	bool impl_state = false;
+
+	if (dflt == NULL || before == NULL || input == NULL) {
 		ipc_fail(a, "Out of memory\n");
 		goto out;
 	}
 
 	for (size_t i = 0; i < total; i++) {
-		const setting_t *s = named ? targets[i] : &impl->settings[i];
+		const setting_reset_target_t *t = &targets[i];
+		char err[256] = "";
 
-		if (!ops->setting_default(id, s->name, dflt, cap)) {
-			ipc_fail(a, "%s: no recorded default\n", s->name);
+		const int found = ops->default_value(ops->ctx, t, dflt, cap, err, sizeof(err));
+		if (found < 0) {
+			ipc_fail(a, "%s", err);
 			goto out;
+		}
+		if (found == 0) {
+			missing++;
+			continue;
 		}
 		str_rtrim(dflt);
 
-		setting_format(s, before, cap);
+		if (t->setting != NULL)
+			setting_format(t->setting, before, cap);
+		else
+			ops->format_value(ops->ctx, t, before, cap);
 		str_rtrim(before);
 
 		const bool same = streq(before, dflt);
 		if (!same) {
-			char err[256];
-			if (!ops->setting_reset(id, s->name, err, sizeof(err), a->dry_run)) {
+			const char *value = ops->reset_value != NULL ? ops->reset_value(ops->ctx, t, dflt, input,
+				cap) : dflt;
+			if (!ops->apply_value(ops->ctx, t, value, a->dry_run, err, sizeof(err))) {
 				ipc_fail(a, "%s", err);
 				goto out;
 			}
@@ -115,14 +94,13 @@ static void reset(ipc_args_t *a, const ipc_setting_ops_t *ops, const uint32_t id
 			continue;
 
 		if (same)
-			ipc_buff(&detail, "  %s %s (unchanged)\n", s->name, dflt);
+			ipc_buff(&detail, "  %s %s (unchanged)\n", t->name, dflt);
 		else
-			ipc_buff(&detail, "  %s %s -> %s\n", s->name, before, dflt);
+			ipc_buff(&detail, "  %s %s -> %s\n", t->name, before, dflt);
 	}
 
-	impl_state = !named && !a->dry_run && impl->reset != NULL;
-	if (impl_state)
-		impl->reset();
+	if (!named && !a->dry_run && ops->reset_state != NULL)
+		impl_state = ops->reset_state(ops->ctx);
 
 	IPC_REPLY_GROWING(b);
 
@@ -135,8 +113,8 @@ static void reset(ipc_args_t *a, const ipc_setting_ops_t *ops, const uint32_t id
 	}
 
 	ipc_buff(&b, "%s", detail.buf != NULL ? detail.buf : "");
-	if (impl_state)
-		ipc_buff(&b, "  %s state reset\n", ops->cmd);
+	if (impl_state && ops->state_label != NULL)
+		ipc_buff(&b, "  %s state reset\n", ops->state_label);
 
 	if (detail.truncated) {
 		ipc_buf_free(&b);
@@ -144,12 +122,115 @@ static void reset(ipc_args_t *a, const ipc_setting_ops_t *ops, const uint32_t id
 		goto out;
 	}
 
+	if (missing)
+		ipc_buff(&b, "%zu %s had no recorded default\n", missing, missing == 1 ? "setting" : "settings");
+
 	ipc_buf_send(a, &b);
 
 out:
 	ipc_buf_free(&detail);
 	free(dflt);
 	free(before);
+	free(input);
+}
+
+typedef struct {
+	const ipc_setting_ops_t *ops;
+	uint32_t id;
+	const setting_target_t *impl;
+} reset_ctx_t;
+
+static int reset_default(void *ctx, const setting_reset_target_t *t, char *buf, size_t bufsz,
+		char *err, size_t errsz) {
+	const reset_ctx_t *rc = ctx;
+	if (!rc->ops->setting_default(rc->id, t->name, buf, bufsz)) {
+		snprintf(err, errsz, "%s: no recorded default\n", t->name);
+		return -1;
+	}
+	return 1;
+}
+
+static bool reset_apply(void *ctx, const setting_reset_target_t *t, const char *value,
+		const bool dry_run, char *err, size_t errsz) {
+	(void)value;
+	const reset_ctx_t *rc = ctx;
+	return rc->ops->setting_reset(rc->id, t->name, err, errsz, dry_run);
+}
+
+static bool reset_state(void *ctx) {
+	const reset_ctx_t *rc = ctx;
+	if (rc->impl->reset == NULL)
+		return false;
+	rc->impl->reset();
+	return true;
+}
+
+// <cmd> <name> reset [<setting>...]
+static void reset(ipc_args_t *a, const ipc_setting_ops_t *ops, const uint32_t id,
+		const setting_target_t *impl) {
+	const bool named = ipc_left(a) > 0;
+	setting_reset_target_t *targets = NULL;
+	size_t total = 0;
+
+	if (named) {
+		targets = calloc((size_t)ipc_left(a), sizeof(*targets));
+		if (targets == NULL) {
+			ipc_fail(a, "Out of memory\n");
+			return;
+		}
+
+		ipc_foreach(a, arg) {
+			const setting_t *s = ops->setting_find(id, arg);
+			if (s == NULL) {
+				if (ops->command_find(id, arg) != NULL)
+					ipc_fail(a, "\"%s\" is a command, not a setting; \"%s %s reset\" "
+						"restores its default\n", arg, ops->cmd, impl->name);
+				else
+					ipc_fail(a, "Unknown setting \"%s\" for %s \"%s\"\n", arg, ops->cmd, impl->name);
+				free(targets);
+				return;
+			}
+
+			targets[total++] = (setting_reset_target_t){
+				s,
+				s->name
+			};
+		}
+	} else {
+		if (impl->settings_count == 0 && impl->reset == NULL) {
+			ipc_okf(a, "%s has no settings to reset\n", impl->name);
+			return;
+		}
+
+		total = impl->settings_count;
+		if (total > 0) {
+			targets = calloc(total, sizeof(*targets));
+			if (targets == NULL) {
+				ipc_fail(a, "Out of memory\n");
+				return;
+			}
+
+			for (size_t i = 0; i < total; i++)
+				targets[i] = (setting_reset_target_t){
+					&impl->settings[i],
+					impl->settings[i].name
+				};
+		}
+	}
+
+	reset_ctx_t rc = {
+		ops,
+		id,
+		impl
+	};
+	const setting_reset_ops_t callbacks = {
+		.ctx = &rc,
+		.default_value = reset_default,
+		.apply_value = reset_apply,
+		.reset_state = reset_state,
+		.state_label = ops->cmd,
+	};
+	ipc_setting_reset_targets(a, targets, total, named, &callbacks);
 	free(targets);
 }
 
