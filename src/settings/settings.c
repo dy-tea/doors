@@ -39,11 +39,11 @@ settings_t settings = {
 	.decoration_mode = DECORATION_ALWAYS,
 
 	// border colours
-	.normal_border_color = "444444ff",
-	.active_border_color = "555555ff",
-	.focused_border_color = "1793dfff",
-	.presel_feedback_color = "ff5555ff",
-	.tiling_drag_indicator_color = "4d9eff4d",
+	.normal_border_color_rgba = {68.0f / 255.0f, 68.0f / 255.0f, 68.0f / 255.0f, 1.0f},
+	.active_border_color_rgba = {85.0f / 255.0f, 85.0f / 255.0f, 85.0f / 255.0f, 1.0f},
+	.focused_border_color_rgba = {23.0f / 255.0f, 147.0f / 255.0f, 223.0f / 255.0f, 1.0f},
+	.presel_feedback_color_rgba = {1.0f, 85.0f / 255.0f, 85.0f / 255.0f, 1.0f},
+	.tiling_drag_indicator_color_rgba = {77.0f / 255.0f, 158.0f / 255.0f, 1.0f, 77.0f / 255.0f},
 	.normal_border_theme = {
 		{0},
 		0,
@@ -81,7 +81,7 @@ settings_t settings = {
 	// glow
 	.glow_enabled = false,
 	.glow_follow_border_color = true,
-	.glow_color = "ed1ca0ff",
+	.glow_color_rgba = {237.0f / 255.0f, 28.0f / 255.0f, 160.0f / 255.0f, 1.0f},
 	.glow_opacity = 0.6f,
 	.glow_range = 10.0f,
 	.glow_render_power = 3.0f,
@@ -199,18 +199,6 @@ settings_t settings = {
 	.ignore_ewmh_fullscreen = 0,
 };
 
-void refresh_glow_color_cache(void) {
-	parse_color_hex(settings.glow_color, settings.glow_color_rgba);
-}
-
-void refresh_border_color_cache(void) {
-	parse_color_hex(settings.normal_border_color, settings.normal_border_color_rgba);
-	parse_color_hex(settings.active_border_color, settings.active_border_color_rgba);
-	parse_color_hex(settings.focused_border_color, settings.focused_border_color_rgba);
-	parse_color_hex(settings.presel_feedback_color, settings.presel_feedback_color_rgba);
-	parse_color_hex(settings.tiling_drag_indicator_color, settings.tiling_drag_indicator_color_rgba);
-}
-
 // global state
 struct wl_list mon_list;
 uint32_t next_node_id = 1;
@@ -303,7 +291,10 @@ void setting_format_value(const setting_t *s, const void *value, char *buf, cons
 		snprintf(buf, bufsz, "%s", (const char *)value);
 		break;
 	case SETTING_RGBA:
-		ipc_format_color_float(buf, bufsz, value);
+		if (s->flags & SETTING_HEX)
+			ipc_format_color_hex(buf, bufsz, value);
+		else
+			ipc_format_color_float(buf, bufsz, value);
 		break;
 	}
 }
@@ -329,8 +320,13 @@ void setting_range(const setting_t *s, char *buf, const size_t bufsz) {
 		return;
 	}
 
+	if (s->flags & SETTING_HEX) {
+		snprintf(buf, bufsz, "#rrggbb[aa]");
+		return;
+	}
+
 	if (s->type == SETTING_STR) {
-		snprintf(buf, bufsz, "%s", (s->flags & SETTING_HEX) ? "#rrggbb[aa]" : "string");
+		snprintf(buf, bufsz, "string");
 		return;
 	}
 
@@ -502,7 +498,12 @@ static bool setting_str(const setting_t *s, const char *arg, char *err, const si
 static bool setting_rgba(const setting_t *s, const char *arg, char *err, const size_t errsz,
 		const bool dry_run) {
 	float parsed[4];
-	if (!parse_color_floats(arg, parsed)) {
+	if (s->flags & SETTING_HEX) {
+		if (!parse_color_hex(arg, parsed)) {
+			setting_err(err, errsz, "%s: expected a hex color like \"#rrggbb\" or \"#rrggbbaa\"\n", s->name);
+			return false;
+		}
+	} else if (!parse_color_floats(arg, parsed)) {
 		setting_err(err, errsz, "%s: expected \"R G B [A]\"\n", s->name);
 		return false;
 	}

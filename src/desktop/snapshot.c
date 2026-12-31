@@ -111,13 +111,13 @@ static void restore_nodes(saved_nodes_t *saved) {
 }
 
 static void collect_stack_trees(struct wlr_scene_tree *trees[10]) {
-	trees[0] = server.bg_tree;
-	trees[1] = server.bot_tree;
-	trees[2] = server.tile_tree;
-	trees[3] = server.float_tree;
-	trees[4] = server.top_tree;
-	trees[5] = server.full_tree;
-	trees[6] = server.over_tree;
+	trees[0] = server.trees[STACK_BG];
+	trees[1] = server.trees[STACK_BOTTOM];
+	trees[2] = server.trees[STACK_TILED];
+	trees[3] = server.trees[STACK_FLOATING];
+	trees[4] = server.trees[STACK_TOP];
+	trees[5] = server.trees[STACK_FULLSCREEN];
+	trees[6] = server.trees[STACK_OVERLAY];
 	trees[7] = server.shader_tree;
 	trees[8] = server.drag_tree;
 	trees[9] = server.lock_tree;

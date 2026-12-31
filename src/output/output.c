@@ -180,13 +180,10 @@ static void output_configure_scene(output_t *output) {
 	if (output->scale_filter_mode == output->applied_scale_filter)
 		return;
 
-	wlr_scene_node_for_each_buffer(&server.bg_tree->node, output_configure_scene_iterator, output);
-	wlr_scene_node_for_each_buffer(&server.bot_tree->node, output_configure_scene_iterator, output);
-	wlr_scene_node_for_each_buffer(&server.tile_tree->node, output_configure_scene_iterator, output);
-	wlr_scene_node_for_each_buffer(&server.float_tree->node, output_configure_scene_iterator, output);
-	wlr_scene_node_for_each_buffer(&server.top_tree->node, output_configure_scene_iterator, output);
-	wlr_scene_node_for_each_buffer(&server.full_tree->node, output_configure_scene_iterator, output);
-	wlr_scene_node_for_each_buffer(&server.over_tree->node, output_configure_scene_iterator, output);
+	for (scene_stack_t stack = STACK_BG; stack < STACK_COUNT; stack++)
+		wlr_scene_node_for_each_buffer(&server.trees[stack]->node, output_configure_scene_iterator,
+			output);
+
 	wlr_scene_node_for_each_buffer(&server.lock_tree->node, output_configure_scene_iterator, output);
 
 	wlr_scene_node_for_each_buffer(&output->layer_bg->node, output_configure_scene_iterator, output);
@@ -274,8 +271,10 @@ static void output_configure_scene_visible(output_t *output) {
 	if (output->scale_filter_mode == output->applied_scale_filter)
 		return;
 
-	wlr_scene_node_for_each_buffer(&server.full_tree->node, output_configure_scene_iterator, output);
-	wlr_scene_node_for_each_buffer(&server.over_tree->node, output_configure_scene_iterator, output);
+	wlr_scene_node_for_each_buffer(&server.trees[STACK_FULLSCREEN]->node,
+		output_configure_scene_iterator, output);
+	wlr_scene_node_for_each_buffer(&server.trees[STACK_OVERLAY]->node, output_configure_scene_iterator,
+		output);
 	wlr_scene_node_for_each_buffer(&server.shader_tree->node, output_configure_scene_iterator, output);
 	wlr_scene_node_for_each_buffer(&server.drag_tree->node, output_configure_scene_iterator, output);
 	wlr_scene_node_for_each_buffer(&server.lock_tree->node, output_configure_scene_iterator, output);
@@ -878,10 +877,10 @@ void output_create(struct wlr_output *wlr_output) {
 	for (int i = 0; i < 4; i++)
 		wl_list_init(&output->layers[i]);
 
-	output->layer_bg = wlr_scene_tree_create(server.bg_tree);
-	output->layer_bottom = wlr_scene_tree_create(server.bot_tree);
-	output->layer_top = wlr_scene_tree_create(server.top_tree);
-	output->layer_overlay = wlr_scene_tree_create(server.over_tree);
+	output->layer_bg = wlr_scene_tree_create(server.trees[STACK_BG]);
+	output->layer_bottom = wlr_scene_tree_create(server.trees[STACK_BOTTOM]);
+	output->layer_top = wlr_scene_tree_create(server.trees[STACK_TOP]);
+	output->layer_overlay = wlr_scene_tree_create(server.trees[STACK_OVERLAY]);
 
 	struct wlr_output_layout_output *l_output = wlr_output_layout_add_auto(server.output_layout,
 		wlr_output);

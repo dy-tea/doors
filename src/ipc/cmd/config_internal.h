@@ -34,6 +34,18 @@ typedef struct {
 // NULL when the name is not a border gradient setting
 const cfg_gradient_t *cfg_find_gradient(const char *name);
 
+size_t cfg_gradient_count(void);
+const cfg_gradient_t *cfg_gradient_at(size_t i);
+void cfg_gradient_format(const cfg_gradient_t *g, char *buf, size_t bufsz);
+
+typedef struct {
+	const char *name;
+	float *color;
+} cfg_tab_color_t;
+
+size_t cfg_tab_color_count(void);
+const cfg_tab_color_t *cfg_tab_color_at(size_t i);
+
 // handles the settings that need their own syntax, returns false when the name
 // is not one of them
 bool cfg_special_dispatch(ipc_args_t *a, const char *name);

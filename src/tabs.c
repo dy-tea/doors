@@ -176,7 +176,7 @@ void tabs_create(node_t *n) {
 
 	bar->owner = n;
 
-	bar->tree = wlr_scene_tree_create(server.tile_tree);
+	bar->tree = wlr_scene_tree_create(server.trees[STACK_TILED]);
 	if (!bar->tree) {
 		free(bar);
 		return;
@@ -218,7 +218,7 @@ static void tab_bar_set_desktop(node_t *n, const desktop_t *d) {
 
 	struct wlr_scene_tree *parent = desktop_scene_tree(d, STACK_TILED);
 	if (parent == NULL)
-		parent = server.tile_tree;
+		parent = server.trees[STACK_TILED];
 	if (n->tab_bar->tree->node.parent != parent) {
 		animation_cancel_scene_tree(n->tab_bar->tree);
 		wlr_scene_node_reparent(&n->tab_bar->tree->node, parent);

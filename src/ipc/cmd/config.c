@@ -17,6 +17,7 @@
 #include "server.h"
 #include "settings/enum.h"
 #include "settings/settings.h"
+#include "settings/store.h"
 #include "str.h"
 #include "surface.h"
 #include "tabs.h"
@@ -45,7 +46,6 @@ static void on_border_color(void) {
 }
 
 static void on_tiling_drag_indicator_color(void) {
-	refresh_border_color_cache();
 	if (server.tiling_drag.indicator)
 		wlr_scene_rect_set_color(server.tiling_drag.indicator, settings.tiling_drag_indicator_color_rgba);
 }
@@ -134,8 +134,6 @@ static void on_opacity(void) {
 }
 
 static void on_glow(void) {
-	refresh_glow_color_cache();
-
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
 		if (tl->glow) {
@@ -233,16 +231,16 @@ const setting_t settings_table[] = {
 	F("fullscreen_opacity", NULL, settings.fullscreen_opacity, 0.0, 1.0, "%.3f\n", 0, on_opacity),
 
 	/* borders */
-	S("normal_border_color", NULL, settings.normal_border_color, sizeof(settings.normal_border_color),
-		SETTING_HEX | SETTING_COMMIT, on_border_color),
-	S("active_border_color", NULL, settings.active_border_color, sizeof(settings.active_border_color),
-		SETTING_HEX | SETTING_COMMIT, on_border_color),
-	S("focused_border_color", NULL, settings.focused_border_color,
-		sizeof(settings.focused_border_color), SETTING_HEX | SETTING_COMMIT, on_border_color),
-	S("presel_feedback_color", NULL, settings.presel_feedback_color,
-		sizeof(settings.presel_feedback_color), SETTING_HEX | SETTING_COMMIT, on_border_color),
-	S("tiling_drag_indicator_color", NULL, settings.tiling_drag_indicator_color,
-		sizeof(settings.tiling_drag_indicator_color), SETTING_HEX, on_tiling_drag_indicator_color),
+	C("normal_border_color", NULL, settings.normal_border_color_rgba, SETTING_HEX | SETTING_COMMIT,
+		on_border_color),
+	C("active_border_color", NULL, settings.active_border_color_rgba, SETTING_HEX | SETTING_COMMIT,
+		on_border_color),
+	C("focused_border_color", NULL, settings.focused_border_color_rgba, SETTING_HEX | SETTING_COMMIT,
+		on_border_color),
+	C("presel_feedback_color", NULL, settings.presel_feedback_color_rgba, SETTING_HEX | SETTING_COMMIT,
+		on_border_color),
+	C("tiling_drag_indicator_color", NULL, settings.tiling_drag_indicator_color_rgba, SETTING_HEX,
+		on_tiling_drag_indicator_color),
 
 	/* text */
 	S("text_font", NULL, settings.text_font, sizeof(settings.text_font), 0, on_text),
@@ -292,8 +290,7 @@ const setting_t settings_table[] = {
 	/* glow */
 	B("glow_enabled", NULL, settings.glow_enabled, 0, on_glow),
 	B("glow_follow_border_color", NULL, settings.glow_follow_border_color, 0, on_glow),
-	S("glow_color", NULL, settings.glow_color, sizeof(settings.glow_color),
-		SETTING_HEX | SETTING_COMMIT, on_glow),
+	C("glow_color", NULL, settings.glow_color_rgba, SETTING_HEX | SETTING_COMMIT, on_glow),
 	F("glow_opacity", NULL, settings.glow_opacity, 0.0, 1.0, "%.2f\n", 0, on_glow),
 	F("glow_range", NULL, settings.glow_range, 0.0, 100.0, "%.1f\n", 0, on_glow),
 	F("glow_render_power", NULL, settings.glow_render_power, 1.0, 8.0, "%.1f\n", 0, on_glow),
@@ -331,7 +328,7 @@ const setting_t settings_table[] = {
 };
 
 // the introspection sizes its buffers from CFG_SETTINGS_COUNT
-_Static_assert(IPC_ARRAY_LEN(settings_table) == CFG_SETTINGS_COUNT,
+_Static_assert(ARRAY_LEN(settings_table) == CFG_SETTINGS_COUNT,
 	"CFG_SETTINGS_COUNT is out of date");
 
 #undef B
@@ -343,14 +340,7 @@ _Static_assert(IPC_ARRAY_LEN(settings_table) == CFG_SETTINGS_COUNT,
 #undef C
 
 static const setting_t *find_setting(const char *name) {
-	for (size_t i = 0; i < IPC_ARRAY_LEN(settings_table); i++) {
-		if (streq(name, settings_table[i].name))
-			return &settings_table[i];
-
-		if (settings_table[i].alias && streq(name, settings_table[i].alias))
-			return &settings_table[i];
-	}
-	return NULL;
+	return settings_find(settings_table, CFG_SETTINGS_COUNT, name);
 }
 
 static void cfg_get(ipc_args_t *a, const setting_t *s) {

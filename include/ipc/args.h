@@ -101,8 +101,6 @@ struct ipc_sub_t {
 };
 
 
-#define IPC_ARRAY_LEN(arr) (sizeof(arr) / sizeof((arr)[0]))
-
 #define IPC_ENUM_END {NULL, 0}
 #define IPC_SUB_END {0}
 

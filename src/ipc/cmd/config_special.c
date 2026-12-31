@@ -14,23 +14,26 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-	const char *name;
-	float *color;
-} cfg_tab_color_t;
-
 static const cfg_tab_color_t tab_colors[] = {
-	{"bar_bg", settings.color_bar_bg},
-	{"bg", settings.color_tab_bg},
-	{"bg_active", settings.color_tab_bg_active},
-	{"text", settings.color_tab_text},
-	{"text_active", settings.color_tab_text_active},
-	{"sep", settings.color_tab_sep},
+	{"tab_color_bar_bg", settings.color_bar_bg},
+	{"tab_color_bg", settings.color_tab_bg},
+	{"tab_color_bg_active", settings.color_tab_bg_active},
+	{"tab_color_text", settings.color_tab_text},
+	{"tab_color_text_active", settings.color_tab_text_active},
+	{"tab_color_sep", settings.color_tab_sep},
 };
 
+size_t cfg_tab_color_count(void) {
+	return ARRAY_LEN(tab_colors);
+}
+
+const cfg_tab_color_t *cfg_tab_color_at(size_t i) {
+	return i < ARRAY_LEN(tab_colors) ? &tab_colors[i] : NULL;
+}
+
 static const cfg_tab_color_t *cfg_find_tab_color(const char *suffix) {
-	for (size_t i = 0; i < IPC_ARRAY_LEN(tab_colors); i++) {
-		if (streq(suffix, tab_colors[i].name))
+	for (size_t i = 0; i < ARRAY_LEN(tab_colors); i++) {
+		if (streq(suffix, tab_colors[i].name + sizeof("tab_color_") - 1))
 			return &tab_colors[i];
 	}
 	return NULL;
@@ -46,7 +49,7 @@ static bool cfg_tab_color_apply(const char *suffix, const char *value, bool dry_
 
 	float parsed[4];
 	if (!parse_color_floats(value, parsed)) {
-		setting_err(err, errsz, "tab_color_%s: expected \"R G B [A]\"\n", c->name);
+		setting_err(err, errsz, "%s: expected \"R G B [A]\"\n", c->name);
 		return false;
 	}
 
@@ -81,7 +84,7 @@ static void cfg_tab_color(ipc_args_t *a, const char *suffix) {
 		return;
 	}
 
-	ipc_okf(a, "tab_color_%s %s\n", c->name, a->dry_run ? "would be set" : "set");
+	ipc_okf(a, "%s %s\n", c->name, a->dry_run ? "would be set" : "set");
 }
 
 // the gradient table backs both the border gradient settings and their entries
@@ -98,8 +101,16 @@ static const cfg_gradient_t gradients[] = {
 	{"focused_border_gradient_lerp", GRAD_FOCUSED, false, true},
 };
 
+size_t cfg_gradient_count(void) {
+	return ARRAY_LEN(gradients);
+}
+
+const cfg_gradient_t *cfg_gradient_at(size_t i) {
+	return i < ARRAY_LEN(gradients) ? &gradients[i] : NULL;
+}
+
 const cfg_gradient_t *cfg_find_gradient(const char *name) {
-	for (size_t i = 0; i < IPC_ARRAY_LEN(gradients); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(gradients); i++) {
 		if (streq(gradients[i].name, name))
 			return &gradients[i];
 	}
@@ -113,6 +124,19 @@ static border_theme_t *cfg_border_theme(const cfg_gradient_t *g) {
 		[GRAD_FOCUSED] = &settings.focused_border_theme,
 	};
 	return themes[g->theme];
+}
+
+void cfg_gradient_format(const cfg_gradient_t *g, char *buf, size_t bufsz) {
+	const border_theme_t *bt = cfg_border_theme(g);
+
+	if (g->lerp) {
+		snprintf(buf, bufsz, "%.3f", bt->gradient_lerp);
+		return;
+	}
+
+	ipc_format_gradient(buf, bufsz, g->second ? bt->gradient2 : bt->gradient,
+		g->second ? bt->gradient2_count : bt->gradient_count,
+		g->second ? bt->gradient2_angle : bt->gradient_angle);
 }
 
 static bool cfg_gradient_apply(const cfg_gradient_t *g, const char *value, bool dry_run, char *err,

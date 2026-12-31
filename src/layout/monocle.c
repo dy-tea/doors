@@ -197,7 +197,7 @@ const layout_impl_t monocle_impl = {
 	.pan_update = NULL,
 	.pan_end = NULL,
 	.settings = monocle_settings,
-	.settings_count = IPC_ARRAY_LEN(monocle_settings),
+	.settings_count = ARRAY_LEN(monocle_settings),
 	.commands = monocle_commands,
 	.single_visible = true,
 };

@@ -6,6 +6,7 @@
 #include <stdbool.h>
 
 void ipc_format_color_float(char *buf, size_t bufsz, const float rgba[4]);
+void ipc_format_color_hex(char *buf, size_t bufsz, const float rgba[4]);
 void ipc_format_gradient(char *buf, size_t bufsz, const float *colors, int count, float angle);
 
 void ipc_json_string(ipc_buf_t *b, const char *s);

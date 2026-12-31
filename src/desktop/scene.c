@@ -16,11 +16,11 @@ void desktop_scene_init(desktop_t *d) {
 	if (d == NULL)
 		return;
 
-	d->scene.bottom = desktop_scene_subtree(server.bot_tree);
-	d->scene.tile = desktop_scene_subtree(server.tile_tree);
-	d->scene.floating = desktop_scene_subtree(server.float_tree);
-	d->scene.top = desktop_scene_subtree(server.top_tree);
-	d->scene.fullscreen = desktop_scene_subtree(server.full_tree);
+	d->scene.bottom = desktop_scene_subtree(server.trees[STACK_BOTTOM]);
+	d->scene.tile = desktop_scene_subtree(server.trees[STACK_TILED]);
+	d->scene.floating = desktop_scene_subtree(server.trees[STACK_FLOATING]);
+	d->scene.top = desktop_scene_subtree(server.trees[STACK_TOP]);
+	d->scene.fullscreen = desktop_scene_subtree(server.trees[STACK_FULLSCREEN]);
 }
 
 static void desktop_scene_destroy_tree(struct wlr_scene_tree **tree) {

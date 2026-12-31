@@ -20,9 +20,11 @@
 #define ONCE() ;
 #endif
 
-#define MAX(a, b) a > b ? a : b
-#define MIN(a, b) a < b ? a : b
+#define MAX(a, b) (((a) > (b)) ? (a) : (b))
+#define MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define CLAMP(val, lo, hi) MIN(MAX(val, lo), hi)
+
+#define ARRAY_LEN(arr) (sizeof(arr) / sizeof((arr)[0]))
 
 #define COLOR_TRANSPARENT ((const float[4]){0.0f, 0.0f, 0.0f, 0.0f})
 

@@ -4,6 +4,7 @@
 #include "effects/effects.h"
 #include "ipc/helpers.h"
 #include "settings/settings.h"
+#include "settings/store.h"
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -32,31 +33,6 @@ typedef struct cfg_extra {
 static void cfg_intro_format_setting(const void *self, char *buf, size_t bufsz) {
 	setting_format(self, buf, bufsz);
 	str_rtrim(buf);
-}
-
-static void cfg_extra_gradient(const cfg_extra_t *e, char *buf, size_t bufsz) {
-	static border_theme_t *const themes[] = {
-		[GRAD_NORMAL] = &settings.normal_border_theme,
-		[GRAD_ACTIVE] = &settings.active_border_theme,
-		[GRAD_FOCUSED] = &settings.focused_border_theme,
-	};
-
-	const cfg_gradient_t *g = cfg_find_gradient(e->name);
-	if (g == NULL) {
-		snprintf(buf, bufsz, "?");
-		return;
-	}
-
-	const border_theme_t *bt = themes[g->theme];
-
-	if (g->lerp) {
-		snprintf(buf, bufsz, "%.3f", bt->gradient_lerp);
-		return;
-	}
-
-	ipc_format_gradient(buf, bufsz, g->second ? bt->gradient2 : bt->gradient,
-		g->second ? bt->gradient2_count : bt->gradient_count,
-		g->second ? bt->gradient2_angle : bt->gradient_angle);
 }
 
 static void cfg_extra_vec2(const cfg_extra_t *e, char *buf, size_t bufsz) {
@@ -94,35 +70,11 @@ static void cfg_extra_animation_duration(const cfg_extra_t *e, char *buf, size_t
 	snprintf(buf, bufsz, "%u", animation_get_duration());
 }
 
-
-#define CFG_GRADIENT_ENTRY(n) {n, "gradient", "#rrggbb... [angle]", cfg_extra_gradient, NULL}
-#define CFG_GRADIENT_LERP_ENTRY(n) {n, "float", "[0, 1]", cfg_extra_gradient, NULL}
-#define CFG_COLOR_ENTRY(n, c) {n, "rgba", "\"r g b [a]\"", NULL, c}
-
 static const cfg_extra_t cfg_extras[] = {
 	// decorations
 	{
 		"decoration", "decoration", "registered decoration", cfg_extra_decoration, NULL
 	},
-
-	// tab bar colours
-	CFG_COLOR_ENTRY("tab_color_bar_bg", settings.color_bar_bg),
-	CFG_COLOR_ENTRY("tab_color_bg", settings.color_tab_bg),
-	CFG_COLOR_ENTRY("tab_color_bg_active", settings.color_tab_bg_active),
-	CFG_COLOR_ENTRY("tab_color_text", settings.color_tab_text),
-	CFG_COLOR_ENTRY("tab_color_text_active", settings.color_tab_text_active),
-	CFG_COLOR_ENTRY("tab_color_sep", settings.color_tab_sep),
-
-	// border gradients
-	CFG_GRADIENT_ENTRY("normal_border_gradient"),
-	CFG_GRADIENT_ENTRY("active_border_gradient"),
-	CFG_GRADIENT_ENTRY("focused_border_gradient"),
-	CFG_GRADIENT_ENTRY("normal_border_gradient2"),
-	CFG_GRADIENT_ENTRY("active_border_gradient2"),
-	CFG_GRADIENT_ENTRY("focused_border_gradient2"),
-	CFG_GRADIENT_LERP_ENTRY("normal_border_gradient_lerp"),
-	CFG_GRADIENT_LERP_ENTRY("active_border_gradient_lerp"),
-	CFG_GRADIENT_LERP_ENTRY("focused_border_gradient_lerp"),
 
 	// materials and effects
 	{
@@ -155,15 +107,34 @@ static void cfg_intro_format_extra(const void *self, char *buf, size_t bufsz) {
 }
 
 size_t cfg_extra_count(void) {
-	return IPC_ARRAY_LEN(cfg_extras);
+	return ARRAY_LEN(cfg_extras) + cfg_tab_color_count() + cfg_gradient_count();
 }
 
 const char *cfg_extra_name(size_t i) {
-	return i < IPC_ARRAY_LEN(cfg_extras) ? cfg_extras[i].name : NULL;
+	if (i < ARRAY_LEN(cfg_extras))
+		return cfg_extras[i].name;
+	i -= ARRAY_LEN(cfg_extras);
+	if (i < cfg_tab_color_count())
+		return cfg_tab_color_at(i)->name;
+	i -= cfg_tab_color_count();
+	if (i < cfg_gradient_count())
+		return cfg_gradient_at(i)->name;
+	return NULL;
+}
+
+static void cfg_intro_format_tab(const void *self, char *buf, size_t bufsz) {
+	const cfg_tab_color_t *c = self;
+	ipc_format_color_float(buf, bufsz, c->color);
+	str_rtrim(buf);
+}
+
+static void cfg_intro_format_gradient(const void *self, char *buf, size_t bufsz) {
+	cfg_gradient_format(self, buf, bufsz);
+	str_rtrim(buf);
 }
 
 bool cfg_special_format_value(const char *name, char *buf, size_t bufsz) {
-	for (size_t i = 0; i < IPC_ARRAY_LEN(cfg_extras); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(cfg_extras); i++) {
 		if (!streq(name, cfg_extras[i].name))
 			continue;
 
@@ -171,33 +142,72 @@ bool cfg_special_format_value(const char *name, char *buf, size_t bufsz) {
 		return true;
 	}
 
+	for (size_t i = 0; i < cfg_tab_color_count(); i++) {
+		const cfg_tab_color_t *c = cfg_tab_color_at(i);
+		if (!streq(name, c->name))
+			continue;
+
+		ipc_format_color_float(buf, bufsz, c->color);
+		return true;
+	}
+
+	const cfg_gradient_t *g = cfg_find_gradient(name);
+	if (g != NULL) {
+		cfg_gradient_format(g, buf, bufsz);
+		return true;
+	}
+
 	return false;
 }
 
-_Static_assert(CFG_SETTINGS_COUNT + IPC_ARRAY_LEN(cfg_extras) <= CFG_INTRO_MAX,
+_Static_assert(CFG_SETTINGS_COUNT + ARRAY_LEN(cfg_extras) + 15 <= CFG_INTRO_MAX,
 	"CFG_INTRO_MAX is too small for the config surface");
 
 static size_t cfg_intro_count(void) {
-	return CFG_SETTINGS_COUNT + IPC_ARRAY_LEN(cfg_extras);
+	return CFG_SETTINGS_COUNT + cfg_extra_count();
 }
 
 static void cfg_intro_get(size_t i, cfg_intro_t *out) {
 	if (i < CFG_SETTINGS_COUNT) {
 		const setting_t *s = &settings_table[i];
 		out->name = s->name;
-		out->type = setting_type_name(s->type);
+		out->type = (s->type == SETTING_RGBA &&
+			(s->flags & SETTING_HEX)) ? "str" : setting_type_name(s->type);
 		out->range = NULL;
 		out->format = cfg_intro_format_setting;
 		out->self = s;
 		return;
 	}
 
-	const cfg_extra_t *e = &cfg_extras[i - CFG_SETTINGS_COUNT];
-	out->name = e->name;
-	out->type = e->type;
-	out->range = e->range;
-	out->format = cfg_intro_format_extra;
-	out->self = e;
+	i -= CFG_SETTINGS_COUNT;
+	if (i < ARRAY_LEN(cfg_extras)) {
+		const cfg_extra_t *e = &cfg_extras[i];
+		out->name = e->name;
+		out->type = e->type;
+		out->range = e->range;
+		out->format = cfg_intro_format_extra;
+		out->self = e;
+		return;
+	}
+
+	i -= ARRAY_LEN(cfg_extras);
+	if (i < cfg_tab_color_count()) {
+		const cfg_tab_color_t *c = cfg_tab_color_at(i);
+		out->name = c->name;
+		out->type = "rgba";
+		out->range = "\"r g b [a]\"";
+		out->format = cfg_intro_format_tab;
+		out->self = c;
+		return;
+	}
+
+	i -= cfg_tab_color_count();
+	const cfg_gradient_t *g = cfg_gradient_at(i);
+	out->name = g->name;
+	out->type = g->lerp ? "float" : "gradient";
+	out->range = g->lerp ? "[0, 1]" : "#rrggbb... [angle]";
+	out->format = cfg_intro_format_gradient;
+	out->self = g;
 }
 
 static char cfg_defaults_arena[CFG_DEFAULTS_ARENA];
@@ -238,13 +248,8 @@ static const char *cfg_intro_default(size_t i) {
 }
 
 static const char *cfg_canonical_name(const char *name) {
-	for (size_t i = 0; i < CFG_SETTINGS_COUNT; i++) {
-		const setting_t *s = &settings_table[i];
-		if (streq(name, s->name) || (s->alias && streq(name, s->alias)))
-			return s->name;
-	}
-
-	return name;
+	const setting_t *s = settings_find(settings_table, CFG_SETTINGS_COUNT, name);
+	return s != NULL ? s->name : name;
 }
 
 bool cfg_default_value(const char *name, char *buf, size_t bufsz) {

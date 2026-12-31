@@ -117,7 +117,7 @@ static void unmanaged_handle_map(struct wl_listener *listener, void *data) {
 	xwayland_unmanaged_t *surface = wl_container_of(listener, surface, map);
 	struct wlr_xwayland_surface *xsurface = surface->xwayland_surface;
 
-	surface->surface_scene = wlr_scene_surface_create(server.over_tree, xsurface->surface);
+	surface->surface_scene = wlr_scene_surface_create(server.trees[STACK_OVERLAY], xsurface->surface);
 
 	if (surface->surface_scene) {
 		int abs_x = xsurface->x;

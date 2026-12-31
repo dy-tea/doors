@@ -10,8 +10,6 @@
 typedef struct setting_defaults_entry_t {
 	uint32_t id;
 	unsigned char *data;
-	size_t *offset;
-	size_t *size;
 	size_t count;
 	struct wl_list link;
 } setting_defaults_entry_t;

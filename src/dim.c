@@ -275,7 +275,7 @@ static void dim_update_special(output_t *output) {
 
 	struct wlr_scene_tree *tiles = desktop_scene_tree(output->desk_under, STACK_TILED);
 	if (tiles == NULL)
-		tiles = server.tile_tree;
+		tiles = server.trees[STACK_TILED];
 
 	struct wlr_scene_node *topmost = NULL;
 	struct wlr_scene_node *child;

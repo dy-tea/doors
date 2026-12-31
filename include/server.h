@@ -61,13 +61,7 @@ typedef struct server_t {
 
 	struct wlr_linux_dmabuf_v1 *linux_dmabuf;
 
-	struct wlr_scene_tree *bg_tree;
-	struct wlr_scene_tree *bot_tree;
-	struct wlr_scene_tree *tile_tree;
-	struct wlr_scene_tree *float_tree;
-	struct wlr_scene_tree *top_tree;
-	struct wlr_scene_tree *full_tree;
-	struct wlr_scene_tree *over_tree;
+	struct wlr_scene_tree *trees[STACK_COUNT];
 	struct wlr_scene_tree *shader_tree;
 	struct wlr_scene_tree *drag_tree;
 	struct wlr_scene_tree *lock_tree;

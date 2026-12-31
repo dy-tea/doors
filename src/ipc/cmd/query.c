@@ -32,7 +32,7 @@ static bool is_selector(const char *arg) {
 	if (!arg)
 		return false;
 
-	for (size_t i = 0; i < IPC_ARRAY_LEN(selectors); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(selectors); i++) {
 		if (streq(arg, selectors[i]))
 			return true;
 	}

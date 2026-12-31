@@ -52,6 +52,7 @@
 #include "spring.h"
 #include "swallow.h"
 #include "transaction.h"
+#include <assert.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
@@ -90,81 +91,65 @@
 struct server_t server = {0};
 
 struct wlr_scene_tree *scene_stack_tree(const scene_stack_t tree) {
-	switch (tree) {
-	case STACK_BG:
-		return server.bg_tree;
-	case STACK_BOTTOM:
-		return server.bot_tree;
-	case STACK_TILED:
-		return server.tile_tree;
-	case STACK_FLOATING:
-		return server.float_tree;
-	case STACK_TOP:
-		return server.top_tree;
-	case STACK_FULLSCREEN:
-		return server.full_tree;
-	case STACK_OVERLAY:
-		return server.over_tree;
-	case STACK_COUNT:
-		break;
+	assert(tree > 0 && tree < STACK_COUNT);
+	return server.trees[tree];
+}
+
+static void *require(void *ptr, const char *name) {
+	if (ptr == NULL) {
+		wlr_log(WLR_ERROR, "Failed to create %s", name);
+		exit(EXIT_FAILURE);
 	}
-	return NULL;
+	return ptr;
 }
 
 void server_init(void) {
 	server = (struct server_t){0};
 
-	server.wl_display = wl_display_create();
+	server.wl_display = require(wl_display_create(), "display");
 
 	backend_init();
 
-	server.renderer = wlr_renderer_autocreate(server.backend);
-	if (server.renderer == NULL) {
-		wlr_log(WLR_ERROR, "Failed to create renderer");
+	server.renderer = require(wlr_renderer_autocreate(server.backend), "renderer");
+
+	if (!wlr_renderer_init_wl_display(server.renderer, server.wl_display)) {
+		wlr_log(WLR_ERROR, "Failed to init wl display");
 		exit(EXIT_FAILURE);
 	}
 
-	wlr_renderer_init_wl_display(server.renderer, server.wl_display);
-
-	server.allocator = wlr_allocator_autocreate(server.backend, server.renderer);
-	if (server.allocator == NULL) {
-		wlr_log(WLR_ERROR, "Failed to create allocator");
-		exit(EXIT_FAILURE);
-	}
+	server.allocator = require(wlr_allocator_autocreate(server.backend, server.renderer), "allocator");
 
 	effects_init();
 
 	server.bg_effect_manager = wlr_ext_background_effect_manager_v1_create(server.wl_display, 1,
 		EXT_BACKGROUND_EFFECT_MANAGER_V1_CAPABILITY_BLUR);
 
-	server.compositor = wlr_compositor_create(server.wl_display, 6, server.renderer);
-	if (!server.compositor) {
-		wlr_log(WLR_ERROR, "Failed to create compositor");
-		exit(EXIT_FAILURE);
-	}
-	wlr_subcompositor_create(server.wl_display);
+	server.compositor = require(wlr_compositor_create(server.wl_display, 6, server.renderer),
+		"compositor");
+	require(wlr_subcompositor_create(server.wl_display), "subcompositor");
 
 	// dmabuf support
 	if (wlr_renderer_get_texture_formats(server.renderer, WLR_BUFFER_CAP_DMABUF)) {
-		wlr_drm_create(server.wl_display, server.renderer);
-		server.linux_dmabuf = wlr_linux_dmabuf_v1_create_with_renderer(server.wl_display, 4,
-			server.renderer);
+		require(wlr_drm_create(server.wl_display, server.renderer), "drm");
+		server.linux_dmabuf = require(wlr_linux_dmabuf_v1_create_with_renderer(server.wl_display, 4,
+			server.renderer), "linux dmabuf");
 	}
 
 	// drm syncobj
 	if (wlr_renderer_get_drm_fd(server.renderer) >= 0 && server.renderer->features.timeline &&
 			server.backend->features.timeline) {
-		wlr_linux_drm_syncobj_manager_v1_create(server.wl_display, 1,
-			wlr_renderer_get_drm_fd(server.renderer));
+		require(wlr_linux_drm_syncobj_manager_v1_create(server.wl_display, 1,
+			wlr_renderer_get_drm_fd(server.renderer)), "drm syncobj");
 	}
 
 	// data device
-	wlr_data_device_manager_create(server.wl_display);
+	require(wlr_data_device_manager_create(server.wl_display), "data device manager");
 
 	// primary selection
 	const char *disable_primary_selection = getenv("DOORS_DISABLE_PRIMARY_SELECTION");
 	if (disable_primary_selection == NULL)
-		wlr_primary_selection_v1_device_manager_create(server.wl_display);
+		require(wlr_primary_selection_v1_device_manager_create(server.wl_display),
+			"primary selection manager");
 
 	// input devices
 	wl_list_init(&server.seats);
@@ -188,23 +173,14 @@ void server_init(void) {
 	plugin_init();
 
 	// scene
-	server.scene = wlr_scene_create();
-	if (!server.scene) {
-		wlr_log(WLR_ERROR, "Failed to create scene");
-		exit(EXIT_FAILURE);
-	}
+	server.scene = require(wlr_scene_create(), "scene");
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene, server.output_layout);
 	if (server.linux_dmabuf)
 		wlr_scene_set_linux_dmabuf_v1(server.scene, server.linux_dmabuf);
 
 	// scene trees for layering
-	server.bg_tree = wlr_scene_tree_create(&server.scene->tree);
-	server.bot_tree = wlr_scene_tree_create(&server.scene->tree);
-	server.tile_tree = wlr_scene_tree_create(&server.scene->tree);
-	server.float_tree = wlr_scene_tree_create(&server.scene->tree);
-	server.top_tree = wlr_scene_tree_create(&server.scene->tree);
-	server.full_tree = wlr_scene_tree_create(&server.scene->tree);
-	server.over_tree = wlr_scene_tree_create(&server.scene->tree);
+	for (scene_stack_t stack = STACK_BG; stack < STACK_COUNT; ++stack)
+		server.trees[stack] = wlr_scene_tree_create(&server.scene->tree);
 	server.shader_tree = wlr_scene_tree_create(&server.scene->tree);
 	server.drag_tree = wlr_scene_tree_create(&server.scene->tree);
 	server.lock_tree = wlr_scene_tree_create(&server.scene->tree);
@@ -228,31 +204,13 @@ void server_init(void) {
 	session_lock_init();
 	xwayland_init();
 
-	server.relative_pointer_manager = wlr_relative_pointer_manager_v1_create(server.wl_display);
-	if (!server.relative_pointer_manager) {
-		wlr_log(WLR_ERROR, "Failed to create relative pointer manager");
-		exit(EXIT_FAILURE);
-	}
-
-	server.pointer_gestures = wlr_pointer_gestures_v1_create(server.wl_display);
-	if (!server.pointer_gestures) {
-		wlr_log(WLR_ERROR, "Failed to create pointer gestures");
-		exit(EXIT_FAILURE);
-	}
-
-	// idle notifier
-	server.idle_notifier = wlr_idle_notifier_v1_create(server.wl_display);
-	if (!server.idle_notifier) {
-		wlr_log(WLR_ERROR, "Failed to create idle notifier");
-		exit(EXIT_FAILURE);
-	}
-
-	// content type manager
-	server.content_type_manager = wlr_content_type_manager_v1_create(server.wl_display, 1);
-	if (!server.content_type_manager) {
-		wlr_log(WLR_ERROR, "Failed to create content type manager");
-		exit(EXIT_FAILURE);
-	}
+	server.relative_pointer_manager = require(wlr_relative_pointer_manager_v1_create(server.wl_display),
+		"relative pointer");
+	server.pointer_gestures = require(wlr_pointer_gestures_v1_create(server.wl_display),
+		"pointer gestures");
+	server.idle_notifier = require(wlr_idle_notifier_v1_create(server.wl_display), "idle notifier");
+	server.content_type_manager = require(wlr_content_type_manager_v1_create(server.wl_display, 1),
+		"content type manager");
 
 	// drm lease
 #if WLR_HAS_DRM_BACKEND
@@ -270,7 +228,7 @@ void server_init(void) {
 			&transfer_functions_len);
 		enum wp_color_manager_v1_primaries *primaries =
 			wlr_color_manager_v1_primaries_list_from_renderer(server.renderer, &primaries_len);
-		struct wlr_color_manager_v1 *cm = wlr_color_manager_v1_create(server.wl_display, 2,
+		struct wlr_color_manager_v1 *cm = require(wlr_color_manager_v1_create(server.wl_display, 2,
 				&(struct wlr_color_manager_v1_options){
 			.features = {
 				.parametric = true,
@@ -282,7 +240,7 @@ void server_init(void) {
 			.transfer_functions_len = transfer_functions_len,
 			.primaries = primaries,
 			.primaries_len = primaries_len,
-		});
+		}), "color manager");
 		free(transfer_functions);
 		free(primaries);
 		wlr_scene_set_color_manager_v1(server.scene, cm);
@@ -302,68 +260,36 @@ void server_init(void) {
 		color_representation_coeffs_and_range,
 		sizeof(color_representation_coeffs_and_range) / sizeof(color_representation_coeffs_and_range[0]),
 	};
-	wlr_color_representation_manager_v1_create(server.wl_display, 1, &color_representation_options);
+	require(wlr_color_representation_manager_v1_create(server.wl_display, 1,
+		&color_representation_options), "color representation manager");
 
-	server.foreign_toplevel_list = wlr_ext_foreign_toplevel_list_v1_create(server.wl_display, 1);
-	if (!server.foreign_toplevel_list) {
-		wlr_log(WLR_ERROR, "Failed to create foreign toplevel list");
-		exit(EXIT_FAILURE);
-	}
-
-	server.foreign_toplevel_manager = wlr_foreign_toplevel_manager_v1_create(server.wl_display);
-	if (!server.foreign_toplevel_manager) {
-		wlr_log(WLR_ERROR, "Failed to create foreign toplevel manager");
-		exit(EXIT_FAILURE);
-	}
-
-	server.export_dmabuf_manager = wlr_export_dmabuf_manager_v1_create(server.wl_display);
-	if (!server.export_dmabuf_manager) {
-		wlr_log(WLR_ERROR, "Failed to create export dmabuf manager");
-		exit(EXIT_FAILURE);
-	}
-
-	server.data_control_manager = wlr_data_control_manager_v1_create(server.wl_display);
-	if (!server.data_control_manager) {
-		wlr_log(WLR_ERROR, "Failed to create data control manager");
-		exit(EXIT_FAILURE);
-	}
-
-	server.ext_data_control_manager = wlr_ext_data_control_manager_v1_create(server.wl_display, 1);
-	if (!server.ext_data_control_manager) {
-		wlr_log(WLR_ERROR, "Failed to create ext data control manager");
-		exit(EXIT_FAILURE);
-	}
-
-	server.gamma_control_manager = wlr_gamma_control_manager_v1_create(server.wl_display);
-	if (!server.gamma_control_manager) {
-		wlr_log(WLR_ERROR, "Failed to create gamma control manager");
-		exit(EXIT_FAILURE);
-	}
+	server.foreign_toplevel_list = require(wlr_ext_foreign_toplevel_list_v1_create(server.wl_display,
+		1), "foreign toplevel list");
+	server.foreign_toplevel_manager = require(wlr_foreign_toplevel_manager_v1_create(server.wl_display),
+		"foreign toplevel manager");
+	server.export_dmabuf_manager = require(wlr_export_dmabuf_manager_v1_create(server.wl_display),
+		"export dmabuf manager");
+	server.data_control_manager = require(wlr_data_control_manager_v1_create(server.wl_display),
+		"data control manager");
+	server.ext_data_control_manager = require(wlr_ext_data_control_manager_v1_create(server.wl_display,
+		1), "ext data control manager");
+	server.gamma_control_manager = require(wlr_gamma_control_manager_v1_create(server.wl_display),
+		"gamma control manager");
 	wlr_scene_set_gamma_control_manager_v1(server.scene, server.gamma_control_manager);
 
-	server.tablet_v2 = wlr_tablet_v2_create(server.wl_display);
-	if (!server.tablet_v2) {
-		wlr_log(WLR_ERROR, "Failed to create tablet v2");
-		exit(EXIT_FAILURE);
-	}
+	server.tablet_v2 = require(wlr_tablet_v2_create(server.wl_display), "tablet v2");
+	server.input_method_manager = require(wlr_input_method_manager_v2_create(server.wl_display),
+		"input method manager");
+	server.text_input_manager = require(wlr_text_input_manager_v3_create(server.wl_display),
+		"text input manager");
 
-	server.input_method_manager = wlr_input_method_manager_v2_create(server.wl_display);
-	if (!server.input_method_manager) {
-		wlr_log(WLR_ERROR, "Failed to create input method manager");
-		exit(EXIT_FAILURE);
-	}
-	server.text_input_manager = wlr_text_input_manager_v3_create(server.wl_display);
-	if (!server.text_input_manager) {
-		wlr_log(WLR_ERROR, "Failed to create text input manager");
-		exit(EXIT_FAILURE);
-	}
-
-	wlr_single_pixel_buffer_manager_v1_create(server.wl_display);
-	wlr_viewporter_create(server.wl_display);
-	wlr_fractional_scale_manager_v1_create(server.wl_display, 1);
-	wlr_presentation_create(server.wl_display, server.backend, 2);
-	wlr_alpha_modifier_v1_create(server.wl_display);
-	wlr_fixes_create(server.wl_display, 1);
+	require(wlr_single_pixel_buffer_manager_v1_create(server.wl_display),
+		"single pixel buffer manager");
+	require(wlr_viewporter_create(server.wl_display), "viewporter");
+	require(wlr_fractional_scale_manager_v1_create(server.wl_display, 1), "fractional scale manager");
+	require(wlr_presentation_create(server.wl_display, server.backend, 2), "presentation");
+	require(wlr_alpha_modifier_v1_create(server.wl_display), "alpha modifier");
+	require(wlr_fixes_create(server.wl_display, 1), "fixes");
 
 	struct wlr_xdg_foreign_registry *xdg_foreign_registry =
 		wlr_xdg_foreign_registry_create(server.wl_display);
@@ -411,11 +337,15 @@ static int ipc_socket_handler(int fd, uint32_t mask, void *data) {
 
 int server_run(void) {
 	const char *socket = wl_display_add_socket_auto(server.wl_display);
-	if (!socket)
+	if (!socket) {
+		wlr_log(WLR_ERROR, "Failed to create wayland socket");
 		return 1;
+	}
 
-	if (!wlr_backend_start(server.backend))
+	if (!wlr_backend_start(server.backend)) {
+		wlr_log(WLR_ERROR, "Failed to start backend");
 		return 1;
+	}
 
 	setenv("WAYLAND_DISPLAY", socket, true);
 	setenv("XDG_CURRENT_DESKTOP", "doors", true);

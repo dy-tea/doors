@@ -39,6 +39,12 @@ pkgs.runCommand "doors-config-parity" {
   sed -n '/cfg_extras\[\] = {/,/^};/p' ${src}/src/ipc/cmd/config_list.c \
     | grep -oE '"[a-z0-9]+(_[a-z0-9]+)+"' | tr -d '"' > "$work/extras.txt"
 
+  # tab bar colours and border gradients live in shared tables in config_special.c
+  sed -n '/tab_colors\[\] = {/,/^};/p' ${src}/src/ipc/cmd/config_special.c \
+    | grep -oE '\{"[a-z0-9_]+' | sed -E 's/^\{"//' | sed 's/^/tab_color_/' >> "$work/extras.txt"
+  sed -n '/gradients\[\] = {/,/^};/p' ${src}/src/ipc/cmd/config_special.c \
+    | grep -oE '\{"[a-z0-9_]+' | sed -E 's/^\{"//' >> "$work/extras.txt"
+
   # special_settings names, including the ones not introspectable
   # (`animation`, `screen_shader_file`) and the aliases we filter below
   sed -n '/special_settings\[\] = {/,/^};/p' ${src}/src/ipc/cmd/config_special.c \

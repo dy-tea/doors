@@ -1,6 +1,7 @@
 #include "ipc/args.h"
 #include "ipc/ipc.h"
 #include "ipc/registry.h"
+#include "macros.h"
 #include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
@@ -107,7 +108,7 @@ static const struct {
 };
 
 bool subscribe_mask_for(const char *word, subscriber_mask_t *mask) {
-	for (size_t i = 0; i < IPC_ARRAY_LEN(event_words); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(event_words); i++) {
 		for (const char *name = event_words[i].names; *name; name += strlen(name) + 1) {
 			if (streq(word, name)) {
 				*mask |= event_words[i].mask;

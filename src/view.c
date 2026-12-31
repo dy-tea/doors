@@ -1299,7 +1299,7 @@ bool view_init(view_t *view, view_type_t type) {
 	wl_list_init(&view->link);
 
 	// create parent scene tree container
-	view->scene_tree = wlr_scene_tree_create(server.tile_tree);
+	view->scene_tree = wlr_scene_tree_create(server.trees[STACK_TILED]);
 	if (!view->scene_tree) {
 		wlr_log(WLR_ERROR, "Failed to create scene tree for view %p", (void *)view);
 		return false;

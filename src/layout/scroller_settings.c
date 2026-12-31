@@ -346,7 +346,7 @@ static void scr_action(ipc_args_t *a, const int kind, const bool swap) {
 		return;
 
 	const scr_action_t *match = NULL;
-	for (size_t i = 0; i < IPC_ARRAY_LEN(scr_actions); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(scr_actions); i++) {
 		if (!streq(scr_actions[i].name, what))
 			continue;
 		if (kind >= 0 && (int)scr_actions[i].kind != kind)
@@ -573,12 +573,12 @@ void scroller_reset_settings(void) {
 	scr_presets_release(&scroller_config.preset_column_widths,
 		&scroller_config.preset_column_widths_count);
 	scroller_config.preset_column_widths = (scroller_size_t *)preset_widths_default;
-	scroller_config.preset_column_widths_count = (int)IPC_ARRAY_LEN(preset_widths_default);
+	scroller_config.preset_column_widths_count = (int)ARRAY_LEN(preset_widths_default);
 
 	scr_presets_release(&scroller_config.preset_window_heights,
 		&scroller_config.preset_window_heights_count);
 	scroller_config.preset_window_heights = (scroller_size_t *)preset_heights_default;
-	scroller_config.preset_window_heights_count = (int)IPC_ARRAY_LEN(preset_heights_default);
+	scroller_config.preset_window_heights_count = (int)ARRAY_LEN(preset_heights_default);
 
 	transaction_commit_dirty();
 }
@@ -687,5 +687,5 @@ const command_t scroller_commands[] = {
 	{NULL, NULL, NULL},
 };
 
-_Static_assert(IPC_ARRAY_LEN(scroller_settings) == SCROLLER_SETTINGS_COUNT,
+_Static_assert(ARRAY_LEN(scroller_settings) == SCROLLER_SETTINGS_COUNT,
 	"invalid SCROLLER_SETTINGS_COUNT");

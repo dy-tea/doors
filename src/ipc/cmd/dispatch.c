@@ -34,7 +34,7 @@ static const char *const dry_run_commands[] = {
 };
 
 static bool dry_run_supported(const char *name) {
-	for (size_t i = 0; i < IPC_ARRAY_LEN(dry_run_commands); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(dry_run_commands); i++) {
 		if (streq(name, dry_run_commands[i]))
 			return true;
 	}
@@ -104,7 +104,7 @@ static void ipc_cmd_commands(ipc_args_t *a) {
 		return;
 	}
 
-	for (size_t i = 0; i < IPC_ARRAY_LEN(commands); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(commands); i++) {
 		const ipc_cmd_t *c = &commands[i];
 		fprintf(f, "%-18s %s", c->name, c->summary);
 		if (c->usage)
@@ -139,7 +139,7 @@ static bool ipc_dispatch(ipc_args_t *a, bool *owns_client_fd) {
 		return true;
 	}
 
-	for (size_t i = 0; i < IPC_ARRAY_LEN(commands); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(commands); i++) {
 		if (!streq(commands[i].name, a->cmd))
 			continue;
 		commands[i].run(a);

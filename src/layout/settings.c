@@ -103,7 +103,7 @@ bool layout_legacy_lookup(const char *name, const char **layout_out, const char 
 	if (name == NULL)
 		return false;
 
-	for (size_t i = 0; i < IPC_ARRAY_LEN(legacy_settings); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(legacy_settings); i++) {
 		if (!streq(name, legacy_settings[i].name))
 			continue;
 

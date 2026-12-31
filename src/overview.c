@@ -647,8 +647,8 @@ void overview_init(void) {
 	overview.tree = wlr_scene_tree_create(&server.scene->tree);
 	if (overview.tree == NULL)
 		return;
-	if (server.top_tree != NULL)
-		wlr_scene_node_place_below(&overview.tree->node, &server.top_tree->node);
+	if (server.trees[STACK_TOP] != NULL)
+		wlr_scene_node_place_below(&overview.tree->node, &server.trees[STACK_TOP]->node);
 
 	const float backdrop_color[4] = {
 		settings.overview_backdrop_color[0],

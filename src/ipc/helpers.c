@@ -15,6 +15,15 @@ void ipc_format_color_float(char *buf, size_t bufsz, const float rgba[4]) {
 	snprintf(buf, bufsz, "%.3f %.3f %.3f %.3f\n", rgba[0], rgba[1], rgba[2], rgba[3]);
 }
 
+void ipc_format_color_hex(char *buf, size_t bufsz, const float rgba[4]) {
+	int c[4];
+	for (int i = 0; i < 4; i++) {
+		float v = CLAMP(rgba[i], 0.0f, 1.0f);
+		c[i] = (int)(v * 255.0f + 0.5f);
+	}
+	snprintf(buf, bufsz, "%02x%02x%02x%02x", c[0], c[1], c[2], c[3]);
+}
+
 // serialise a gradient back to a string for IPC get queries.
 void ipc_format_gradient(char *buf, size_t bufsz, const float *colors, int count, float angle) {
 	ipc_buf_t b;

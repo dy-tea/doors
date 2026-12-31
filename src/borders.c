@@ -225,7 +225,6 @@ void update_border_colors(client_t *client) {
 }
 
 void refresh_border_colors(void) {
-	refresh_border_color_cache();
 	output_t *m;
 	wl_list_for_each(m, &mon_list, link) {
 		desktop_t *d;

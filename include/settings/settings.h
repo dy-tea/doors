@@ -156,12 +156,6 @@ typedef struct {
 	decoration_mode_t decoration_mode;
 
 	// border colours
-	char normal_border_color[16];
-	char active_border_color[16];
-	char focused_border_color[16];
-	char presel_feedback_color[16];
-	char tiling_drag_indicator_color[16];
-
 	float normal_border_color_rgba[4];
 	float active_border_color_rgba[4];
 	float focused_border_color_rgba[4];
@@ -181,7 +175,6 @@ typedef struct {
 	// glow
 	bool glow_enabled;
 	bool glow_follow_border_color;
-	char glow_color[16];
 	float glow_color_rgba[4];
 	float glow_opacity;
 	float glow_range;
@@ -304,9 +297,6 @@ typedef struct {
 } settings_t;
 
 extern settings_t settings;
-
-void refresh_border_color_cache(void);
-void refresh_glow_color_cache(void);
 
 bool config_apply_value(const char *name, const char *value, char *err, size_t errsz);
 

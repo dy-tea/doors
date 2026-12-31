@@ -251,7 +251,7 @@ static void handle_input_method_new_popup_surface(struct wl_listener *listener, 
 	popup->commit.notify = handle_popup_surface_commit;
 	wl_signal_add(&popup->popup_surface->surface->events.commit, &popup->commit);
 
-	popup->tree = wlr_scene_tree_create(server.over_tree);
+	popup->tree = wlr_scene_tree_create(server.trees[STACK_OVERLAY]);
 	popup->scene_surface = wlr_scene_subsurface_tree_create(popup->tree,
 		popup->popup_surface->surface);
 	popup->scene_surface->node.data = popup;
@@ -399,7 +399,7 @@ ime_relay_t *input_method_relay_create(struct wlr_seat *wlr_seat) {
 	relay->wlr_seat = wlr_seat;
 	wl_list_init(&relay->text_inputs);
 	wl_list_init(&relay->popups);
-	relay->popup_tree = wlr_scene_tree_create(server.over_tree);
+	relay->popup_tree = wlr_scene_tree_create(server.trees[STACK_OVERLAY]);
 
 	relay->new_text_input.notify = handle_new_text_input;
 	wl_signal_add(&server.text_input_manager->events.new_text_input, &relay->new_text_input);

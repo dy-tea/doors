@@ -258,7 +258,7 @@ static const layout_impl_t strip_impl = {
 	.pan_update = NULL,
 	.pan_end = NULL,
 	.settings = strip_settings,
-	.settings_count = IPC_ARRAY_LEN(strip_settings),
+	.settings_count = ARRAY_LEN(strip_settings),
 	.commands = strip_commands,
 	.single_visible = false,
 };

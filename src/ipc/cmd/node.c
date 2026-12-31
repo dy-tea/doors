@@ -159,7 +159,7 @@ static void node_state(ipc_args_t *a) {
 	if (!ipc_need(a, "state", &name))
 		return;
 
-	for (size_t i = 0; i < IPC_ARRAY_LEN(states); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(states); i++) {
 		if (!streq(name, states[i].name))
 			continue;
 
@@ -176,7 +176,7 @@ static void node_state(ipc_args_t *a) {
 	ipc_buf_t b;
 	char list[128];
 	ipc_buf_init(&b, list, sizeof(list));
-	IPC_FORMAT_NAMES(&b, states, IPC_ARRAY_LEN(states));
+	IPC_FORMAT_NAMES(&b, states, ARRAY_LEN(states));
 	ipc_fail(a, "Unknown state, expected one of: %s\n", list);
 }
 
@@ -598,7 +598,7 @@ static void node_resize(ipc_args_t *a) {
 		return;
 
 	const resize_handle_t *h = NULL;
-	for (size_t i = 0; i < IPC_ARRAY_LEN(resize_handles); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(resize_handles); i++) {
 		if (streq(handle, resize_handles[i].name)) {
 			h = &resize_handles[i];
 			break;

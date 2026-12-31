@@ -1,4 +1,3 @@
-#include "ipc/args.h"
 #include "layout/layout.h"
 #include "layout/scroller.h"
 #include "layout/scroller_internal.h"
@@ -2263,7 +2262,7 @@ const layout_impl_t scroller_impl = {
 	.pan_update = scroller_pan_update,
 	.pan_end = scroller_pan_end,
 	.settings = scroller_settings,
-	.settings_count = IPC_ARRAY_LEN(scroller_settings),
+	.settings_count = ARRAY_LEN(scroller_settings),
 	.commands = scroller_commands,
 	.reset = scroller_reset_settings,
 	.single_visible = false,

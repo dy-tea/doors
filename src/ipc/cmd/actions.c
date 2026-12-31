@@ -85,7 +85,7 @@ static void act_toggle(ipc_args_t *a) {
 	if (!ipc_need(a, "property", &name))
 		return;
 
-	for (size_t i = 0; i < IPC_ARRAY_LEN(props); i++) {
+	for (size_t i = 0; i < ARRAY_LEN(props); i++) {
 		if (!streq(name, props[i].name))
 			continue;
 
@@ -97,7 +97,7 @@ static void act_toggle(ipc_args_t *a) {
 	ipc_buf_t b;
 	char list[256];
 	ipc_buf_init(&b, list, sizeof(list));
-	IPC_FORMAT_NAMES(&b, props, IPC_ARRAY_LEN(props));
+	IPC_FORMAT_NAMES(&b, props, ARRAY_LEN(props));
 	ipc_fail(a, "Unknown property \"%s\", expected one of: %s\n", name, list);
 }
 
@@ -189,12 +189,11 @@ void ipc_cmd_actions(ipc_args_t *a) {
 	const char *cmd = a->cmd;
 
 	if (streq(cmd, "focus")) {
-		action_direction(a, "focused", directions, IPC_ARRAY_LEN(directions) - 1, focus_dir);
+		action_direction(a, "focused", directions, ARRAY_LEN(directions) - 1, focus_dir);
 	} else if (streq(cmd, "swap")) {
-		action_direction(a, "swapped", directions, IPC_ARRAY_LEN(directions) - 1, swap_dir);
+		action_direction(a, "swapped", directions, ARRAY_LEN(directions) - 1, swap_dir);
 	} else if (streq(cmd, "resize")) {
-		action_direction(a, "resized", resize_directions, IPC_ARRAY_LEN(resize_directions) - 1,
-			resize_dir);
+		action_direction(a, "resized", resize_directions, ARRAY_LEN(resize_directions) - 1, resize_dir);
 	} else if (streq(cmd, "toggle")) {
 		act_toggle(a);
 	} else if (streq(cmd, "send")) {

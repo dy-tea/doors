@@ -588,12 +588,12 @@ static be_effect_resource_t capture_backdrop_ex(output_t *output, effects_output
 			hide_workspace_slide_out_tree(output, tl->node, tl->scene_tree, &hidden_slide_out);
 	}
 
-	if (server.top_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.top_tree->node, false);
-	if (server.full_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.full_tree->node, false);
-	if (server.over_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.over_tree->node, false);
+	if (server.trees[STACK_TOP]->node.enabled)
+		wlr_scene_node_set_enabled(&server.trees[STACK_TOP]->node, false);
+	if (server.trees[STACK_FULLSCREEN]->node.enabled)
+		wlr_scene_node_set_enabled(&server.trees[STACK_FULLSCREEN]->node, false);
+	if (server.trees[STACK_OVERLAY]->node.enabled)
+		wlr_scene_node_set_enabled(&server.trees[STACK_OVERLAY]->node, false);
 	if (server.lock_tree->node.enabled)
 		wlr_scene_node_set_enabled(&server.lock_tree->node, false);
 
@@ -604,10 +604,10 @@ static be_effect_resource_t capture_backdrop_ex(output_t *output, effects_output
 		wlr_scene_node_set_enabled(&overview_tree->node, false);
 
 	if (mica_only) {
-		if (server.tile_tree->node.enabled)
-			wlr_scene_node_set_enabled(&server.tile_tree->node, false);
-		if (server.float_tree->node.enabled)
-			wlr_scene_node_set_enabled(&server.float_tree->node, false);
+		if (server.trees[STACK_TILED]->node.enabled)
+			wlr_scene_node_set_enabled(&server.trees[STACK_TILED]->node, false);
+		if (server.trees[STACK_FLOATING]->node.enabled)
+			wlr_scene_node_set_enabled(&server.trees[STACK_FLOATING]->node, false);
 	}
 
 	view_t *tl;
@@ -682,21 +682,21 @@ static be_effect_resource_t capture_backdrop_ex(output_t *output, effects_output
 		wlr_scene_node_set_enabled(*hidden, true);
 	wl_array_release(&hidden_slide_out);
 
-	if (!server.top_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.top_tree->node, true);
-	if (!server.full_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.full_tree->node, true);
-	if (!server.over_tree->node.enabled)
-		wlr_scene_node_set_enabled(&server.over_tree->node, true);
+	if (!server.trees[STACK_TOP]->node.enabled)
+		wlr_scene_node_set_enabled(&server.trees[STACK_TOP]->node, true);
+	if (!server.trees[STACK_FULLSCREEN]->node.enabled)
+		wlr_scene_node_set_enabled(&server.trees[STACK_FULLSCREEN]->node, true);
+	if (!server.trees[STACK_OVERLAY]->node.enabled)
+		wlr_scene_node_set_enabled(&server.trees[STACK_OVERLAY]->node, true);
 	if (!server.lock_tree->node.enabled)
 		wlr_scene_node_set_enabled(&server.lock_tree->node, true);
 	if (hide_overview)
 		wlr_scene_node_set_enabled(&overview_tree->node, true);
 	if (mica_only) {
-		if (!server.tile_tree->node.enabled)
-			wlr_scene_node_set_enabled(&server.tile_tree->node, true);
-		if (!server.float_tree->node.enabled)
-			wlr_scene_node_set_enabled(&server.float_tree->node, true);
+		if (!server.trees[STACK_TILED]->node.enabled)
+			wlr_scene_node_set_enabled(&server.trees[STACK_TILED]->node, true);
+		if (!server.trees[STACK_FLOATING]->node.enabled)
+			wlr_scene_node_set_enabled(&server.trees[STACK_FLOATING]->node, true);
 	}
 
 	wlr_scene_output_set_position(ctx->capture_scene_output, -0x7fff, -0x7fff);

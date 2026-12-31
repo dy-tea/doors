@@ -1210,8 +1210,8 @@ static void run_tests(void) {
 				pump_ms(100);
 				CHECK(n_one->client->flags.shown);
 
-				struct wlr_scene_rect *overlay = wlr_scene_rect_create(server.over_tree, root_out->width,
-						root_out->height, (float[]){
+				struct wlr_scene_rect *overlay = wlr_scene_rect_create(server.trees[STACK_OVERLAY],
+						root_out->width, root_out->height, (float[]){
 					1.0f,
 					0.0f,
 					1.0f,
@@ -1247,7 +1247,7 @@ static void run_tests(void) {
 				}
 
 				// the background layer shows behind the desktop in snapshots
-				struct wlr_scene_rect *bg_rect = wlr_scene_rect_create(server.bg_tree, root_out->width,
+				struct wlr_scene_rect *bg_rect = wlr_scene_rect_create(server.trees[STACK_BG], root_out->width,
 						root_out->height, (float[]){
 					0.0f,
 					1.0f,

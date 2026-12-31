@@ -6,9 +6,18 @@
 
 static void defaults_entry_free(setting_defaults_entry_t *entry) {
 	free(entry->data);
-	free(entry->offset);
-	free(entry->size);
 	free(entry);
+}
+
+static size_t defaults_offset(const setting_t *settings, const size_t index) {
+	size_t total = 0;
+	for (size_t i = 0; i <= index; i++) {
+		const size_t align = setting_storage_align(&settings[i]);
+		total = (total + align - 1) & ~(align - 1);
+		if (i < index)
+			total += setting_storage_size(&settings[i]);
+	}
+	return total;
 }
 
 void setting_defaults_init(setting_defaults_t *store) {
@@ -51,21 +60,12 @@ void setting_defaults_capture(setting_defaults_t *store, const uint32_t id,
 		return;
 
 	entry->count = count;
-	entry->offset = calloc(entry->count, sizeof(*entry->offset));
-	entry->size = calloc(entry->count, sizeof(*entry->size));
-	if (entry->offset == NULL || entry->size == NULL) {
-		defaults_entry_free(entry);
-		return;
-	}
 
 	size_t total = 0;
 	for (size_t i = 0; i < entry->count; i++) {
 		const size_t align = setting_storage_align(&settings[i]);
 		total = (total + align - 1) & ~(align - 1);
-
-		entry->offset[i] = total;
-		entry->size[i] = setting_storage_size(&settings[i]);
-		total += entry->size[i];
+		total += setting_storage_size(&settings[i]);
 	}
 
 	entry->data = malloc(total > 0 ? total : 1);
@@ -74,8 +74,10 @@ void setting_defaults_capture(setting_defaults_t *store, const uint32_t id,
 		return;
 	}
 
-	for (size_t i = 0; i < entry->count; i++)
-		memcpy(entry->data + entry->offset[i], settings[i].ptr, entry->size[i]);
+	for (size_t i = 0; i < entry->count; i++) {
+		const size_t offset = defaults_offset(settings, i);
+		memcpy(entry->data + offset, settings[i].ptr, setting_storage_size(&settings[i]));
+	}
 
 	entry->id = id;
 	wl_list_insert(store->entries.prev, &entry->link);
@@ -100,5 +102,5 @@ const void *setting_defaults_get(setting_defaults_t *store, const uint32_t id,
 	if (entry == NULL || index >= entry->count)
 		return NULL;
 
-	return entry->data + entry->offset[index];
+	return entry->data + defaults_offset(settings, index);
 }
