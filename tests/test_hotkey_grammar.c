@@ -244,6 +244,18 @@ static void test_load_config(void) {
 		return;
 
 	load_hotkeys(path);
+
+	// duplicate bind on line 6 is collected with its file and line
+	CHECK(config_error_count() == 1);
+	const char *error = config_error_at(0);
+	CHECK(error != NULL);
+	if (error != NULL) {
+		CHECK(strstr(error, path) != NULL);
+		CHECK(strstr(error, ":6:") != NULL);
+		CHECK(strstr(error, "Keybind conflict") != NULL);
+	}
+	CHECK(config_error_at(1) == NULL);
+
 	unlink(path);
 	free(path);
 
@@ -292,6 +304,11 @@ static void test_load_config(void) {
 
 	// loading resets the active submap
 	CHECK(active_submap == NULL);
+
+	// load that cannot open file clears previous errors
+	load_hotkeys("/nonexistent/doors-test-hkrc");
+	CHECK(config_error_count() == 0);
+	CHECK(config_error_at(0) == NULL);
 }
 
 static void run_tests(void) {

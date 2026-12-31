@@ -107,6 +107,13 @@ extern submap_t *active_submap;
 
 void config_init_with_config_dir(const char *config_dir);
 void config_fini(void);
+
+void config_errors_clear(void);
+void config_error_add(const char *path, unsigned long line, const char *fmt, ...);
+size_t config_error_count(void);
+const char *config_error_at(size_t index);
+void config_error_report(void);
+
 void run_config(const char *config_path);
 void run_config_idle(void *data);
 void load_hotkeys_idle(void *data);

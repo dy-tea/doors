@@ -4,6 +4,7 @@
 #include "parse.h"
 #include "str.h"
 #include <ctype.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,23 @@ submap_t *active_submap = NULL;
 static submap_t submaps[MAX_SUBMAPS];
 static size_t num_submaps = 0;
 static submap_t *current_parsing_submap = NULL;
+static const char *parse_source_path = NULL;
+static unsigned long parse_source_line = 0;
+
+static void parse_error(const char *fmt, ...) {
+	char msg[MAXLEN * 2];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(msg, sizeof(msg), fmt, ap);
+	va_end(ap);
+
+	if (parse_source_path != NULL) {
+		config_error_add(parse_source_path, parse_source_line, "%s", msg);
+		return;
+	}
+
+	wlr_log(WLR_ERROR, "%s", msg);
+}
 
 static const str_pair_t mod_map[] = {
 	{"super", WLR_MODIFIER_LOGO},
@@ -149,13 +167,13 @@ bool parse_bind_flags(const char *str, uint32_t *out_flags) {
 		if (e)
 			flags |= (uint32_t)e->value;
 		else {
-			wlr_log(WLR_ERROR, "Unknown bind flag '%s'", tokens[i]);
+			parse_error("Unknown bind flag '%s'", tokens[i]);
 			ok = false;
 		}
 	}
 
 	if (ok && (flags & BINDF_LONG_PRESS) && (flags & (BINDF_RELEASE | BINDF_REPEAT))) {
-		wlr_log(WLR_ERROR, "long_press cannot be combined with release or repeat");
+		parse_error("long_press cannot be combined with release or repeat");
 		ok = false;
 	}
 
@@ -278,7 +296,7 @@ const char *parse_hotkey_spec(const char *spec, uint32_t *modifiers, xkb_keysym_
 		if (flags)
 			*flags |= BINDF_CATCH_ALL;
 		if (mods != 0)
-			wlr_log(WLR_ERROR, "Mods on a catchall bind are ignored");
+			parse_error("Mods on a catchall bind are ignored");
 		mods = 0;
 		sym = XKB_KEY_NoSymbol;
 		kc = 0;
@@ -339,8 +357,7 @@ static void expand_braces_recursive(const char *input, char *prefix, size_t pref
 			snprintf(result->strings[result->count], MAXLEN, "%s%s", prefix, input);
 			result->count++;
 		} else {
-			wlr_log(WLR_ERROR, "Brace expansion exceeds %d results, dropping: %s%s", MAX_EXPANSIONS, prefix,
-				input);
+			parse_error("Brace expansion exceeds %d results, dropping: %s%s", MAX_EXPANSIONS, prefix, input);
 		}
 		return;
 	}
@@ -348,8 +365,7 @@ static void expand_braces_recursive(const char *input, char *prefix, size_t pref
 	// copy prefix
 	size_t pre_brace_len = brace_start - input;
 	if (prefix_len + pre_brace_len >= MAXLEN) {
-		wlr_log(WLR_ERROR, "Brace expansion prefix exceeds %d bytes, truncating: %s%s", MAXLEN, prefix,
-			input);
+		parse_error("Brace expansion prefix exceeds %d bytes, truncating: %s%s", MAXLEN, prefix, input);
 		pre_brace_len = MAXLEN - prefix_len - 1;
 	}
 	char new_prefix[MAXLEN];
@@ -380,7 +396,7 @@ static void expand_braces_recursive(const char *input, char *prefix, size_t pref
 	// get content
 	size_t content_len = (brace_end - 1) - (brace_start + 1);
 	if (content_len >= MAXLEN) {
-		wlr_log(WLR_ERROR, "Brace expansion group exceeds %d bytes, truncating", MAXLEN);
+		parse_error("Brace expansion group exceeds %d bytes, truncating", MAXLEN);
 		content_len = MAXLEN - 1;
 	}
 	char content[MAXLEN];
@@ -478,23 +494,23 @@ static char *expand_sequence(const char *input, char *output, size_t out_size) {
 
 static bool bind_flags_valid(const keybind_t *kb) {
 	if ((kb->flags & BINDF_REPEAT) && (kb->flags & BINDF_RELEASE)) {
-		wlr_log(WLR_ERROR, "A bind cannot be both repeat and release");
+		parse_error("A bind cannot be both repeat and release");
 		return false;
 	}
 
 	// a wheel step has no release event, so these flags could never fire
 	if (bind_keycode_is_axis(kb->keycode) && (kb->flags & (BINDF_RELEASE | BINDF_LONG_PRESS))) {
-		wlr_log(WLR_ERROR, "Wheel binds cannot be release or long_press");
+		parse_error("Wheel binds cannot be release or long_press");
 		return false;
 	}
 
 	if (bind_keycode_is_mouse(kb->keycode)) {
 		if (kb->flags & BINDF_REPEAT) {
-			wlr_log(WLR_ERROR, "Mouse binds cannot repeat");
+			parse_error("Mouse binds cannot repeat");
 			return false;
 		}
 		if (kb->flags & BINDF_NON_CONSUMING) {
-			wlr_log(WLR_ERROR, "Mouse binds cannot be non_consuming");
+			parse_error("Mouse binds cannot be non_consuming");
 			return false;
 		}
 	}
@@ -582,15 +598,14 @@ void add_keybind(const uint32_t modifiers, const xkb_keysym_t keysym, const uint
 
 	if (current_parsing_submap) {
 		if (current_parsing_submap->num_keybinds >= MAX_KEYBINDS) {
-			wlr_log(WLR_ERROR, "Maximum number of keybinds reached for submap %s",
-				current_parsing_submap->name);
+			parse_error("Maximum number of keybinds reached for submap %s", current_parsing_submap->name);
 			return;
 		}
 		num_ptr = &current_parsing_submap->num_keybinds;
 		kb_array = current_parsing_submap->keybinds;
 	} else {
 		if (num_keybinds >= MAX_KEYBINDS) {
-			wlr_log(WLR_ERROR, "Maximum number of keybinds reached");
+			parse_error("Maximum number of keybinds reached");
 			return;
 		}
 		num_ptr = &num_keybinds;
@@ -613,8 +628,7 @@ void add_keybind(const uint32_t modifiers, const xkb_keysym_t keysym, const uint
 
 	keybind_t *existing = keybind_conflict(modifiers, keysym, keycode, use_keycode, flags);
 	if (existing != NULL) {
-		wlr_log(WLR_ERROR,
-			"Keybind conflict: mod=%u keysym=%u keycode=%u flags=%s is already bound to '%s'; "
+		parse_error("Keybind conflict: mod=%u keysym=%u keycode=%u flags=%s is already bound to '%s'; "
 			"not adding '%s'", modifiers, keysym, keycode, flag_text, existing->cmd ? existing->cmd : "",
 				cmd ? cmd : "");
 		return;
@@ -633,7 +647,7 @@ void add_keybind(const uint32_t modifiers, const xkb_keysym_t keysym, const uint
 static void add_gesturebind(const enum gesture_type type, const uint8_t fingers,
 		const uint32_t directions, const char *input, const char *cmd) {
 	if (num_gesturebinds >= MAX_GESTUREBINDS) {
-		wlr_log(WLR_ERROR, "Maximum number of gesture binds reached");
+		parse_error("Maximum number of gesture binds reached");
 		return;
 	}
 
@@ -664,12 +678,12 @@ static void parse_gesture_hotkey_line(const char *gesture_str, const char *comma
 	gesture_t gest;
 	char *err = gesture_parse(gesture_buf, &gest);
 	if (err) {
-		wlr_log(WLR_ERROR, "Failed to parse gesture '%s': %s", gesture_buf, err);
+		parse_error("Failed to parse gesture '%s': %s", gesture_buf, err);
 		return;
 	}
 
 	if (parse_bind_kind(expanded_cmd, NULL) != BIND_KIND_COMMAND) {
-		wlr_log(WLR_ERROR, "Gesture binds cannot enter or exit a submap");
+		parse_error("Gesture binds cannot enter or exit a submap");
 		return;
 	}
 
@@ -678,7 +692,7 @@ static void parse_gesture_hotkey_line(const char *gesture_str, const char *comma
 
 static void add_hotcornerbind(const int corner_x, const int corner_y, const char *cmd) {
 	if (num_hotcornerbinds >= MAX_HOTCORNERBINDS) {
-		wlr_log(WLR_ERROR, "Maximum number of hotcorner binds reached");
+		parse_error("Maximum number of hotcorner binds reached");
 		return;
 	}
 
@@ -720,12 +734,12 @@ static void parse_hotcorner_hotkey_line(const char *hotcorner_str, const char *c
 		corner_x = 1;
 		corner_y = 1;
 	} else {
-		wlr_log(WLR_ERROR, "Unknown hotcorner '%s'", hotcorner_str);
+		parse_error("Unknown hotcorner '%s'", hotcorner_str);
 		return;
 	}
 
 	if (parse_bind_kind(command_str, NULL) != BIND_KIND_COMMAND) {
-		wlr_log(WLR_ERROR, "Hotcorner binds cannot enter or exit a submap");
+		parse_error("Hotcorner binds cannot enter or exit a submap");
 		return;
 	}
 
@@ -816,12 +830,12 @@ static void parse_hotkey_line(const char *hotkey_str, const char *command_str) {
 		const char *error = parse_hotkey_spec(single_hotkey, &modifiers, &keysym, &keycode, &use_keycode,
 			&flags);
 		if (error) {
-			wlr_log(WLR_ERROR, "Invalid hotkey '%s': %s", single_hotkey, error);
+			parse_error("Invalid hotkey '%s': %s", single_hotkey, error);
 			continue;
 		}
 
 		if (flags & BINDF_CATCH_ALL && current_parsing_submap == NULL) {
-			wlr_log(WLR_ERROR, "Catch-all binds are only allowed inside a submap");
+			parse_error("Catch-all binds are only allowed inside a submap");
 			continue;
 		}
 
@@ -841,7 +855,7 @@ static submap_t *find_or_create_submap(const char *name) {
 			return &submaps[i];
 
 	if (num_submaps >= MAX_SUBMAPS) {
-		wlr_log(WLR_ERROR, "Maximum number of submaps reached");
+		parse_error("Maximum number of submaps reached");
 		return NULL;
 	}
 
@@ -886,6 +900,7 @@ struct pending_bind {
 	char hotkey[MAXLEN * 2];
 	char command[MAXLEN * 2];
 	size_t indent;
+	unsigned long line;
 };
 
 static void flush_pending_bind(struct pending_bind *p) {
@@ -894,14 +909,17 @@ static void flush_pending_bind(struct pending_bind *p) {
 	char hotkey[MAXLEN * 2], command[MAXLEN * 2];
 	snprintf(hotkey, sizeof(hotkey), "%s", p->hotkey);
 	snprintf(command, sizeof(command), "%s", p->command);
+	parse_source_line = p->line;
 	parse_hotkey_line(hotkey, command);
 	p->hotkey[0] = '\0';
 	p->command[0] = '\0';
 	p->indent = 0;
+	p->line = 0;
 }
 
 void load_hotkeys(const char *path) {
 	wlr_log(WLR_DEBUG, "Loading hotkeys from path: %s", path);
+	config_errors_clear();
 	FILE *f = fopen(path, "r");
 	if (!f) {
 		wlr_log(WLR_INFO, "No hotkey config found at %s", path);
@@ -913,13 +931,16 @@ void load_hotkeys(const char *path) {
 	num_hotcornerbinds = 0;
 	num_gesturebinds = 0;
 	current_parsing_submap = NULL;
+	parse_source_path = path;
 
 	char line[MAXLEN * 2];
 	unsigned long offset = 0;
+	unsigned long line_no = 0;
 	struct pending_bind pending = {0};
 
 	while (fgets(line, sizeof(line), f)) {
 		wlr_log(WLR_DEBUG, "Config line: [%s]", line);
+		line_no++;
 		str_chomp(line);
 
 		size_t indent = 0;
@@ -939,6 +960,7 @@ void load_hotkeys(const char *path) {
 			if (indent == 0) {
 				flush_pending_bind(&pending);
 				pending.indent = 0;
+				parse_source_line = line_no;
 				const char *submap_name = content_start + 1;
 				current_parsing_submap = find_or_create_submap(submap_name);
 			} else {
@@ -969,6 +991,7 @@ void load_hotkeys(const char *path) {
 					cmd_part++;
 				str_copy(pending.command, sizeof(pending.command), cmd_part);
 				pending.indent = indent;
+				pending.line = line_no;
 				offset = strlen(pending.command);
 				continue;
 			}
@@ -995,6 +1018,7 @@ void load_hotkeys(const char *path) {
 			str_copy(pending.hotkey, sizeof(pending.hotkey), content_start);
 			pending.command[0] = '\0';
 			pending.indent = indent;
+			pending.line = line_no;
 			offset = 0;
 		} else if (pending.hotkey[0] != '\0') {
 			if (pending.command[0] != '\0' && offset > 0 && pending.command[offset - 1] != ' ') {
@@ -1019,8 +1043,11 @@ void load_hotkeys(const char *path) {
 	flush_pending_bind(&pending);
 
 	current_parsing_submap = NULL;
+	parse_source_path = NULL;
+	parse_source_line = 0;
 
 	fclose(f);
 	wlr_log(WLR_INFO, "Loaded %zu keybinds, %zu gesturebinds, %zu hotcornerbinds "
 		"and %zu submaps from %s", num_keybinds, num_gesturebinds, num_hotcornerbinds, num_submaps, path);
+	config_error_report();
 }

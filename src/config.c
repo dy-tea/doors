@@ -6,12 +6,14 @@
 #include "settings/settings.h"
 #include "str.h"
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
 
 #define DOORS_CONFIG_DIR "/.config/doors"
@@ -25,6 +27,62 @@ static const char *custom_config_dir = NULL;
 static char config_path[CONFIG_PATH_MAX];
 static char hotkey_init_path[CONFIG_PATH_MAX];
 static bool config_ran = false;
+
+#define CONFIG_ERROR_MAX 64
+#define CONFIG_ERROR_LEN 256
+
+static char config_errors[CONFIG_ERROR_MAX][CONFIG_ERROR_LEN];
+static size_t config_error_total = 0;
+static size_t config_error_stored = 0;
+
+void config_errors_clear(void) {
+	config_error_total = 0;
+	config_error_stored = 0;
+}
+
+void config_error_add(const char *path, const unsigned long line, const char *fmt, ...) {
+	config_error_total++;
+	if (config_error_stored >= CONFIG_ERROR_MAX)
+		return;
+
+	char msg[CONFIG_ERROR_LEN];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(msg, sizeof(msg), fmt, ap);
+	va_end(ap);
+
+	char *out = config_errors[config_error_stored];
+	if (path != NULL) {
+		str_copy(out, CONFIG_ERROR_LEN, path);
+		if (line > 0) {
+			char loc[32];
+			snprintf(loc, sizeof(loc), ":%lu", line);
+			str_append(out, CONFIG_ERROR_LEN, loc);
+		}
+		str_append(out, CONFIG_ERROR_LEN, ": ");
+	}
+	str_append(out, CONFIG_ERROR_LEN, msg);
+	config_error_stored++;
+}
+
+size_t config_error_count(void) {
+	return config_error_stored;
+}
+
+const char *config_error_at(const size_t index) {
+	return index < config_error_stored ? config_errors[index] : NULL;
+}
+
+void config_error_report(void) {
+	if (config_error_total == 0)
+		return;
+
+	wlr_log(WLR_ERROR, "%zu config error%s:", config_error_total, config_error_total == 1 ? "" : "s");
+	for (size_t i = 0; i < config_error_stored; i++)
+		wlr_log(WLR_ERROR, "  %s", config_errors[i]);
+	if (config_error_total > config_error_stored)
+		wlr_log(WLR_ERROR, "  ... and %zu more errors", config_error_total - config_error_stored);
+}
 
 const char *config_doorsrc_path(void) {
 	return config_path;

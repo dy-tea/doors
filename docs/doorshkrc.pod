@@ -249,6 +249,11 @@ Example:
     hotcorner topleft
         doorsctl desktop --layout monocle
 
+=head1 ERRORS
+
+If a binding is invalid, doors skips it and keeps loading the rest of the
+file. At the end of the load, a summary of all errors is printed.
+
 =head1 EXAMPLE
 
 A minimal I<doorshkrc>:
