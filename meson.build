@@ -119,9 +119,9 @@ commit_h = vcs_tag(
 )
 
 doors_sources = [
-		'src' / 'animation.c',
-		'src' / 'animation_resize.c',
-		'src' / 'animation_slide.c',
+		'src' / 'animation' / 'animation.c',
+		'src' / 'animation' / 'resize.c',
+		'src' / 'animation' / 'slide.c',
 		'src' / 'backend.c',
 		'src' / 'bezier.c',
 		'src' / 'borders.c',
