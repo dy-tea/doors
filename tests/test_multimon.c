@@ -2175,6 +2175,61 @@ static void run_tests(void) {
 		pump_ms(100);
 	}
 
+	// resized scroller column keeps focused toplevel on screen
+	output_t *fit_out = add_output(1280, 720);
+	CHECK(fit_out != NULL);
+	if (fit_out != NULL && fit_out->desk != NULL) {
+		settings.enable_animations = false;
+		output_set_focused(fit_out);
+		desktop_t *fd = fit_out->desk;
+		workspace_switch_to_desktop(fd->name);
+		CHECK(ipc_run_line("layout scroller default_column_width 0.5"));
+		CHECK(ipc_run_line("desktop -l scroller"));
+		pid_t fa = spawn_client("fit-a");
+		node_t *n_fa = wait_for_node("fit-a", 5000);
+		pid_t fb = spawn_client("fit-b");
+		node_t *n_fb = wait_for_node("fit-b", 5000);
+		pid_t fc = spawn_client("fit-c");
+		node_t *n_fc = wait_for_node("fit-c", 5000);
+		CHECK(n_fa != NULL && n_fb != NULL && n_fc != NULL);
+		pump_ms(150);
+		if (n_fa != NULL && n_fb != NULL && n_fc != NULL && n_fa->client != NULL && n_fb->client != NULL &&
+				n_fc->client != NULL) {
+			const struct wlr_box out_box = fit_out->rectangle;
+			const struct wlr_box area = desktop_usable_area(fit_out, fd);
+			const int gap = compute_window_gap(fd);
+
+			// focusing to the right after a full width column shows the next toplevel
+			focus_node(fit_out, fd, n_fa);
+			pump_ms(100);
+			CHECK(ipc_run_line("layout scroller toggle_full_width"));
+			pump_ms(50);
+			focus_dir(DIR_EAST);
+			pump_ms(100);
+			CHECK(fd->focus == n_fb);
+			struct wlr_box rb = node_current_rect(n_fb);
+			CHECK(rb.x >= out_box.x && rb.x + rb.width <= out_box.x + out_box.width);
+
+			// making the focused right-hand toplevel full width keeps it on screen
+			CHECK(ipc_run_line("layout scroller toggle_full_width"));
+			pump_ms(100);
+			rb = node_current_rect(n_fb);
+			CHECK(rb.x >= out_box.x && rb.x + rb.width <= out_box.x + out_box.width);
+			CHECK(rb.x - area.x >= gap - 1);
+
+			// and so does moving focus to the right from it
+			focus_dir(DIR_EAST);
+			pump_ms(100);
+			CHECK(fd->focus == n_fc);
+			struct wlr_box rc = node_current_rect(n_fc);
+			CHECK(rc.x >= out_box.x && rc.x + rc.width <= out_box.x + out_box.width);
+		}
+		stop_client(fa);
+		stop_client(fb);
+		stop_client(fc);
+		pump_ms(100);
+	}
+
 	// drop plans share preview and drop rules for tiled, empty and overview targets
 	output_t *plan_out = add_output(1280, 720);
 	CHECK(plan_out != NULL);

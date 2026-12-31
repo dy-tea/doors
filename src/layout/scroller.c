@@ -306,6 +306,14 @@ static void scroller_recenter_view(scroller_state_t *s, int prev_idx) {
 	scroller_view_release(&v);
 }
 
+// keep active column in view after width changes
+static void scroller_recenter_active_column(scroller_state_t *s) {
+	if (s == NULL || s->column_count <= 0)
+		return;
+
+	scroller_recenter_view(s, scroller_camera_column(s));
+}
+
 static bool find_tile(scroller_state_t *s, const client_t *c, int *out_col_idx, int *out_tile_idx) {
 	for (int i = 0; i < s->column_count; i++) {
 		for (int j = 0; j < s->columns[i].tile_count; j++) {
@@ -360,6 +368,7 @@ static bool scroller_drag_column(scroller_state_t *s, const int col, const doubl
 
 	s->columns[col].width.type = SCROLLER_SIZE_PROPORTION;
 	s->columns[col].width.value = prop;
+	scroller_recenter_active_column(s);
 	return true;
 }
 
@@ -620,7 +629,10 @@ bool scroller_add_tile_to_column(desktop_t *d, client_t *client, const int col_i
 	col->tile_count++;
 	if (activate) {
 		col->active_tile_idx = col->tile_count - 1;
+		const int prev = s->active_column_idx;
 		s->active_column_idx = col_idx;
+		if (prev != col_idx && s->working_area.width > 0)
+			scroller_recenter_view(s, prev);
 	}
 
 	return true;
@@ -1466,7 +1478,8 @@ void scroller_center_visible_columns(const desktop_t *d) {
 	}
 
 	const double span = right - left;
-	s->view_offset = left - (v.view_width - span) / 2.0 - v.xs[cam];
+	s->view_offset = span >= v.view_width ? scroller_view_offset_for_column(s, &v, view_pos, cam,
+		cam) : left - (v.view_width - span) / 2.0 - v.xs[cam];
 
 	scroller_view_release(&v);
 }
@@ -1618,6 +1631,7 @@ bool scroller_set_column_width(const desktop_t *d, const scroller_size_t size) {
 
 	const int col = CLAMP(s->active_column_idx, 0, s->column_count - 1);
 	s->columns[col].width = size;
+	scroller_recenter_active_column(s);
 	return true;
 }
 
@@ -1639,6 +1653,7 @@ bool scroller_resize_width(const desktop_t *d, const float delta) {
 
 	s->columns[col].width.type = SCROLLER_SIZE_PROPORTION;
 	s->columns[col].width.value = prop;
+	scroller_recenter_active_column(s);
 	return true;
 }
 
@@ -1673,6 +1688,7 @@ bool scroller_cycle_width_preset(const desktop_t *d, int step) {
 		return false;
 
 	s->columns[col].width = presets[next];
+	scroller_recenter_active_column(s);
 	return true;
 }
 
@@ -1686,6 +1702,7 @@ bool scroller_toggle_column_full_width(const desktop_t *d) {
 
 	if (c->width.type == SCROLLER_SIZE_PROPORTION && c->width.value >= 1.0) {
 		c->width = c->saved_width;
+		scroller_recenter_active_column(s);
 		return true;
 	}
 
@@ -1694,6 +1711,7 @@ bool scroller_toggle_column_full_width(const desktop_t *d) {
 
 	c->width.type = SCROLLER_SIZE_PROPORTION;
 	c->width.value = 1.0;
+	scroller_recenter_active_column(s);
 	return true;
 }
 
@@ -1744,6 +1762,7 @@ bool scroller_expand_column_to_available_width(const desktop_t *d) {
 
 	s->columns[col].width.type = SCROLLER_SIZE_PROPORTION;
 	s->columns[col].width.value = (grown + gap) / (area_w - gap);
+	scroller_recenter_active_column(s);
 	return true;
 }
 
