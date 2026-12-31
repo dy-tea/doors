@@ -41,7 +41,7 @@ pkgs.runCommand "doors-config-parity" {
 
   # tab bar colours and border gradients live in shared tables in config_special.c
   sed -n '/tab_colors\[\] = {/,/^};/p' ${src}/src/ipc/cmd/config_special.c \
-    | grep -oE '\{"[a-z0-9_]+' | sed -E 's/^\{"//' | sed 's/^/tab_color_/' >> "$work/extras.txt"
+    | grep -oE '\{"[a-z0-9_]+' | sed -E 's/^\{"//' >> "$work/extras.txt"
   sed -n '/gradients\[\] = {/,/^};/p' ${src}/src/ipc/cmd/config_special.c \
     | grep -oE '\{"[a-z0-9_]+' | sed -E 's/^\{"//' >> "$work/extras.txt"
 

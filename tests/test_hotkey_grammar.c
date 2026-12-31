@@ -211,6 +211,10 @@ static const char *config_text = "# comment line\n"
 	"alt + Return\n"
 	"\tfoot\n"
 	"\n"
+// a duplicate binding is rejected
+"alt + Return\n"
+	"\tother\n"
+	"\n"
 	"alt + shift + q -> doorsctl node --close\n"
 	"\n"
 // brace expansion on both sides

@@ -127,6 +127,13 @@ static void hotkey_add(ipc_args_t *a) {
 	char description[MAXLEN];
 	parse_bind_description(spec, description, sizeof(description));
 
+	keybind_t *existing = keybind_conflict(modifiers, keysym, keycode, use_keycode, flags);
+	if (existing != NULL) {
+		ipc_fail(a, "Keybind conflict: \"%s\" is already bound\n",
+			existing->cmd ? existing->cmd : "(no command)");
+		return;
+	}
+
 	if (a->dry_run) {
 		ipc_ok(a, "hotkey would be added\n");
 		return;

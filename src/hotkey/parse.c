@@ -549,6 +549,31 @@ void keybind_copy(keybind_t *dst, const keybind_t *src) {
 		src->submap_name, src->cmd, src->description);
 }
 
+static bool keybind_same_trigger(const keybind_t *kb, const uint32_t modifiers,
+		const xkb_keysym_t keysym, const uint32_t keycode, const bool use_keycode, const uint32_t flags) {
+	if (kb->modifiers != modifiers || kb->use_keycode != use_keycode || kb->flags != flags)
+		return false;
+	return use_keycode ? kb->keycode == keycode : kb->keysym == keysym;
+}
+
+keybind_t *keybind_conflict(const uint32_t modifiers, const xkb_keysym_t keysym,
+		const uint32_t keycode, const bool use_keycode, const uint32_t flags) {
+	keybind_t *array;
+	size_t count;
+	if (current_parsing_submap) {
+		array = current_parsing_submap->keybinds;
+		count = current_parsing_submap->num_keybinds;
+	} else {
+		array = keybinds;
+		count = num_keybinds;
+	}
+	for (size_t i = 0; i < count; i++) {
+		if (keybind_same_trigger(&array[i], modifiers, keysym, keycode, use_keycode, flags))
+			return &array[i];
+	}
+	return NULL;
+}
+
 void add_keybind(const uint32_t modifiers, const xkb_keysym_t keysym, const uint32_t keycode,
 		const bool use_keycode, const uint32_t flags, const bind_kind_t kind, const char *submap_name,
 		const char *cmd, const char *description) {
@@ -583,12 +608,22 @@ void add_keybind(const uint32_t modifiers, const xkb_keysym_t keysym, const uint
 	if (!bind_flags_valid(&preview))
 		return;
 
+	char flag_text[128];
+	bind_flags_text(flags, flag_text, sizeof(flag_text));
+
+	keybind_t *existing = keybind_conflict(modifiers, keysym, keycode, use_keycode, flags);
+	if (existing != NULL) {
+		wlr_log(WLR_ERROR,
+			"Keybind conflict: mod=%u keysym=%u keycode=%u flags=%s is already bound to '%s'; "
+			"not adding '%s'", modifiers, keysym, keycode, flag_text, existing->cmd ? existing->cmd : "",
+				cmd ? cmd : "");
+		return;
+	}
+
 	keybind_t *kb = &kb_array[(*num_ptr)++];
 	keybind_set(kb, modifiers, keysym, keycode, use_keycode, flags, kind, submap_name, cmd,
 		description);
 
-	char flag_text[128];
-	bind_flags_text(flags, flag_text, sizeof(flag_text));
 	wlr_log(WLR_DEBUG,
 		"Added keybind: mod=%u keysym=%u keycode=%u kind=%d flags=%s cmd='%s' desc='%s' "
 		"submap=%s", modifiers, keysym, keycode, kind, flag_text, kb->cmd ? kb->cmd : "",

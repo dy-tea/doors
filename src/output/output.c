@@ -156,8 +156,10 @@ static enum wlr_scale_filter_mode get_scale_filter(const output_t *output,
 	switch (output->scale_filter_mode) {
 	case SCALE_FILTER_LINEAR:
 		return WLR_SCALE_FILTER_BILINEAR;
-	case SCALE_FILTER_NEAREST:
 	case SCALE_FILTER_AUTO:
+		return output->wlr_output->scale == floorf(output->wlr_output->scale) ? WLR_SCALE_FILTER_NEAREST :
+			WLR_SCALE_FILTER_BILINEAR;
+	case SCALE_FILTER_NEAREST:
 	default:
 		return WLR_SCALE_FILTER_NEAREST;
 	}
@@ -946,7 +948,8 @@ void output_enable(output_t *output) {
 	output->width = output->rectangle.width;
 	output->height = output->rectangle.height;
 
-	output->scale_filter_mode = SCALE_FILTER_NEAREST;
+	output->scale_filter_mode = SCALE_FILTER_AUTO;
+	output->applied_scale_filter = (enum scale_filter_mode)-1;
 
 	if (!server.focused_output)
 		output_set_focused(output);
@@ -1110,6 +1113,12 @@ void output_update_scale(output_t *output, const float scale) {
 	}
 
 	effects_invalidate_mica(output->effects);
+
+	output->applied_scale_filter = (enum scale_filter_mode)-1;
+	if (output_has_fullscreen_cover(output))
+		output_configure_scene_visible(output);
+	else
+		output_configure_scene(output);
 
 	output_update_geometry(output);
 }

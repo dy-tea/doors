@@ -156,6 +156,9 @@ void add_keybind(uint32_t modifiers, xkb_keysym_t keysym, uint32_t keycode, bool
 	uint32_t flags, bind_kind_t kind, const char *submap_name, const char *cmd,
 	const char *description);
 
+keybind_t *keybind_conflict(uint32_t modifiers, xkb_keysym_t keysym, uint32_t keycode,
+	bool use_keycode, uint32_t flags);
+
 submap_t *find_submap_by_name(const char *name);
 
 keybind_t *find_release_bind(uint32_t modifiers, xkb_keysym_t keysym, uint32_t keycode,
