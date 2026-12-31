@@ -1136,15 +1136,21 @@ static void run_tests(void) {
 					// animated switch keeps pinned window fixed and restores old root
 					workspace_switch_to_desktop(rd1->name);
 					pump_ms(100);
+					// let pending layout transactions settle so they cannot move the pinned window mid-slide
+					for (int waited = 0; transaction_is_pending() && waited < 5000; waited += 10)
+						pump_ms(10);
 					const int pin_global_x = rd1->scene.floating->node.x + n_pin->client->view->scene_tree->node.x;
 					const int pin_global_y = rd1->scene.floating->node.y + n_pin->client->view->scene_tree->node.y;
 					settings.enable_animations = true;
 					animation_set_type_config("workspace_slide", NULL, 400);
 					workspace_switch_to_desktop(rd2->name);
-					emulate_real_ms(120);
+					for (int waited = 0; waited < 500 && rd1->scene.floating->node.y == 0; waited += 10)
+						emulate_real_ms(10);
+					CHECK(animation_workspace_switch_active(root_out));
 					CHECK(rd1->scene.floating->node.x + n_pin->client->view->scene_tree->node.x == pin_global_x);
 					CHECK(rd1->scene.floating->node.y + n_pin->client->view->scene_tree->node.y == pin_global_y);
-					emulate_real_ms(500);
+					for (int waited = 0; waited < 2000 && animation_workspace_switch_active(root_out); waited += 10)
+						emulate_real_ms(10);
 					CHECK(root_out->desk == rd2);
 					CHECK(n_pin->client->flags.shown);
 					CHECK(n_pin->client->view->scene_tree->node.enabled);
