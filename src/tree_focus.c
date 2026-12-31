@@ -5,6 +5,7 @@
 #include "ipc/ipc.h"
 #include "layout/layout.h"
 #include "output/output.h"
+#include "protocol/layer.h"
 #include "protocol/xwayland.h"
 #include "server.h"
 #include "settings/settings.h"
@@ -13,6 +14,7 @@
 #include "tree.h"
 #include "tree_focus.h"
 #include "types.h"
+#include "view.h"
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_scene.h>
 
@@ -156,25 +158,51 @@ node_t *focus_history_last(const focus_history_pred_t pred, void *data, const no
 	return NULL;
 }
 
-static bool focus_node_impl(output_t *m, desktop_t *d, node_t *n, const bool give_keyboard_focus) {
+static void node_set_urgent_flag(node_t *n, const bool urgent) {
+	if (n == NULL || n->client == NULL || n->client->flags.urgent == urgent)
+		return;
+
+	n->client->flags.urgent = urgent;
+	update_border_colors(n->client);
+	ipc_put_status(SUB_MASK_REPORT, NULL);
+	ipc_put_status(SUB_MASK_NODE_FLAG, "node_flag[%s,%s,%u,%c]\n",
+		n->client->app_id[0] ? n->client->app_id : "?", n->client->title[0] ? n->client->title : "?",
+		n->id, urgent ? 'U' : 'u');
+}
+
+void node_request_urgent(node_t *n) {
+	node_set_urgent_flag(n, true);
+}
+
+static bool desktop_is_visible(const desktop_t *d) {
+	if (d == NULL)
+		return false;
+
+	output_t *m;
+	wl_list_for_each(m, &mon_list, link) {
+		if (m->enabled && m->wlr_output && m->wlr_output->enabled && m->desk == d)
+			return true;
+	}
+
+	return false;
+}
+
+static bool focus_node_impl(output_t *m, desktop_t *d, node_t *n) {
 	if (m == NULL || d == NULL || n == NULL)
 		return false;
 
 	d->focus = n;
 	output_set_focused(m);
 
-	const bool is_current_desktop = (m->desk == d);
-
-	if (!is_current_desktop) {
-		if (give_keyboard_focus) {
-			ipc_put_status(SUB_MASK_REPORT, NULL);
-			ipc_put_status(SUB_MASK_NODE_FOCUS, "node_focus[%s,%s,%u]\n",
-				n->client && n->client->app_id[0] ? n->client->app_id : "?",
-				n->client && n->client->title[0] ? n->client->title : "?", n->id);
-		}
+	if (m->desk != d) {
+		ipc_put_status(SUB_MASK_REPORT, NULL);
+		ipc_put_status(SUB_MASK_NODE_FOCUS, "node_focus[%s,%s,%u]\n",
+			n->client && n->client->app_id[0] ? n->client->app_id : "?",
+			n->client && n->client->title[0] ? n->client->title : "?", n->id);
 		return true;
 	}
 
+	layer_focus_clear();
 	layout_on_focus(m, d, n);
 
 	node_t *t = tabbed_ancestor(n);
@@ -183,10 +211,11 @@ static bool focus_node_impl(output_t *m, desktop_t *d, node_t *n, const bool giv
 		tabs_set_active_leaf(t, n);
 	}
 
-	if (give_keyboard_focus && n != NULL && n->client != NULL) {
+	if (n->client != NULL) {
 		if (n->client->view)
 			view_set_activated(n->client->view, true);
 
+		node_set_urgent_flag(n, false);
 		if (settings.record_history)
 			focus_history_record(n);
 	}
@@ -208,9 +237,8 @@ static bool focus_node_impl(output_t *m, desktop_t *d, node_t *n, const bool giv
 		}
 	}
 
-	// pointer follows focus (only when giving keyboard focus)
-	if (give_keyboard_focus && settings.pointer_follows_focus && n != NULL && n->client != NULL &&
-			!server.focus_from_click) {
+	// pointer follows focus
+	if (settings.pointer_follows_focus && n->client != NULL && !server.focus_from_click) {
 		int center_x = n->rectangle.x + n->rectangle.width / 2;
 		int center_y = n->rectangle.y + n->rectangle.height / 2;
 		wlr_cursor_warp(server.cursor, NULL, center_x, center_y);
@@ -220,45 +248,47 @@ static bool focus_node_impl(output_t *m, desktop_t *d, node_t *n, const bool giv
 
 	dim_update_output(m);
 
-	if (give_keyboard_focus) {
-		ipc_put_status(SUB_MASK_REPORT, NULL);
-		ipc_put_status(SUB_MASK_MONITOR_FOCUS, "monitor_focus[%s]\n", m->name);
-		ipc_put_status(SUB_MASK_NODE_FOCUS, "node_focus[%s,%s,%u]\n",
-			n->client && n->client->app_id[0] ? n->client->app_id : "?",
-			n->client && n->client->title[0] ? n->client->title : "?", n->id);
-	}
+	ipc_put_status(SUB_MASK_REPORT, NULL);
+	ipc_put_status(SUB_MASK_MONITOR_FOCUS, "monitor_focus[%s]\n", m->name);
+	ipc_put_status(SUB_MASK_NODE_FOCUS, "node_focus[%s,%s,%u]\n",
+		n->client && n->client->app_id[0] ? n->client->app_id : "?",
+		n->client && n->client->title[0] ? n->client->title : "?", n->id);
 
 	return true;
 }
 
 bool focus_node(output_t *m, desktop_t *d, node_t *n) {
-	return focus_node_impl(m, d, n, true);
+	return focus_node_impl(m, d, n);
 }
 
 bool activate_node(output_t *m, desktop_t *d, node_t *n) {
+	if (m == NULL || d == NULL || n == NULL)
+		return false;
+
 	// stay_focused keeps the current window on top of activation requests
-	if (d != NULL && d->focus != NULL && d->focus != n && d->focus->client != NULL &&
+	if (d->focus != NULL && d->focus != n && d->focus->client != NULL &&
 			d->focus->client->flags.stay_focused) {
 		wlr_log(WLR_DEBUG, "Activation ignored, focused window has stay_focused=on");
 		return false;
 	}
 
-	if (settings.focus_on_activate == FOCUS_ON_ACTIVATE_FOCUS)
-		return focus_node_impl(m, d, n, true);
-
-	if (settings.focus_on_activate == FOCUS_ON_ACTIVATE_NONE ||
-			(settings.focus_on_activate == FOCUS_ON_ACTIVATE_URGENT)) {
-		bool result = focus_node_impl(m, d, n, false);
-		if (settings.focus_on_activate == FOCUS_ON_ACTIVATE_URGENT && n && n->client) {
-			n->client->flags.urgent = true;
-			update_border_colors(n->client);
+	switch (settings.focus_on_activate) {
+	case FOCUS_ON_ACTIVATE_NONE:
+		return false;
+	case FOCUS_ON_ACTIVATE_URGENT:
+		node_request_urgent(n);
+		return false;
+	case FOCUS_ON_ACTIVATE_SMART:
+		if (!desktop_is_visible(d)) {
+			node_request_urgent(n);
+			return false;
 		}
-		return result;
+		return focus_node_impl(m, d, n);
+	case FOCUS_ON_ACTIVATE_FOCUS:
+		break;
 	}
 
-	// focus only if on currently focused desktop
-	output_t *focused = output_focused();
-	return focus_node_impl(m, d, n, focused && focused->desk == d);
+	return focus_node_impl(m, d, n);
 }
 
 node_t *find_fence_from(node_t *n, direction_t dir) {

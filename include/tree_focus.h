@@ -19,5 +19,8 @@ bool focus_node(output_t *m, desktop_t *d, node_t *n);
 // focus depending on settings.focus_on_activate, may not hand over the keyboard
 bool activate_node(output_t *m, desktop_t *d, node_t *n);
 
-// the node on the other side of the first split in `dir` between n and the root
+// mark node urgent and refresh its active visuals
+void node_request_urgent(node_t *n);
+
+// node on other side of first split in `dir` between n and root
 node_t *find_fence_from(node_t *n, direction_t dir);

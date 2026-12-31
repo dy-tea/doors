@@ -11,6 +11,8 @@
 #include "protocol/popup.h"
 #include "server.h"
 #include "settings/settings.h"
+#include "tree_focus.h"
+#include "view.h"
 #include <stdlib.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_damage_ring.h>
@@ -202,9 +204,90 @@ static void layer_surface_save_buffer(layer_surface_t *layer) {
 	wlr_log(WLR_DEBUG, "Saved tree children=%d", wl_list_length(&layer->saved_tree->children));
 }
 
+static struct wl_list focused_layers;
+
+static bool layer_can_take_keyboard(const layer_surface_t *layer) {
+	if (layer == NULL || !layer->mapped || layer->layer_surface == NULL ||
+		layer->layer_surface->surface == NULL || !layer->layer_surface->surface->mapped ||
+		layer_keyboard_interactivity(layer) == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE)
+		return false;
+	return layer->scene_layer != NULL;
+}
+
+static void layer_untrack_focus(layer_surface_t *layer) {
+	if (!layer->focus_tracked)
+		return;
+
+	wl_list_remove(&layer->focus_link);
+	wl_list_init(&layer->focus_link);
+	layer->focus_tracked = false;
+}
+
+static void layer_track_focus(layer_surface_t *layer) {
+	if (layer->focus_tracked)
+		wl_list_remove(&layer->focus_link);
+	else
+		layer->focus_tracked = true;
+
+	wl_list_insert(&focused_layers, &layer->focus_link);
+}
+
+static bool layer_is_focused(const layer_surface_t *layer) {
+	if (wl_list_empty(&focused_layers))
+		return false;
+
+	const layer_surface_t *head = wl_container_of(focused_layers.next, head, focus_link);
+	return head == layer;
+}
+
+void layer_focus_clear(void) {
+	layer_surface_t *layer, *tmp;
+	wl_list_for_each_safe(layer, tmp, &focused_layers, focus_link)
+		layer_untrack_focus(layer);
+}
+
+static void layer_focus_restore_view(layer_surface_t *layer) {
+	output_t *m = server.focused_output;
+	if (m == NULL || !m->enabled || m->wlr_output == NULL)
+		m = layer->output;
+
+	desktop_t *d = m != NULL ? m->desk : NULL;
+	if (d != NULL) {
+		node_t *target = node_focusable(d->focus) ? d->focus : desktop_fallback_focus(d, NULL);
+		if (target != NULL) {
+			d->focus = target;
+			focus_node(m, d, target);
+			return;
+		}
+	}
+
+	if (server.seat != NULL)
+		wlr_seat_keyboard_notify_clear_focus(server.seat);
+}
+
+static void layer_focus_remove(layer_surface_t *layer) {
+	const bool was_focused = layer_is_focused(layer);
+	layer_untrack_focus(layer);
+	if (!was_focused || session_lock_active())
+		return;
+
+	while (!wl_list_empty(&focused_layers)) {
+		layer_surface_t *next = wl_container_of(focused_layers.next, next, focus_link);
+		if (layer_can_take_keyboard(next)) {
+			focus_layer_surface(next);
+			return;
+		}
+		layer_untrack_focus(next);
+	}
+
+	layer_focus_restore_view(layer);
+}
+
 static void layer_surface_destroy(struct wl_listener *listener, void *data) {
 	(void)data;
 	layer_surface_t *layer = wl_container_of(listener, layer, destroy);
+
+	layer_focus_remove(layer);
 
 	animation_cancel_scene_tree(layer->scene_tree);
 
@@ -248,6 +331,8 @@ static void layer_surface_unmap(struct wl_listener *listener, void *data) {
 	(void)data;
 	layer_surface_t *layer = wl_container_of(listener, layer, unmap);
 	layer->mapped = false;
+
+	layer_focus_remove(layer);
 
 	if (!settings.enable_animations || layer->anim_disabled) {
 		animation_cancel_scene_tree(layer->scene_tree);
@@ -402,6 +487,7 @@ void handle_new_layer_surface(struct wl_listener *listener, void *data) {
 	layer->layer_surface = layer_surface;
 	layer->output = output;
 	layer_surface->data = layer;
+	wl_list_init(&layer->focus_link);
 	pixman_region32_init(&layer->blur_region);
 
 	layer->opacity = 1.0f;
@@ -494,18 +580,13 @@ void arrange_layers(output_t *output) {
 void focus_layer_surface(layer_surface_t *layer_surface) {
 	if (session_lock_active())
 		return;
-
-	if (!layer_surface->layer_surface || !layer_surface->layer_surface->surface ||
-		!layer_surface->layer_surface->surface->mapped)
+	if (!layer_can_take_keyboard(layer_surface))
 		return;
 
 	struct wlr_surface *surface = layer_surface->layer_surface->surface;
 
-	if (layer_keyboard_interactivity(layer_surface) ==
-		ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE)
-		return;
-	if (layer_surface->scene_layer == NULL)
-		return;
+	layer_track_focus(layer_surface);
+	view_deactivate_focused();
 
 	// notify keyboard enter
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(server.seat);
@@ -538,6 +619,7 @@ struct wlr_scene_tree *output_shell_layer(output_t *output, enum zwlr_layer_shel
 
 void layer_init(void) {
 	ONCE();
+	wl_list_init(&focused_layers);
 	server.layer_shell = wlr_layer_shell_v1_create(server.wl_display, 5);
 	if (!server.layer_shell) {
 		wlr_log(WLR_ERROR, "Failed to create layer shell");

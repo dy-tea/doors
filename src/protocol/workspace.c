@@ -17,6 +17,7 @@
 #include "transaction.h"
 #include "tree.h"
 #include "types.h"
+#include "view.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -820,6 +821,7 @@ void workspace_switch_to_desktop(const char *name) {
 		}
 	} else {
 		d->focus = NULL;
+		view_deactivate_focused();
 		if (server.seat)
 			wlr_seat_keyboard_notify_clear_focus(server.seat);
 		wlr_log(WLR_DEBUG, "Desktop %s has no toplevels, skipping arrange/focus", name);

@@ -78,7 +78,7 @@ struct view_t {
 		struct wlr_box target, applied;
 	} drag_resize;
 
-	bool mapped, configured, wants_fade;
+	bool mapped, configured, wants_fade, activated;
 	int max_render_time;
 
 	enum wp_tearing_control_v1_presentation_hint tearing_hint;
@@ -135,6 +135,9 @@ bool view_get_surface_offset(view_t *view, int *ox, int *oy);
 void view_update_image_capture_block_out(view_t *view);
 
 void view_set_activated(view_t *view, bool activated);
+
+// deactivate every view that is still marked active
+void view_deactivate_focused(void);
 void view_set_suspended(view_t *view, bool suspended);
 void view_sync_tiled_state(view_t *view);
 void view_close(view_t *view);

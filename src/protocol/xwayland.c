@@ -644,8 +644,10 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	if (target_desktop != d && !target_desktop_is_focused)
 		client_set_visible(client, false);
 
-	if (should_focus)
+	if (should_focus) {
 		activate_node(target_monitor, target_desktop, node);
+		server.last_focused_xwayland_view = &xwayland_toplevel->view;
+	}
 
 	if (xsurface->fullscreen &&
 			target_desktop->fullscreen_recreate_pending_window_id == xsurface->window_id &&
@@ -675,9 +677,6 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	arrange(target_monitor, target_desktop, true);
 
 	view_notify_node_add(node);
-
-	view_set_activated(&xwayland_toplevel->view, true);
-	server.last_focused_xwayland_view = &xwayland_toplevel->view;
 
 	view_update_image_capture(&xwayland_toplevel->view);
 	client_update_foreign_toplevel_state(client);

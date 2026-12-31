@@ -2,9 +2,12 @@
 #include "macros.h"
 #include "output/output.h"
 #include "parse.h"
+#include "protocol/workspace.h"
 #include "server.h"
+#include "settings/settings.h"
 #include "str.h"
 #include "tree_focus.h"
+#include "view.h"
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -157,8 +160,17 @@ launcher_ctx_t *launcher_ctx_create_internal(void) {
 		wlr_xdg_activation_token_v1_destroy(token);
 		return NULL;
 	}
+	ctx->internal = true;
 
 	return ctx;
+}
+
+static bool token_can_activate(const launcher_ctx_t *ctx) {
+	if (ctx == NULL || ctx->token == NULL)
+		return false;
+	if (ctx->internal)
+		return true;
+	return ctx->token->seat != NULL && ctx->had_focused_surface;
 }
 
 static void handle_xdg_activation_request_activate(struct wl_listener *listener, void *data) {
@@ -177,7 +189,7 @@ static void handle_xdg_activation_request_activate(struct wl_listener *listener,
 	launcher_ctx_t *ctx = event->token->data;
 
 	if (!xdg_surface->surface->mapped) {
-		if (ctx == NULL)
+		if (!token_can_activate(ctx))
 			return;
 		if (ctx->activated)
 			return;
@@ -187,16 +199,35 @@ static void handle_xdg_activation_request_activate(struct wl_listener *listener,
 	}
 
 	view_t *view = view_from_wlr_surface(event->surface);
-	if (view == NULL || view->scene_tree == NULL) {
+	if (view == NULL || view->scene_tree == NULL || view->node == NULL) {
 		wlr_log(WLR_DEBUG, "Surface has no view to activate");
 		return;
 	}
 
+	if (!token_can_activate(ctx)) {
+		wlr_log(WLR_DEBUG, "Activation token cannot take focus");
+		node_t *n = view->node;
+		const bool focused = n->desktop != NULL && n->output != NULL && n->output->desk == n->desktop &&
+			n->desktop->focus == n;
+		if (!focused && settings.focus_on_activate != FOCUS_ON_ACTIVATE_NONE)
+			node_request_urgent(n);
+		return;
+	}
+
+	node_t *n = view->node;
+	output_t *m = n->output;
+	desktop_t *d = n->desktop;
+	if (m == NULL || d == NULL)
+		return;
+
 	wlr_log(WLR_DEBUG, "Activating toplevel %p", (void *)view);
 
-	wlr_scene_node_raise_to_top(&view->scene_tree->node);
-	if (view->node && view->node->output && view->node->desktop)
-		activate_node(view->node->output, view->node->desktop, view->node);
+	const bool stay_focused = d->focus != NULL && d->focus != n && d->focus->client != NULL &&
+		d->focus->client->flags.stay_focused;
+	if (settings.focus_on_activate == FOCUS_ON_ACTIVATE_FOCUS && m->desk != d && !stay_focused)
+		workspace_switch_to_desktop(d->name);
+
+	activate_node(m, d, n);
 }
 
 static void handle_xdg_activation_new_token(struct wl_listener *listener, void *data) {

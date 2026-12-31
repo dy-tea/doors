@@ -1108,6 +1108,7 @@ void cursor_button(struct wl_listener *listener, void *data) {
 					m->desk->focus = NULL;
 				if (server.seat)
 					wlr_seat_keyboard_notify_clear_focus(server.seat);
+				layer_focus_clear();
 			}
 			return;
 		}

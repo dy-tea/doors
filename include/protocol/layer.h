@@ -13,6 +13,8 @@
 
 typedef struct layer_surface_t {
 	struct wl_list link;
+	struct wl_list focus_link;
+	bool focus_tracked;
 	struct wlr_layer_surface_v1 *layer_surface;
 	struct wlr_scene_tree *scene_tree;
 	struct wlr_scene_layer_surface_v1 *scene_layer;
@@ -42,6 +44,7 @@ typedef struct layer_surface_t {
 
 void arrange_layers(output_t *output);
 void focus_layer_surface(layer_surface_t *layer_surface);
+void layer_focus_clear(void);
 void layer_surface_set_blur(layer_surface_t *ls, bool enabled);
 
 void layer_init(void);

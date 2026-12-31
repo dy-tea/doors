@@ -145,14 +145,6 @@ static void xdg_view_impl_set_activated(view_t *view, bool activated) {
 	if (toplevel == NULL || toplevel->xdg_toplevel == NULL)
 		return;
 
-	if (activated) {
-		struct wlr_surface *prev = server.seat->keyboard_state.focused_surface;
-		struct wlr_xdg_toplevel *prev_toplevel = prev ? wlr_xdg_toplevel_try_from_wlr_surface(prev) :
-			NULL;
-		if (prev_toplevel != NULL)
-			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
-	}
-
 	wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, activated);
 }
 

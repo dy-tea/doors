@@ -11,6 +11,7 @@ typedef struct {
 	struct wl_listener seat_destroy;
 	bool activated;
 	bool had_focused_surface;
+	bool internal;
 	struct wl_list link;
 } launcher_ctx_t;
 

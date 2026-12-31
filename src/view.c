@@ -323,10 +323,25 @@ void client_send_activated(const client_t *client, const bool activated) {
 	if (!view)
 		return;
 
+	view->activated = activated;
 	if (view->foreign_toplevel)
 		wlr_foreign_toplevel_handle_v1_set_activated(view->foreign_toplevel, activated);
 
 	view->impl->set_activated(view, activated);
+}
+
+static void view_deactivate_others(const view_t *keep) {
+	view_t *view;
+	wl_list_for_each(view, &server.views, link) {
+		if (view == keep || !view->activated || view->client == NULL)
+			continue;
+
+		client_send_activated(view->client, false);
+	}
+}
+
+void view_deactivate_focused(void) {
+	view_deactivate_others(NULL);
 }
 
 void view_set_activated(view_t *view, const bool activated) {
@@ -335,10 +350,8 @@ void view_set_activated(view_t *view, const bool activated) {
 
 	// never steal keyboard focus to a window on a non-visible desktop
 	if (activated && view->node && view->node->desktop && view->node->output &&
-			view->node->desktop != view->node->output->desk) {
-		view->node->desktop->focus = view->node;
+		view->node->desktop != view->node->output->desk)
 		return;
-	}
 
 	struct wlr_seat *seat = server.seat;
 	if (seat == NULL)
@@ -349,9 +362,12 @@ void view_set_activated(view_t *view, const bool activated) {
 		return;
 
 	const struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
-	if (prev_surface == surface)
-		return;
+	const bool already_focused = (prev_surface == surface);
 
+	if (activated)
+		view_deactivate_others(view);
+
+	view->activated = activated;
 	if (view->foreign_toplevel)
 		wlr_foreign_toplevel_handle_v1_set_activated(view->foreign_toplevel, activated);
 
@@ -366,6 +382,9 @@ void view_set_activated(view_t *view, const bool activated) {
 	// a window that appears while locked must not take the keyboard from the
 	// lock screen
 	if (session_lock_active())
+		return;
+
+	if (already_focused)
 		return;
 
 	if (seat->keyboard_state.keyboard != NULL)
