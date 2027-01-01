@@ -13,8 +13,6 @@
 #include <wlr/types/wlr_scene.h>
 #include <wlr/util/log.h>
 
-#define DIM_FULL_PI 3.14159265358979323846
-
 static void dim_get_color_strength(float out[4], const float strength) {
 	float alpha = settings.dim_color[3] * strength;
 	for (int i = 0; i < 3; i++)
@@ -24,25 +22,6 @@ static void dim_get_color_strength(float out[4], const float strength) {
 
 static void dim_get_color(float out[4]) {
 	dim_get_color_strength(out, settings.dim_strength);
-}
-
-static void dim_track_path(cairo_t *cairo, double x, double y, double width, double height,
-		double radius) {
-	if (radius <= 0.0) {
-		cairo_rectangle(cairo, x, y, width, height);
-		return;
-	}
-
-	const double half = (width < height ? width : height) * 0.5;
-	if (radius > half)
-		radius = half;
-
-	cairo_new_sub_path(cairo);
-	cairo_arc(cairo, x + radius, y + radius, radius, DIM_FULL_PI, 1.5 * DIM_FULL_PI);
-	cairo_arc(cairo, x + width - radius, y + radius, radius, 1.5 * DIM_FULL_PI, 2.0 * DIM_FULL_PI);
-	cairo_arc(cairo, x + width - radius, y + height - radius, radius, 0.0, 0.5 * DIM_FULL_PI);
-	cairo_arc(cairo, x + radius, y + height - radius, radius, 0.5 * DIM_FULL_PI, DIM_FULL_PI);
-	cairo_close_path(cairo);
 }
 
 static struct wlr_buffer *dim_buffer_create(const float color[4], const int width, const int height,
@@ -67,7 +46,7 @@ static struct wlr_buffer *dim_buffer_create(const float color[4], const int widt
 	cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
 	cairo_set_source_rgba(cairo, color[0], color[1], color[2], color[3]);
 	if (rounded) {
-		dim_track_path(cairo, 0.0, 0.0, (double)buf_w, (double)buf_h, radius);
+		cairo_rounded_rect(cairo, 0.0, 0.0, (double)buf_w, (double)buf_h, radius, radius, radius, radius);
 		cairo_fill(cairo);
 	} else {
 		cairo_paint(cairo);

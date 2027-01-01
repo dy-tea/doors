@@ -361,6 +361,57 @@ static void test_pointer_input(void) {
 	CHECK_STREQ(decoration_pointer_cursor(&hit), "default");
 }
 
+static void test_hit_frame_helper(void) {
+	const struct wlr_box frame = {
+		.x = 10,
+		.y = 20,
+		.width = 100,
+		.height = 80,
+	};
+	const decoration_insets_t insets = {
+		.top = 30,
+		.right = 4,
+		.bottom = 4,
+		.left = 4,
+	};
+
+	decoration_region_t region = DECORATION_REGION_NONE;
+	uint32_t edges = 0;
+
+	// the top strip between border and top inset is the title
+	CHECK(decoration_hit_frame(frame, insets, 4, 50, 25, &region, &edges));
+	CHECK(region == DECORATION_REGION_TITLE);
+	CHECK(edges == 0);
+
+	// border sides and corners are resize regions
+	CHECK(decoration_hit_frame(frame, insets, 4, 11, 60, &region, &edges));
+	CHECK(region == DECORATION_REGION_RESIZE);
+	CHECK(edges == WLR_EDGE_LEFT);
+	CHECK(decoration_hit_frame(frame, insets, 4, 50, 21, &region, &edges));
+	CHECK(region == DECORATION_REGION_RESIZE);
+	CHECK(edges == WLR_EDGE_TOP);
+	CHECK(decoration_hit_frame(frame, insets, 4, 11, 21, &region, &edges));
+	CHECK(edges == (WLR_EDGE_LEFT | WLR_EDGE_TOP));
+	CHECK(decoration_hit_frame(frame, insets, 4, 109, 99, &region, &edges));
+	CHECK(edges == (WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM));
+
+	// content area and points outside the frame pass through
+	CHECK(!decoration_hit_frame(frame, insets, 4, 50, 60, &region, &edges));
+	CHECK(region == DECORATION_REGION_CONTENT);
+	CHECK(edges == 0);
+	CHECK(!decoration_hit_frame(frame, insets, 4, 50, 5, &region, &edges));
+	CHECK(region == DECORATION_REGION_CONTENT);
+
+	// a title-only frame has no resize border
+	const decoration_insets_t title_only = {
+		.top = 28,
+	};
+	CHECK(decoration_hit_frame(frame, title_only, 0, 50, 25, &region, &edges));
+	CHECK(region == DECORATION_REGION_TITLE);
+	CHECK(!decoration_hit_frame(frame, title_only, 0, 50, 60, &region, &edges));
+	CHECK(region == DECORATION_REGION_CONTENT);
+}
+
 int main(void) {
 	decoration_init();
 	test_builtin_registry();
@@ -370,6 +421,7 @@ int main(void) {
 	test_selection();
 	test_setting_access();
 	test_pointer_input();
+	test_hit_frame_helper();
 	test_ipc_values();
 	printf("%d checks passed\n", test_checks);
 	return test_failures ? 1 : 0;

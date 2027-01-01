@@ -72,6 +72,23 @@ bool view_uses_csd(const view_t *view) {
 	return false;
 }
 
+bool view_is_focused(const view_t *view) {
+	const node_t *node = view != NULL ? view->node : NULL;
+	if (node == NULL || node->desktop == NULL || node->desktop->focus == NULL)
+		return false;
+	return node->desktop->focus->client == view->client;
+}
+
+double view_output_scale(const view_t *view) {
+	if (view != NULL && view->node != NULL && view->node->output != NULL &&
+			view->node->output->wlr_output != NULL) {
+		const double scale = view->node->output->wlr_output->scale;
+		if (scale > 0.0)
+			return scale;
+	}
+	return 1.0;
+}
+
 struct wlr_surface *view_wlr_surface(view_t *view) {
 	if (!view)
 		return NULL;

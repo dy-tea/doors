@@ -106,6 +106,10 @@ xwayland_toplevel_t *view_to_xwayland(view_t *view);
 
 bool view_uses_csd(const view_t *view);
 
+bool view_is_focused(const view_t *view);
+
+double view_output_scale(const view_t *view);
+
 struct wlr_surface *view_wlr_surface(view_t *view);
 bool view_is_ready(view_t *view);
 

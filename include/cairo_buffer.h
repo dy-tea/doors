@@ -17,3 +17,6 @@ cairo_t *cairo_buffer_cairo(cairo_buffer_t *buffer);
 struct wlr_buffer *cairo_buffer_base(cairo_buffer_t *buffer);
 
 void cairo_buffer_destroy(cairo_buffer_t *buffer);
+
+void cairo_rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r_tl,
+	double r_tr, double r_br, double r_bl);

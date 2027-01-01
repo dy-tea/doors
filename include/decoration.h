@@ -115,6 +115,10 @@ typedef struct {
 // hit-test view at view-local coordinates
 bool decoration_hit_local(const view_t *view, int lx, int ly, decoration_hit_t *out);
 
+// default hit test for shared parts of a frame, in view-local coordinates
+bool decoration_hit_frame(struct wlr_box frame, decoration_insets_t insets, int border, int lx,
+	int ly, decoration_region_t *region, uint32_t *edges);
+
 // find decorated view under pointer at layout coordinates
 bool decoration_hit_at(double lx, double ly, decoration_hit_t *out);
 

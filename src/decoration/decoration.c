@@ -242,6 +242,44 @@ bool decoration_hit_local(const view_t *view, const int lx, const int ly, decora
 	return true;
 }
 
+bool decoration_hit_frame(const struct wlr_box frame, const decoration_insets_t insets,
+		const int border, const int lx, const int ly, decoration_region_t *region, uint32_t *edges) {
+	if (region == NULL || edges == NULL)
+		return false;
+
+	const int bw = border > 0 ? border : 0;
+	const int top = insets.top > bw ? insets.top : bw;
+	if (top > bw && lx >= frame.x + bw && lx < frame.x + frame.width - bw && ly >= frame.y + bw &&
+			ly < frame.y + top) {
+		*region = DECORATION_REGION_TITLE;
+		*edges = 0;
+		return true;
+	}
+
+	uint32_t e = 0;
+	if (bw > 0 && ly >= frame.y && ly < frame.y + frame.height) {
+		if (lx >= frame.x && lx < frame.x + bw)
+			e |= WLR_EDGE_LEFT;
+		else if (lx >= frame.x + frame.width - bw && lx < frame.x + frame.width)
+			e |= WLR_EDGE_RIGHT;
+	}
+	if (bw > 0 && lx >= frame.x && lx < frame.x + frame.width) {
+		if (ly >= frame.y && ly < frame.y + bw)
+			e |= WLR_EDGE_TOP;
+		else if (ly >= frame.y + frame.height - bw && ly < frame.y + frame.height)
+			e |= WLR_EDGE_BOTTOM;
+	}
+	if (e != 0) {
+		*region = DECORATION_REGION_RESIZE;
+		*edges = e;
+		return true;
+	}
+
+	*region = DECORATION_REGION_CONTENT;
+	*edges = 0;
+	return false;
+}
+
 static view_t *scene_node_view(struct wlr_scene_node *node) {
 	for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
 		view_t *view;

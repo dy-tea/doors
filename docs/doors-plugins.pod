@@ -195,7 +195,7 @@ I<settings> and I<commands> work like the ones of a layout, and are published
 as C<doorsctl decoration I<name>>.
 
 The example in C<examples/decoration_plugin/frame.c> draws a solid border
-around each window:
+around each window, with an optional title bar and close button:
 
 	doorsctl plugin load /path/to/frame.so
 	doorsctl config decoration frame

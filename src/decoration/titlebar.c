@@ -41,13 +41,6 @@ static const char *titlebar_label(const view_t *view) {
 	return "(untitled)";
 }
 
-static bool titlebar_focused(const view_t *view) {
-	const node_t *node = view != NULL ? view->node : NULL;
-	if (node == NULL || node->desktop == NULL || node->desktop->focus == NULL)
-		return false;
-	return node->desktop->focus->client == view->client;
-}
-
 static decoration_insets_t titlebar_insets(const view_t *view);
 
 static bool titlebar_rounded_hidden(const view_t *view) {
@@ -64,7 +57,7 @@ bool decoration_titlebar_appearance(const view_t *view, int *height, float color
 	if (height != NULL)
 		*height = titlebar_settings.height;
 	if (color != NULL) {
-		const float *src = titlebar_focused(view) ? titlebar_settings.color_focused :
+		const float *src = view_is_focused(view) ? titlebar_settings.color_focused :
 			titlebar_settings.color;
 		memcpy(color, src, 4 * sizeof(float));
 	}
@@ -93,7 +86,7 @@ static void titlebar_update(view_t *view) {
 			wlr_scene_rect_set_color(tb->bg, COLOR_TRANSPARENT);
 		else
 			wlr_scene_rect_set_color(tb->bg,
-				titlebar_focused(view) ? titlebar_settings.color_focused : titlebar_settings.color);
+				view_is_focused(view) ? titlebar_settings.color_focused : titlebar_settings.color);
 	}
 
 	if (tb->title != NULL) {
@@ -163,7 +156,7 @@ static void titlebar_arrange(view_t *view, const struct wlr_box frame) {
 			wlr_scene_rect_set_color(tb->bg, COLOR_TRANSPARENT);
 		else
 			wlr_scene_rect_set_color(tb->bg,
-				titlebar_focused(view) ? titlebar_settings.color_focused : titlebar_settings.color);
+				view_is_focused(view) ? titlebar_settings.color_focused : titlebar_settings.color);
 	}
 
 	if (tb->title != NULL) {
