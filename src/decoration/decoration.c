@@ -1,10 +1,17 @@
 #include "decoration.h"
+#include "input/cursor.h"
 #include "layout/floating.h"
 #include "layout/layout.h"
 #include "output/output.h"
 #include "server.h"
+#include "tiling_drag.h"
 #include "transaction.h"
+#include "tree.h"
+#include "types.h"
 #include "view.h"
+#include <linux/input-event-codes.h>
+#include <math.h>
+#include <wlr/types/wlr_scene.h>
 #include <wlr/util/log.h>
 
 static decoration_insets_t none_insets(const view_t *view) {
@@ -207,4 +214,154 @@ void decoration_view_destroyed(view_t *view) {
 
 	view->decoration_state = NULL;
 	view->decoration = DECORATION_NONE_ID;
+}
+
+bool decoration_hit_local(const view_t *view, const int lx, const int ly, decoration_hit_t *out) {
+	if (view == NULL || decoration_suppressed(view))
+		return false;
+
+	const decoration_impl_t *impl = decoration_get_impl(view->decoration);
+	if (impl == NULL || impl->hit_test == NULL)
+		return false;
+
+	decoration_region_t region = DECORATION_REGION_NONE;
+	uint32_t edges = 0;
+	if (!impl->hit_test(view, lx, ly, &region,
+		&edges) || region == DECORATION_REGION_NONE || region == DECORATION_REGION_CONTENT)
+		return false;
+
+	if (out != NULL) {
+		*out = (decoration_hit_t){
+			.view = (view_t *)view,
+			.region = region,
+			.edges = edges,
+			.lx = lx,
+			.ly = ly,
+		};
+	}
+	return true;
+}
+
+static view_t *scene_node_view(struct wlr_scene_node *node) {
+	for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
+		view_t *view;
+		wl_list_for_each(view, &server.views, link) {
+			if (view->scene_tree != NULL && &view->scene_tree->node == node)
+				return view;
+		}
+	}
+	return NULL;
+}
+
+bool decoration_hit_at(const double lx, const double ly, decoration_hit_t *out) {
+	if (server.scene == NULL)
+		return false;
+
+	double nx, ny;
+	struct wlr_scene_node *node = wlr_scene_node_at(&server.scene->tree.node, lx, ly, &nx, &ny);
+	if (node == NULL)
+		return false;
+
+	view_t *view = scene_node_view(node);
+	if (view == NULL)
+		return false;
+
+	const node_t *vnode = view->node;
+	const output_t *m = output_at(lx, ly);
+	if (vnode == NULL || vnode->client == NULL || m == NULL || vnode->desktop != m->desk ||
+		node_is_invisible(vnode) || !vnode->client->flags.shown || view->decoration_tree == NULL ||
+		!view->decoration_tree->node.enabled)
+		return false;
+
+	int tx, ty;
+	if (!wlr_scene_node_coords(&view->decoration_tree->node, &tx, &ty))
+		return false;
+
+	const int vx = (int)floor(lx - tx);
+	const int vy = (int)floor(ly - ty);
+	return decoration_hit_local(view, vx, vy, out);
+}
+
+const char *decoration_pointer_cursor(const decoration_hit_t *hit) {
+	if (hit == NULL || hit->view == NULL)
+		return "default";
+
+	const decoration_impl_t *impl = decoration_get_impl(hit->view->decoration);
+	if (impl != NULL && impl->cursor != NULL) {
+		const char *name = impl->cursor(hit->view, hit->lx, hit->ly, hit->region);
+		if (name != NULL)
+			return name;
+	}
+
+	switch (hit->region) {
+	case DECORATION_REGION_CLOSE:
+	case DECORATION_REGION_MINIMIZE:
+	case DECORATION_REGION_MAXIMIZE:
+	case DECORATION_REGION_BUTTON:
+		return "pointer";
+	case DECORATION_REGION_TITLE:
+		return "move";
+	case DECORATION_REGION_RESIZE: {
+		const bool horiz = (hit->edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+		const bool vert = (hit->edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) != 0;
+		if (horiz && vert) {
+			const bool main = (hit->edges & WLR_EDGE_LEFT && hit->edges & WLR_EDGE_TOP) ||
+				(hit->edges & WLR_EDGE_RIGHT && hit->edges & WLR_EDGE_BOTTOM);
+			return main ? "nwse-resize" : "nesw-resize";
+		}
+		if (horiz)
+			return "ew-resize";
+		if (vert)
+			return "ns-resize";
+		return "default";
+	}
+	default:
+		return "default";
+	}
+}
+
+bool decoration_pointer_button(view_t *view, const decoration_hit_t *hit, const uint32_t button,
+		const bool pressed) {
+	if (view == NULL || hit == NULL)
+		return false;
+
+	const decoration_impl_t *impl = decoration_get_impl(view->decoration);
+	if (impl != NULL && impl->button != NULL && impl->button(view, hit->lx, hit->ly, hit->region,
+		button, pressed))
+		return true;
+
+	if (button != BTN_LEFT || !pressed)
+		return true;
+	if (view->node == NULL || view->node->client == NULL)
+		return false;
+
+	node_t *node = view->node;
+	output_t *m = node->output;
+	desktop_t *d = node->desktop;
+
+	switch (hit->region) {
+	case DECORATION_REGION_CLOSE:
+		view_close(view);
+		break;
+	case DECORATION_REGION_MINIMIZE:
+		if (m != NULL && d != NULL)
+			client_set_minimized(m, d, node, true);
+		break;
+	case DECORATION_REGION_MAXIMIZE:
+		if (m != NULL && d != NULL)
+			client_set_maximized(m, d, node, !node->client->flags.maximized);
+		break;
+	case DECORATION_REGION_TITLE:
+		if (node->client->state == STATE_FLOATING)
+			view_begin_interactive(view, CURSOR_MOVE, 0);
+		else if (IS_TILED(node->client))
+			tiling_drag_begin(node);
+		break;
+	case DECORATION_REGION_RESIZE:
+		view_begin_interactive(view, CURSOR_RESIZE, hit->edges);
+		break;
+	default:
+		break;
+	}
+	return true;
 }

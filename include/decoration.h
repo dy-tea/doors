@@ -23,35 +23,41 @@ typedef enum {
 	DECORATION_REGION_MINIMIZE,
 	DECORATION_REGION_MAXIMIZE,
 	DECORATION_REGION_CLOSE,
+	DECORATION_REGION_BUTTON,
 	DECORATION_REGION_RESIZE,
 } decoration_region_t;
 
 typedef struct decoration_impl_t {
 	const char *name;
 
-	// Space the frame needs inside the tile.
+	// space frame needs inside tile
 	decoration_insets_t (*insets)(const view_t *view);
 
 	bool (*create)(view_t *view);
 	void (*destroy)(view_t *view);
 
-	// Lay out the frame in view-local coordinates.
+	// lay out frame in view-local coordinates
 	void (*arrange)(view_t *view, struct wlr_box frame);
 
-	// Title, app_id, focus, state, maximize or tab membership changed.
+	// title, app_id, focus, state, maximize or tab membership changed
 	void (*update)(view_t *view);
 
-	// Returns true if hit in local coordinates. When region is
-	// DECORATION_REGION_RESIZE, `edges` is a bitmap of wlr_edges.
+	// returns true if point his frame, in view-local coordinates
+	// `region` specifies type of content under point
+	// when `region` is DECORATION_REGION_RESIZE, `edges` is a bitmap of wlr_edges
+	// returning false or setting CONTENT region passes to client surface
 	bool (*hit_test)(const view_t *view, int lx, int ly, decoration_region_t *region, uint32_t *edges);
 
-	// Return true if event was consumed.
-	bool (*button)(view_t *view, decoration_region_t region, uint32_t button, bool pressed);
+	// optional hook called before default action of `region`
+	// if true, consumes event
+	bool (*button)(view_t *view, int lx, int ly, decoration_region_t region, uint32_t button,
+		bool pressed);
 
-	// Cursor name while over the region, or NULL for "default".
-	const char *(*cursor)(const view_t *view, decoration_region_t region);
+	// cursor name while over region, or NULL for defaults:
+	// "pointer" for buttons, "move" for TITLE, resize cursors.
+	const char *(*cursor)(const view_t *view, int lx, int ly, decoration_region_t region);
 
-	// Optional per-decoration settings and commands, exposed through `doorsctl decoration <name> ...`.
+	// optional per-decoration settings and commands, exposed through `doorsctl decoration <name> ...`.
 	const setting_t *settings;
 	size_t settings_count;
 	const command_t *commands;
@@ -97,6 +103,29 @@ bool decoration_setting_reset(decoration_t id, const char *name, char *err, size
 
 // active decoration insets for view
 decoration_insets_t decoration_insets_for(const view_t *view);
+
+// pointer input for decorations
+typedef struct {
+	view_t *view;
+	decoration_region_t region;
+	uint32_t edges;
+	int lx, ly;
+} decoration_hit_t;
+
+// hit-test view at view-local coordinates
+bool decoration_hit_local(const view_t *view, int lx, int ly, decoration_hit_t *out);
+
+// find decorated view under pointer at layout coordinates
+bool decoration_hit_at(double lx, double ly, decoration_hit_t *out);
+
+// cursor name for hit
+const char *decoration_pointer_cursor(const decoration_hit_t *hit);
+
+// run decoration's button callback, then default action for region
+// (close, minimize, maximize, title drag, resize)
+// true if event was consumed
+bool decoration_pointer_button(view_t *view, const decoration_hit_t *hit, uint32_t button,
+	bool pressed);
 
 struct wlr_box view_frame_to_content(struct wlr_box frame, decoration_insets_t insets);
 struct wlr_box view_content_rectangle(view_t *view, struct wlr_box frame);

@@ -76,6 +76,8 @@ static decoration_insets_t titlebar_insets(const view_t *view) {
 	if (view == NULL || view->client == NULL || view->client->state == STATE_FULLSCREEN ||
 		tabbed_ancestor(view->node) != NULL || titlebar_settings.height <= 0)
 		return insets;
+	if (decoration_get_impl(view->decoration) != &decoration_titlebar_impl)
+		return insets;
 
 	insets.top = titlebar_settings.height;
 	return insets;

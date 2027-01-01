@@ -166,7 +166,28 @@ Title, focus or state changed. Redraw colours and text.
 
 =item I<hit_test>, I<button> and I<cursor>
 
-Let the frame take pointer input for its own buttons.
+Let frame take pointer input for its own buttons.
+I<hit_test> gets the pointer in view-local coordinates and sets a
+C<decoration_region_t>. Return C<false>, or C<DECORATION_REGION_CONTENT>,
+for points that belong to the client surface.
+
+The region selects the default action in doors:
+
+	DECORATION_REGION_CLOSE      close the window
+	DECORATION_REGION_MINIMIZE   minimize the window
+	DECORATION_REGION_MAXIMIZE   toggle maximize
+	DECORATION_REGION_TITLE      drag the window
+	DECORATION_REGION_RESIZE     resize the window, using `edges`
+	DECORATION_REGION_BUTTON     plugin-defined button, no default action
+
+I<button>, when set, is called first with the local coordinates. Return
+C<true> to consume the event. Return C<DECORATION_REGION_BUTTON> from
+I<hit_test> and decide in I<button> which part of the frame was clicked.
+The default action runs only when I<button> returns C<false>.
+
+I<cursor> returns an xcursor name, or C<NULL> for the default of the region
+(C<"pointer"> for buttons, C<"move"> for the title and resize cursors for
+resize edges).
 
 =back
 
@@ -179,6 +200,7 @@ around each window:
 	doorsctl plugin load /path/to/frame.so
 	doorsctl config decoration frame
 	doorsctl decoration frame width 3
+	doorsctl decoration frame bar 28
 
 =head2 Building a plugin
 
@@ -187,7 +209,7 @@ running compositor using C<dlopen()>. From the doors repository root:
 
 	cc -shared -fPIC -o strip.so strip.c -DWLR_USE_UNSTABLE \
 		-Iinclude -I/usr/include/pixman-1 -I/usr/include/wlroots-0.21 \
-		$(pkg-config --cflags wayland-server glib-2.0)
+		$(pkg-config --cflags wayland-server glib-2.0 cairo)
 
 
 =head1 SEE ALSO

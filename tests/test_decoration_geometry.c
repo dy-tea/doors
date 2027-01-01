@@ -1,7 +1,6 @@
-#include "client.h"
 #include "decoration.h"
 #include "test.h"
-#include "tree.h"
+#include "types.h"
 #include "view.h"
 #include <wlr/util/box.h>
 

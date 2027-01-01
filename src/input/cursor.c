@@ -59,6 +59,11 @@ static uint32_t hotcorner_last_trigger = 0;
 static int hotcorner_current_x = 0;
 static int hotcorner_current_y = 0;
 
+// decoration that took the last button press, for the release
+static bool decoration_grab_active = false;
+static uint32_t decoration_grab_button = 0;
+static decoration_hit_t decoration_grab;
+
 // get current time in milliseconds
 static uint32_t get_time_ms(void) {
 	struct timespec ts;
@@ -714,14 +719,27 @@ static void process_cursor_motion(const uint32_t time) {
 	wlr_idle_notifier_v1_notify_activity(server.idle_notifier, server.seat);
 	idle_power_notify_activity();
 
-	double sx, sy;
 	struct wlr_seat *seat = server.seat;
+	output_t *m = output_at(server.cursor->x, server.cursor->y);
+
+	// decoration parts take pointer input before client surface does
+	decoration_hit_t dhit;
+	if (!seat->drag && decoration_hit_at(server.cursor->x, server.cursor->y, &dhit)) {
+		wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, decoration_pointer_cursor(&dhit));
+		wlr_seat_pointer_clear_focus(seat);
+		if (m && m != server.focused_output)
+			output_set_focused(m);
+		if (m)
+			output_schedule_frame(m);
+		return;
+	}
+
+	double sx, sy;
 	struct wlr_surface *surface = NULL;
 	const void *type = desktop_type_at(server.cursor->x, server.cursor->y, &surface, &sx, &sy);
 	if (type == NULL && !seat->drag)
 		wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "default");
 
-	output_t *m = output_at(server.cursor->x, server.cursor->y);
 	if (m && m != server.focused_output)
 		output_set_focused(m);
 
@@ -762,6 +780,9 @@ static void process_cursor_motion(const uint32_t time) {
 void cursor_view_unmapped(view_t *view) {
 	if (view == NULL)
 		return;
+
+	if (decoration_grab_active && decoration_grab.view == view)
+		decoration_grab_active = false;
 
 	overview_pointer_cancel();
 
@@ -1039,6 +1060,18 @@ void cursor_button(struct wl_listener *listener, void *data) {
 	bind_event_result_t bind_result = {0};
 	bool claimed = false;
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		if (decoration_grab_active && decoration_grab_button == event->button) {
+			const decoration_hit_t grab = decoration_grab;
+			decoration_grab_active = false;
+			decoration_pointer_button(grab.view, &grab, event->button, false);
+			if (server.cursor_mode == CURSOR_TILING_DRAG)
+				tiling_drag_finish();
+			else
+				reset_cursor_mode();
+			cursor_button_mask(event->button, false);
+			return;
+		}
+
 		const int button_index = (int)event->button - MOUSE_BUTTON_KEYCODE_OFFSET;
 		if (button_index >= 0 && button_index < 5) {
 			bind_result = handle_keybind_raw(modifiers, mouse_button_to_keycode(button_index), false,
@@ -1091,6 +1124,26 @@ void cursor_button(struct wl_listener *listener, void *data) {
 					return;
 				}
 			}
+		}
+
+		// decoration click (buttons, title drag, resize)
+		decoration_hit_t dhit;
+		if (decoration_hit_at(server.cursor->x, server.cursor->y, &dhit)) {
+			view_t *view = dhit.view;
+			if (view->node != NULL && view->node->client != NULL) {
+				if (view->node->desktop != NULL) {
+					server.focus_from_click = true;
+					focus_node(view->node->output, view->node->desktop, view->node);
+				}
+				decoration_grab = dhit;
+				decoration_grab_button = event->button;
+				decoration_grab_active = true;
+				decoration_pointer_button(view, &dhit, event->button, true);
+			}
+			cursor_button_mask(event->button, true);
+			wlr_idle_notifier_v1_notify_activity(server.idle_notifier, server.seat);
+			idle_power_notify_activity();
+			return;
 		}
 
 		double sx, sy;

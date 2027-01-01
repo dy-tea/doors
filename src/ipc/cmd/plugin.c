@@ -1,3 +1,4 @@
+#include "decoration.h"
 #include "ipc/args.h"
 #include "ipc/registry.h"
 #include "plugin.h"
@@ -16,6 +17,7 @@ static void plugin_load_cmd(ipc_args_t *a) {
 	}
 
 	const size_t before = layout_count();
+	const size_t before_decorations = decoration_count();
 	if (!plugin_load(path)) {
 		ipc_fail(a, "Failed to load plugin \"%s\"\n", path);
 		return;
@@ -25,6 +27,9 @@ static void plugin_load_cmd(ipc_args_t *a) {
 	for (size_t i = before; i < layout_count(); i++) {
 		const layout_t id = (layout_t)i;
 		ipc_buff_sep(&reply, ", ", "\"%s\" (layout '%c')", layout_name(id), layout_to_char(id));
+	}
+	for (size_t i = before_decorations; i < decoration_count(); i++) {
+		ipc_buff_sep(&reply, ", ", "\"%s\" (decoration)", decoration_name((decoration_t)i));
 	}
 	ipc_buff(&reply, "\n");
 	ipc_buf_send(a, &reply);
@@ -41,6 +46,12 @@ static void list_plugin(const doors_plugin_t *plugin, const char *path, void *us
 				ipc_buff(reply, "  %s (layout '%c')\n", impl->name, layout_to_char(id));
 			else
 				ipc_buff(reply, "  %s\n", impl->name != NULL ? impl->name : "?");
+		}
+	}
+	if (plugin != NULL && plugin->decorations != NULL) {
+		for (size_t i = 0; plugin->decorations[i] != NULL; i++) {
+			const decoration_impl_t *impl = plugin->decorations[i];
+			ipc_buff(reply, "  %s (decoration)\n", impl->name != NULL ? impl->name : "?");
 		}
 	}
 }

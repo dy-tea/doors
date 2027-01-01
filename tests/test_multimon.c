@@ -1149,7 +1149,8 @@ static void run_tests(void) {
 					CHECK(animation_workspace_switch_active(root_out));
 					CHECK(rd1->scene.floating->node.x + n_pin->client->view->scene_tree->node.x == pin_global_x);
 					CHECK(rd1->scene.floating->node.y + n_pin->client->view->scene_tree->node.y == pin_global_y);
-					for (int waited = 0; waited < 2000 && animation_workspace_switch_active(root_out); waited += 10)
+					for (int waited = 0; waited < 2000 &&
+						animation_workspace_switch_active(root_out); waited += 10)
 						emulate_real_ms(10);
 					CHECK(root_out->desk == rd2);
 					CHECK(n_pin->client->flags.shown);

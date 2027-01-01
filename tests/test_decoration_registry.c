@@ -4,6 +4,7 @@
 #include "test.h"
 #include "types.h"
 #include "view.h"
+#include <linux/input-event-codes.h>
 #include <wlr/util/box.h>
 
 static int test_thickness;
@@ -124,6 +125,7 @@ static void test_titlebar(void) {
 	client_t client = {0};
 	view_t view = {0};
 	view.client = &client;
+	view.decoration = id;
 
 	client.state = STATE_TILED;
 	decoration_insets_t insets = impl->insets(&view);
@@ -266,6 +268,99 @@ static void test_ipc_values(void) {
 	CHECK_STREQ(values[0].name, "none");
 }
 
+static bool test_button_used;
+static int test_button_lx, test_button_ly;
+static decoration_region_t test_button_region;
+
+static bool test_hit_test(const view_t *view, const int lx, const int ly,
+		decoration_region_t *region, uint32_t *edges) {
+	(void)view;
+	if (ly < 0 || ly >= 10)
+		return false;
+	if (lx >= 12 && lx < 20) {
+		*region = DECORATION_REGION_BUTTON;
+		return true;
+	}
+	if (lx >= 5 && lx < 10) {
+		*region = DECORATION_REGION_CLOSE;
+		return true;
+	}
+	if (lx >= 0 && lx < 5) {
+		*region = DECORATION_REGION_CONTENT;
+		return true;
+	}
+	if (lx < 0) {
+		*region = DECORATION_REGION_RESIZE;
+		*edges = WLR_EDGE_RIGHT;
+		return true;
+	}
+	return false;
+}
+
+static bool test_button(view_t *view, const int lx, const int ly, const decoration_region_t region,
+		uint32_t button, bool pressed) {
+	(void)view;
+	(void)button;
+	(void)pressed;
+	if (region != DECORATION_REGION_BUTTON)
+		return false;
+	test_button_used = true;
+	test_button_lx = lx;
+	test_button_ly = ly;
+	test_button_region = region;
+	return true;
+}
+
+static const decoration_impl_t test_input_decoration = {
+	.name = "registry_test_input",
+	.insets = test_insets,
+	.hit_test = test_hit_test,
+	.button = test_button,
+};
+
+static void test_pointer_input(void) {
+	decoration_t id = decoration_register(&test_input_decoration);
+	CHECK(id != DECORATION_INVALID);
+
+	client_t client = {0};
+	client.state = STATE_TILED;
+	view_t view = {0};
+	view.client = &client;
+	view.decoration = id;
+
+	decoration_hit_t hit = {0};
+	CHECK(!decoration_hit_local(&view, 2, 2, &hit)); // content passes through
+	CHECK(!decoration_hit_local(&view, 30, 2, &hit));
+	CHECK(!decoration_hit_local(&view, 12, 20, &hit));
+
+	CHECK(decoration_hit_local(&view, 14, 3, &hit));
+	CHECK(hit.view == &view);
+	CHECK(hit.region == DECORATION_REGION_BUTTON);
+	CHECK(hit.lx == 14 && hit.ly == 3);
+	CHECK_STREQ(decoration_pointer_cursor(&hit), "pointer");
+
+	// the plugin button callback consumes the click
+	test_button_used = false;
+	CHECK(decoration_pointer_button(&view, &hit, BTN_LEFT, true));
+	CHECK(test_button_used);
+	CHECK(test_button_lx == 14 && test_button_ly == 3);
+	CHECK(test_button_region == DECORATION_REGION_BUTTON);
+
+	// default regions get default cursors
+	CHECK(decoration_hit_local(&view, 6, 2, &hit));
+	CHECK(hit.region == DECORATION_REGION_CLOSE);
+	CHECK_STREQ(decoration_pointer_cursor(&hit), "pointer");
+	CHECK(decoration_hit_local(&view, -1, 2, &hit));
+	CHECK(hit.region == DECORATION_REGION_RESIZE);
+	CHECK(hit.edges == WLR_EDGE_RIGHT);
+	CHECK_STREQ(decoration_pointer_cursor(&hit), "ew-resize");
+
+	hit.region = DECORATION_REGION_TITLE;
+	CHECK_STREQ(decoration_pointer_cursor(&hit), "move");
+	hit.region = DECORATION_REGION_NONE;
+	CHECK_STREQ(decoration_pointer_cursor(&hit), "default");
+}
+
 int main(void) {
 	decoration_init();
 	test_builtin_registry();
@@ -274,6 +369,7 @@ int main(void) {
 	test_registration();
 	test_selection();
 	test_setting_access();
+	test_pointer_input();
 	test_ipc_values();
 	printf("%d checks passed\n", test_checks);
 	return test_failures ? 1 : 0;

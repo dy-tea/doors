@@ -9,6 +9,7 @@ frame_plugin = shared_module(
 	dependencies: [
 		dependency('wayland-server'),
 		dependency('glib-2.0'),
+		dependency('cairo'),
 		dependency('wlroots-0.21', version: ['>=0.21.0', '<0.22.0']),
 	],
 )
