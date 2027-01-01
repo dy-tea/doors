@@ -455,12 +455,12 @@ bool overview_open(void) {
 	overview.output_box.y = output->ly;
 
 	wlr_scene_node_set_enabled(&overview.tree->node, true);
-	overview_refresh();
 	overview_hide_desktops(output);
 	overview_overview_submap_enter();
 
 	// keep windows on hidden desktops unsuspended so their thumbnails update
 	workspace_update_visibility(output, output->desk);
+	overview_refresh();
 
 	if (!animation_start_overview(output, true)) {
 		overview.progress = 1.0;

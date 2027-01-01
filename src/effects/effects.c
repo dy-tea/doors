@@ -3148,6 +3148,53 @@ static bool effects_border_pending(output_t *output) {
 	return false;
 }
 
+// render shader borders for toplevels whose border changed
+static void render_dirty_borders(output_t *output) {
+	view_t *tl;
+	wl_list_for_each(tl, &server.views, link) {
+		if (!tl->rounded)
+			continue;
+		if (!view_on_output(tl, output))
+			continue;
+		client_t *c = tl->node->client;
+
+		// use shader if rounded corners or a gradient is set
+		bool has_gradient = (tl->rounded->gradient_count >= 2);
+		if (c->border_radius <= 0.0f && !has_gradient) {
+			tl->rounded->border_dirty = false;
+			continue;
+		}
+
+		// fullscreen toplevels never show their rounded border
+		if (c->state == STATE_FULLSCREEN) {
+			if (tl->rounded->border_shader_node)
+				wlr_scene_node_set_enabled(&tl->rounded->border_shader_node->node, false);
+			tl->rounded->border_dirty = false;
+			continue;
+		}
+
+		if (transaction_layout_pending(tl->node))
+			continue;
+
+		struct wlr_box content = effects_rounded_frame_rect(tl);
+
+		if (tl->geometry.width <= 0 || tl->geometry.height <= 0)
+			continue;
+
+		float scale = tl->node->output->wlr_output->scale;
+		int bw = node_border_width(tl->node);
+		if (tl->rounded->border_shader_origin_x != round_px(((double)content.x - bw) * scale) ||
+			tl->rounded->border_shader_origin_y != round_px(((double)content.y - bw) * scale))
+			tl->rounded->border_dirty = true;
+
+		if (!tl->rounded->border_dirty)
+			continue;
+
+		render_view_border(tl, content);
+		tl->rounded->border_dirty = false;
+	}
+}
+
 // invalidate cached backdrop and blur buffers after active desktop changes
 static void invalidate_output_backdrop(effects_output_t *ctx) {
 	ctx->shared_bg_valid = false;
@@ -3212,6 +3259,116 @@ static bool workspace_effect_buffers_missing(output_t *output) {
 	}
 
 	return false;
+}
+
+static bool snapshot_effects_active = false;
+
+// forget cached backdrop and blur buffers for later rebuild
+static void effects_reset_backdrop_cache(effects_output_t *ctx) {
+	ctx->shared_bg_valid = false;
+	ctx->combined_bg_valid = false;
+	ctx->frame_capture.valid = false;
+	ctx->frame_capture.generation = 0;
+	ctx->combined_frame_capture.valid = false;
+	ctx->combined_frame_capture.generation = 0;
+	ctx->blur_gen = 0;
+	ctx->mica_gen = 0;
+	ctx->mica_dirty = true;
+	ctx->mica_src_valid = false;
+	ctx->layer_blur_gen = 0;
+	ctx->workspace_buffers_invalid = true;
+	pixman_region32_clear(&ctx->moving_blur_region);
+	pixman_region32_clear(&ctx->moving_content_region);
+}
+
+void effects_snapshot_prepare(output_t *output) {
+	if (!effects_state.available || output == NULL)
+		return;
+	effects_output_t *ctx = output->effects;
+	if (ctx == NULL)
+		return;
+
+	bool any_blur = false;
+	bool any_mica = false;
+	bool any_acrylic = false;
+	bool border_dirty = false;
+	view_t *tl;
+	wl_list_for_each(tl, &server.views, link) {
+		if (!view_on_output(tl, output))
+			continue;
+		if (tl->rounded && tl->rounded->border_dirty)
+			border_dirty = true;
+		if (!tl->blur)
+			continue;
+		if (settings.blur_enabled && blur_count(tl->blur) > 0)
+			any_blur = true;
+		if (settings.mica_enabled && tl->blur->mica_node)
+			any_mica = true;
+		if (settings.blur_enabled && tl->blur->acrylic_node)
+			any_acrylic = true;
+	}
+	const bool has_backdrop_effects = any_blur || any_mica || any_acrylic;
+	const bool rounded_dirty = rounded_is_dirty(output);
+	if (!rounded_dirty && !border_dirty && !has_backdrop_effects)
+		return;
+
+	if (rounded_dirty && effects_backend->flush_staging)
+		effects_backend->flush_staging();
+	effects_backend->frame_begin();
+	const bool rounded_updated = process_rounded_surfaces(output);
+	if (rounded_updated)
+		effects_backend->frame_flush();
+	render_dirty_borders(output);
+
+	if (has_backdrop_effects) {
+		snapshot_effects_active = true;
+		effects_reset_backdrop_cache(ctx);
+		pixman_region32_clear(&ctx->damage_logical);
+
+		be_effect_resource_t shared_bg = {0};
+		if (settings.blur_enabled && (any_blur || any_acrylic))
+			shared_bg = capture_backdrop(output, ctx, false, NULL, NULL);
+		if (any_blur && rebuild_live_blur(output, shared_bg))
+			push_blur_to_toplevels(output);
+		if (any_acrylic) {
+			rebuild_live_acrylic(output, NULL, shared_bg, false);
+			push_acrylic_to_toplevels(output);
+		}
+		if (any_mica) {
+			be_effect_resource_t mica_bg = shared_bg.valid ? shared_bg : capture_backdrop(output, ctx, true,
+				NULL, NULL);
+			if (mica_bg.valid)
+				rebuild_mica(output, mica_bg);
+			push_mica_to_toplevels(output);
+		}
+	}
+	effects_backend->frame_end();
+}
+
+void effects_snapshot_restore(output_t *output) {
+	if (!effects_state.available || !snapshot_effects_active || output == NULL)
+		return;
+	snapshot_effects_active = false;
+	effects_output_t *ctx = output->effects;
+	if (ctx == NULL)
+		return;
+	effects_reset_backdrop_cache(ctx);
+	pixman_region32_clear(&ctx->damage_logical);
+
+	// force live pass to rebuild per-window blur and acrylic buffers
+	view_t *tl;
+	wl_list_for_each(tl, &server.views, link) {
+		if (!tl->blur)
+			continue;
+		if (tl->blur->acrylic_buf) {
+			if (tl->blur->acrylic_node && tl->blur->acrylic_node->buffer == tl->blur->acrylic_buf)
+				wlr_scene_buffer_set_buffer(tl->blur->acrylic_node, NULL);
+			effects_destroy_buffer(&tl->blur->acrylic_buf, tl->blur->acrylic_native);
+		}
+		tl->blur->blur_mask_valid = false;
+		tl->blur->blur_mask_gen = 0;
+		tl->blur->mica_win_valid = false;
+	}
 }
 
 void effects_output_frame(output_t *output) {
@@ -3478,51 +3635,7 @@ void effects_output_frame(output_t *output) {
 after_capture:
 
 	// shader border
-	{
-		view_t *tl;
-		wl_list_for_each(tl, &server.views, link) {
-			if (!tl->rounded)
-				continue;
-			if (!view_on_output(tl, output))
-				continue;
-			client_t *c = tl->node->client;
-
-			// use shader if rounded corners or a gradient is set
-			bool has_gradient = (tl->rounded->gradient_count >= 2);
-			if (c->border_radius <= 0.0f && !has_gradient) {
-				tl->rounded->border_dirty = false;
-				continue;
-			}
-
-			// fullscreen toplevels never show their rounded border
-			if (c->state == STATE_FULLSCREEN) {
-				if (tl->rounded->border_shader_node)
-					wlr_scene_node_set_enabled(&tl->rounded->border_shader_node->node, false);
-				tl->rounded->border_dirty = false;
-				continue;
-			}
-
-			if (transaction_layout_pending(tl->node))
-				continue;
-
-			struct wlr_box content = effects_rounded_frame_rect(tl);
-
-			if (tl->geometry.width <= 0 || tl->geometry.height <= 0)
-				continue;
-
-			float scale = tl->node->output->wlr_output->scale;
-			int bw = node_border_width(tl->node);
-			if (tl->rounded->border_shader_origin_x != round_px(((double)content.x - bw) * scale) ||
-				tl->rounded->border_shader_origin_y != round_px(((double)content.y - bw) * scale))
-				tl->rounded->border_dirty = true;
-
-			if (!tl->rounded->border_dirty)
-				continue;
-
-			render_view_border(tl, content);
-			tl->rounded->border_dirty = false;
-		}
-	}
+	render_dirty_borders(output);
 
 	if (settings.screen_shader_enabled && ctx->screen_shader_node)
 		if (!ctx->screen_shader_node->node.enabled || !pixman_region32_empty(&ctx->damage_logical))

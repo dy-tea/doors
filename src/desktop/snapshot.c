@@ -1,11 +1,11 @@
 #include "desktop/capture_output.h"
 #include "desktop/snapshot.h"
+#include "effects/effects.h"
 #include "output/output.h"
 #include "protocol/workspace.h"
 #include "server.h"
 #include "surface.h"
 #include "tabs.h"
-#include "view.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -211,26 +211,14 @@ bool desktop_snapshot_capture_excluding(output_t *output, desktop_t *desktop,
 			set_node_enabled_saved(&saved, root_child, false);
 	}
 
-	// only the target desktop roots stay enabled; other roots and all overlay
-	// trees (shell layers, IME popups, shader, drag and lock) are hidden.
-	// The background layer stays visible so snapshots show the wallpaper.
 	for (size_t i = 1; i < stack_count; i++) {
 		struct wlr_scene_tree *keep = target_tree_for_stack(desktop, i);
 		hide_tree_children(stacks[i], keep, &saved);
 	}
 
-	// rounded corners and shader borders are built by the effects pass; use the
-	// plain client buffers in snapshots so they never render black
-	wl_list_for_each(view, &server.views, link) {
-		if (!view->mapped || view->node == NULL || view->node->client == NULL ||
-			view->node->desktop != desktop || view->rounded == NULL)
-			continue;
-		surface_rounded_clear_buffers(view);
-		if (view->rounded->border_shader_node)
-			set_node_enabled_saved(&saved, &view->rounded->border_shader_node->node, false);
-	}
-
 	if (!saved.failed) {
+		effects_snapshot_prepare(output);
+
 		struct wlr_output_state state;
 		wlr_output_state_init(&state);
 		wlr_output_state_set_enabled(&state, true);
@@ -239,6 +227,7 @@ bool desktop_snapshot_capture_excluding(output_t *output, desktop_t *desktop,
 		wlr_scene_output_set_position(capture->scene_output, output->lx, output->ly);
 		wlr_damage_ring_add_whole(&capture->scene_output->damage_ring);
 		const bool ok = wlr_scene_output_build_state(capture->scene_output, &state, NULL);
+		effects_snapshot_restore(output);
 		wlr_scene_output_set_position(capture->scene_output, -0x7fff, -0x7fff);
 
 		if (ok && state.buffer != NULL) {
@@ -257,15 +246,6 @@ bool desktop_snapshot_capture_excluding(output_t *output, desktop_t *desktop,
 		desktop_scene_set_position(desktop, saved_x, saved_y);
 	if (!tabs_were_visible)
 		tabs_update_desktop_visibility(desktop, false);
-
-	wl_list_for_each(view, &server.views, link) {
-		if (!view->mapped || view->node == NULL || view->node->client == NULL ||
-			view->node->desktop != desktop || view->rounded == NULL)
-			continue;
-		view->rounded->round_dirty = true;
-		view->rounded->border_dirty = true;
-		surface_rounded_damage_output(view);
-	}
 
 	if (snapshot->buffer == NULL) {
 		wlr_log(WLR_ERROR, "Failed to capture snapshot of desktop %s", desktop->name);
