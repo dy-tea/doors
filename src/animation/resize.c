@@ -82,11 +82,6 @@ bool animation_start_resize(view_t *view, struct wlr_box from, struct wlr_box to
 	if (abs(to.width - from.width) < 10 && abs(to.height - from.height) < 10)
 		return false;
 
-	if (animation_node_has_fade(view->node)) {
-		wlr_scene_node_set_position(&view->scene_tree->node, to.x, to.y);
-		return false;
-	}
-
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 
@@ -383,16 +378,25 @@ void animation_update_resize_entry(animation_entry_t *entry) {
 bool animation_is_resizing(node_t *node) {
 	if (!node)
 		return false;
-	const animation_entry_t *entry = animation_entry_find(node);
-	return entry && entry->kind == ANIM_KIND_RESIZE;
+	animation_entry_t *entry;
+	wl_list_for_each(entry, animation_list(), link)
+		if (entry->node == node && entry->kind == ANIM_KIND_RESIZE)
+			return true;
+	return false;
 }
 
 bool animation_get_resize_border(view_t *view, struct wlr_box *offset, struct wlr_box *size) {
 	if (!view || !view->node)
 		return false;
 
-	animation_entry_t *entry = animation_entry_find(view->node);
-	if (!entry || entry->kind != ANIM_KIND_RESIZE)
+	animation_entry_t *entry = NULL;
+	animation_entry_t *it;
+	wl_list_for_each(it, animation_list(), link)
+		if (it->node == view->node && it->kind == ANIM_KIND_RESIZE) {
+			entry = it;
+		break;
+	}
+	if (!entry)
 		return false;
 
 	if (offset)

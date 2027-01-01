@@ -37,7 +37,6 @@ typedef struct {
 	bool use_spring;
 	double spring_position;
 	double spring_velocity;
-	double spring_accumulator;
 	struct timespec spring_last_tick;
 	bool spring_done;
 	char curve_name[64];

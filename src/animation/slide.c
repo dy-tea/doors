@@ -130,8 +130,11 @@ bool animation_workspace_switch_active(const output_t *output) {
 }
 
 bool animation_node_workspace_slide_out(const node_t *node) {
-	const animation_entry_t *entry = animation_entry_find(node);
-	return entry && entry->kind == ANIM_KIND_WORKSPACE_SLIDE && entry->slide_out;
+	animation_entry_t *entry;
+	wl_list_for_each(entry, animation_list(), link)
+		if (entry->node == node && entry->kind == ANIM_KIND_WORKSPACE_SLIDE)
+			return entry->slide_out;
+	return false;
 }
 
 static void configure_slide_entry(animation_entry_t *entry, output_t *output,

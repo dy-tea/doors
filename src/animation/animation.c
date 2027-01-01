@@ -20,9 +20,6 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_scene.h>
 
-#define SPRING_FIXED_DT 0.001
-#define SPRING_MAX_STEPS 10
-
 static struct wl_list animations;
 static uint32_t animation_duration_ms = 180;
 
@@ -51,13 +48,14 @@ void animation_entry_apply_config(animation_entry_t *entry, const enum animation
 
 	animation_type_config_t *cfg = &anim_type_configs[type];
 
+	entry->use_spring = false;
+
 	// spring takes priority over bezier
 	if (cfg->spring_name[0] != '\0' && spring_exists(cfg->spring_name)) {
 		entry->use_spring = true;
 		entry->spring_position = 0.0;
 		entry->spring_velocity = 0.0;
 		entry->spring_done = false;
-		entry->spring_accumulator = 0.0;
 		clock_gettime(CLOCK_MONOTONIC, &entry->spring_last_tick);
 		snprintf(entry->curve_name, sizeof(entry->curve_name), "%s", cfg->spring_name);
 		return;
@@ -123,18 +121,35 @@ animation_entry_t *animation_entry_create(void) {
 	return entry;
 }
 
+static bool animation_entry_is_fade(const animation_entry_t *entry) {
+	return entry->kind == ANIM_KIND_FADE_IN || entry->kind == ANIM_KIND_FADE_OUT;
+}
+
 animation_entry_t *animation_entry_find(const node_t *node) {
 	animation_entry_t *entry;
 	wl_list_for_each(entry, &animations, link)
-		if (entry->node == node)
+		if (entry->node == node && !animation_entry_is_fade(entry))
+			return entry;
+
+	return NULL;
+}
+
+static animation_entry_t *animation_entry_find_fade(const node_t *node) {
+	animation_entry_t *entry;
+	wl_list_for_each(entry, &animations, link)
+		if (entry->node == node && animation_entry_is_fade(entry))
 			return entry;
 
 	return NULL;
 }
 
 bool animation_node_has_fade(const node_t *node) {
-	const animation_entry_t *entry = animation_entry_find(node);
-	return entry != NULL && entry->from_opacity != entry->to_opacity;
+	animation_entry_t *entry;
+	wl_list_for_each(entry, &animations, link)
+		if (entry->node == node && entry->from_opacity != entry->to_opacity)
+			return true;
+
+	return false;
 }
 
 bool animation_is_opacity_fading(view_t *view) {
@@ -201,22 +216,20 @@ void animation_schedule_output(output_t *output) {
 	output_schedule_frame(output);
 }
 
+static double animation_opacity_eased(const animation_entry_t *entry) {
+	return CLAMP(entry->eased, 0.0, 1.0);
+}
+
 static void animation_entry_tick(animation_entry_t *entry, const struct timespec now) {
 	if (entry->use_spring) {
 		const double elapsed = elapsed_ms(entry->spring_last_tick, now) / 1000.0;
 		entry->spring_last_tick = now;
-		entry->spring_accumulator += elapsed;
 
 		const spring_curve_t *curve = spring_find(entry->curve_name);
 
 		if (curve) {
-			int remaining = SPRING_MAX_STEPS;
-			while (entry->spring_accumulator >= SPRING_FIXED_DT && remaining > 0 && !entry->spring_done) {
-				entry->eased = spring_evaluate(curve, SPRING_FIXED_DT, &entry->spring_position,
-					&entry->spring_velocity, &entry->spring_done);
-				entry->spring_accumulator -= SPRING_FIXED_DT;
-				remaining--;
-			}
+			entry->eased = spring_evaluate(curve, elapsed, &entry->spring_position, &entry->spring_velocity,
+				&entry->spring_done);
 		} else {
 			entry->eased = 1.0;
 			entry->spring_done = true;
@@ -322,12 +335,15 @@ static void animation_entry_cancel(animation_entry_t *entry) {
 }
 
 void animation_cancel_node(const node_t *node) {
-	animation_entry_t *entry = animation_entry_find(node);
-	if (!entry)
+	if (!node)
 		return;
-
-	wlr_log(WLR_DEBUG, "Cancel node %u entry=%p", node ? node->id : 0, (void *)entry);
-	animation_entry_cancel(entry);
+	animation_entry_t *entry, *tmp;
+	wl_list_for_each_safe(entry, tmp, &animations, link) {
+		if (entry->node != node)
+			continue;
+		wlr_log(WLR_DEBUG, "Cancel node %u entry=%p", node ? node->id : 0, (void *)entry);
+		animation_entry_cancel(entry);
+	}
 }
 
 void animation_cancel_view(view_t *view) {
@@ -414,9 +430,10 @@ bool animation_fade_in(view_t *view) {
 	if (view->node->client->flags.anim_disabled)
 		return false;
 
-	animation_entry_t *entry = animation_entry_find(view->node);
+	animation_entry_t *entry = animation_entry_find_fade(view->node);
 	if (entry) {
 		entry->kind = ANIM_KIND_FADE_IN;
+		entry->view = view;
 		entry->from_opacity = 0.0f;
 		entry->to_opacity = view->node->client->opacity;
 		entry->view = view;
@@ -434,6 +451,7 @@ bool animation_fade_in(view_t *view) {
 			return false;
 
 		entry->kind = ANIM_KIND_FADE_IN;
+		entry->view = view;
 		entry->node = view->node;
 		entry->scene_tree = view->scene_tree;
 		entry->output = view->node->output;
@@ -647,7 +665,8 @@ bool animation_get_opacity_progress(view_t *view, float *out) {
 		if (entry->node != view->node || entry->from_opacity == entry->to_opacity)
 			continue;
 		if (out)
-			*out = (float)(entry->from_opacity + (entry->to_opacity - entry->from_opacity) * entry->eased);
+			*out = (float)(entry->from_opacity + (entry->to_opacity - entry->from_opacity) *
+				animation_opacity_eased(entry));
 		return true;
 	}
 	return false;
@@ -836,7 +855,7 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 				free(entry);
 			} else {
 				const float opacity = (float)(entry->from_opacity + (entry->to_opacity - entry->from_opacity) *
-					entry->eased);
+					animation_opacity_eased(entry));
 				surface_set_opacity(&entry->scene_tree->node, opacity);
 				active = true;
 			}
@@ -884,7 +903,8 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 				active = true;
 			}
 		} else {
-			animation_apply_slide_position(entry);
+			if (!animation_entry_is_fade(entry))
+				animation_apply_slide_position(entry);
 
 			if (entry->kind == ANIM_KIND_WORKSPACE_SLIDE)
 				animation_update_blur_slide(output, entry);
@@ -903,7 +923,7 @@ bool animation_update_output(output_t *output, const struct timespec now) {
 			} else {
 				if (entry->from_opacity != entry->to_opacity) {
 					const float cur_opacity = (float)(entry->from_opacity + (entry->to_opacity -
-						entry->from_opacity) * entry->eased);
+						entry->from_opacity) * animation_opacity_eased(entry));
 					surface_set_opacity(&entry->scene_tree->node, cur_opacity);
 				}
 				active = true;
