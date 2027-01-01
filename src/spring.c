@@ -59,62 +59,82 @@ double spring_evaluate(const spring_curve_t *curve, double dt, double *position,
 	if (!curve || !position || !velocity)
 		return position != NULL ? *position : 0.0;
 
-	double p = *position;
-	double v = *velocity;
-	double dT = p - 1.0;
-
-	// frequency (rad/s) from stiffness and mass
-	if (curve->mass <= 0.0 || curve->stiffness <= 0.0)
-		return *position;
-
-	const double o = sqrt(curve->stiffness / curve->mass);
-	const double denom = 2.0 * sqrt(curve->stiffness * curve->mass);
-	if (denom <= 0.0)
-		return *position;
-	const double zeta = curve->damping / denom;
-
-	if (zeta < 1.0) {
-		// underdamped
-		const double od = o * sqrt(1.0 - zeta * zeta);
-		const double sinTerm = sin(od * dt);
-		const double cosTerm = cos(od * dt);
-		const double expTerm = exp(-zeta * o * dt);
-
-		const double c1 = dT;
-		const double c2 = (v + zeta * o * dT) / od;
-
-		p = 1.0 + expTerm * (c1 * cosTerm + c2 * sinTerm);
-		v = expTerm * ((-c1 * zeta * o + c2 * od) * cosTerm + (-c2 * zeta * o - c1 * od) * sinTerm);
-	} else if (zeta == 1.0) {
-		// critically damped
-		const double c1 = dT;
-		const double c2 = v + o * dT;
-
-		const double expTerm = exp(-o * dt);
-
-		p = 1.0 + expTerm * (c1 + c2 * dt);
-		v = expTerm * (v - c2 * o * dt);
-	} else {
-		// overdamped
-		const double sqrtTerm = sqrt(zeta * zeta - 1.0);
-		const double r1 = -o * (zeta - sqrtTerm);
-		const double r2 = -o * (zeta + sqrtTerm);
-
-		const double c2 = (v - r1 * dT) / (r2 - r1);
-		const double c1 = dT - c2;
-
-		const double expTerm1 = exp(r1 * dt);
-		const double expTerm2 = exp(r2 * dt);
-
-		p = 1.0 + c1 * expTerm1 + c2 * expTerm2;
-		v = c1 * r1 * expTerm1 + c2 * r2 * expTerm2;
-	}
-
+	double v = 0.0;
+	const double p = spring_evaluate_at(curve, dt, *position, 1.0, *velocity, &v, done);
 	*position = p;
 	*velocity = v;
+	return p;
+}
 
+double spring_evaluate_at(const spring_curve_t *curve, double t, double from, double to,
+		double initial_velocity, double *velocity, bool *done) {
+	if (!curve)
+		return from;
+	if (t <= 0.0) {
+		if (velocity)
+			*velocity = initial_velocity;
+		if (done)
+			*done = false;
+		return from;
+	}
+	if (curve->mass <= 0.0 || curve->stiffness <= 0.0) {
+		if (velocity)
+			*velocity = 0.0;
+		if (done)
+			*done = true;
+		return from;
+	}
+
+	const double beta = curve->damping / (2.0 * curve->mass);
+	const double omega0 = sqrt(curve->stiffness / curve->mass);
+	const double x0 = from - to;
+	const double v0 = initial_velocity;
+	const double envelope = exp(-beta * t);
+	const double f32_eps = 1.1920929e-7;
+	double p, v;
+
+	if (fabs(beta - omega0) <= f32_eps) {
+		// critically damped
+		const double c2 = beta * x0 + v0;
+		p = to + envelope * (x0 + c2 * t);
+		v = envelope * (v0 - c2 * beta * t);
+	} else if (beta < omega0) {
+		// underdamped
+		const double omega1 = sqrt(omega0 * omega0 - beta * beta);
+		const double sinTerm = sin(omega1 * t);
+		const double cosTerm = cos(omega1 * t);
+		const double c2 = (beta * x0 + v0) / omega1;
+		p = to + envelope * (x0 * cosTerm + c2 * sinTerm);
+		v = envelope * ((-beta * x0 + c2 * omega1) * cosTerm + (-beta * c2 - x0 * omega1) * sinTerm);
+	} else {
+		// overdamped
+		const double omega2 = sqrt(beta * beta - omega0 * omega0);
+		const double coshTerm = cosh(omega2 * t);
+		const double sinhTerm = sinh(omega2 * t);
+		const double c2 = (beta * x0 + v0) / omega2;
+		p = to + envelope * (x0 * coshTerm + c2 * sinhTerm);
+		v = envelope * ((-beta * x0 + c2 * omega2) * coshTerm + (-beta * c2 + x0 * omega2) * sinhTerm);
+	}
+
+	// protect against numerical instability
+	if (!isfinite(p) || !isfinite(v)) {
+		p = to;
+		v = 0.0;
+	}
+	const double range = fabs(to - from) * 10.0;
+	if (range > 0.0) {
+		const double lo = (from < to ? from : to) - range;
+		const double hi = (from < to ? to : from) + range;
+		if (p < lo)
+			p = lo;
+		else if (p > hi)
+			p = hi;
+	}
+
+	if (velocity)
+		*velocity = v;
 	if (done)
-		*done = fabs(p - 1.0) < curve->value_epsilon && fabs(v) < curve->velocity_epsilon;
+		*done = fabs(p - to) < curve->value_epsilon && fabs(v) < curve->velocity_epsilon;
 
 	return p;
 }

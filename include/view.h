@@ -164,6 +164,7 @@ void view_destroy_foreign_toplevels(view_t *view);
 
 void view_save_buffer(view_t *view);
 void view_crop_saved_buffer(view_t *view, struct wlr_box box, struct wlr_box *visible);
+void view_scale_saved_buffer_cover(view_t *view, int width, int height);
 void view_set_resize_content(view_t *view, bool live);
 void view_remove_saved_buffer(view_t *view);
 void view_send_frame_done(view_t *view);

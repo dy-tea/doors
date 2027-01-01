@@ -35,14 +35,15 @@ typedef struct {
 	output_t *output;
 	float from_opacity, to_opacity;
 	bool use_spring;
-	double spring_position;
-	double spring_velocity;
-	struct timespec spring_last_tick;
+	double spring_velocity, spring_initial_velocity;
+	struct timespec spring_start;
 	bool spring_done;
+	bool spring_clamped;
 	char curve_name[64];
 	double eased;
 	double progress;
 	bool resize_grow_phase;
+	bool resize_target_snapshot_ready;
 	bool overview_open_target;
 	double from_progress, to_progress;
 } animation_entry_t;
@@ -71,6 +72,7 @@ bool animation_type_enabled(enum animation_type type);
 
 animation_entry_t *animation_entry_create(void);
 animation_entry_t *animation_entry_find(const node_t *node);
+void animation_entry_tick(animation_entry_t *entry, const struct timespec now);
 bool animation_node_has_fade(const node_t *node);
 void animation_entry_apply_config(animation_entry_t *entry, enum animation_type type);
 void animation_schedule_output(output_t *output);

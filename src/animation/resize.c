@@ -35,6 +35,8 @@ bool animation_entry_box(const animation_entry_t *entry, struct wlr_box *out) {
 			grow_e = e * 2.0 - 1.0;
 			if (grow_e < 0.0)
 				grow_e = 0.0;
+			if (grow_e > 1.0)
+				grow_e = 1.0;
 		}
 		ew = grow_w ? grow_e : shrink_e;
 		eh = grow_w ? shrink_e : grow_e;
@@ -86,8 +88,24 @@ bool animation_start_resize(view_t *view, struct wlr_box from, struct wlr_box to
 	clock_gettime(CLOCK_MONOTONIC, &now);
 
 	animation_entry_t *entry = animation_entry_find(view->node);
+	double carry_velocity = 0.0;
 	if (entry) {
+		const struct wlr_box old_from = entry->from;
+		const struct wlr_box old_to = entry->to;
+		animation_entry_tick(entry, now);
 		animation_entry_box(entry, &from);
+		const double v_e = entry->spring_clamped ? 0.0 : entry->spring_velocity;
+		const double vx = (double)(old_to.x - old_from.x) * v_e;
+		const double vy = (double)(old_to.y - old_from.y) * v_e;
+		const double vw = (double)(old_to.width - old_from.width) * v_e;
+		const double vh = (double)(old_to.height - old_from.height) * v_e;
+		const double dx = (double)(to.x - from.x);
+		const double dy = (double)(to.y - from.y);
+		const double dw = (double)(to.width - from.width);
+		const double dh = (double)(to.height - from.height);
+		const double denom = dx * dx + dy * dy + dw * dw + dh * dh;
+		if (denom > 0.0)
+			carry_velocity = (vx * dx + vy * dy + vw * dw + vh * dh) / denom;
 	} else {
 		entry = animation_entry_create();
 		if (!entry)
@@ -102,6 +120,8 @@ bool animation_start_resize(view_t *view, struct wlr_box from, struct wlr_box to
 	entry->from = from;
 	entry->to = to;
 	entry->resize_grow_phase = false;
+	const bool growing = to.width >= from.width && to.height >= from.height;
+	entry->resize_target_snapshot_ready = !growing;
 	entry->start = now;
 	entry->duration_ms = animation_get_duration();
 	entry->from_opacity = view->node->client->opacity;
@@ -109,6 +129,13 @@ bool animation_start_resize(view_t *view, struct wlr_box from, struct wlr_box to
 	entry->eased = 0.0;
 	entry->progress = 0.0;
 	animation_entry_apply_config(entry, ANIM_TYPE_RESIZE);
+	if (entry->use_spring)
+		entry->spring_initial_velocity = carry_velocity;
+
+	if (growing) {
+		view_remove_saved_buffer(view);
+		view_save_buffer(view);
+	}
 
 	// position scene tree at start of animation
 	wlr_scene_node_set_position(&view->scene_tree->node, from.x, from.y);
@@ -179,6 +206,8 @@ static void resize_layout_frozen(animation_entry_t *entry, const struct wlr_box 
 		content.height >= content_area.height;
 	int anchor_x = resize_entry_anchor(entry, true);
 	int anchor_y = resize_entry_anchor(entry, false);
+	const int raw_anchor_x = anchor_x;
+	const int raw_anchor_y = anchor_y;
 	// pin snapshot to start when client can fill final slot
 	const struct wlr_box target_content = view_frame_to_content((struct wlr_box){
 		.width = entry->to.width,
@@ -190,14 +219,32 @@ static void resize_layout_frozen(animation_entry_t *entry, const struct wlr_box 
 		anchor_x = -1;
 	if (anchor_y > 0 && target_content.height > 0 && (min_h == 0 || target_content.height >= min_h))
 		anchor_y = -1;
+	const bool crossing = resize_entry_crosses_axes(entry);
+	const bool growing = entry->to.width >= entry->from.width &&
+		entry->to.height >= entry->from.height;
 	int ax = 0, ay = 0;
-	if (live_covers &&
-			(resize_entry_crosses_axes(entry) ? entry->resize_grow_phase : (view->content_tree->node.enabled ||
-			!saved_covers))) {
-		// reveal live client buffer
+	if (crossing && !entry->resize_grow_phase && saved_covers) {
+		// crop snapshot
+		view_set_resize_content(view, false);
+		ax = view_anchor_offset(anchor_x, content_area.width, content.width);
+		ay = view_anchor_offset(anchor_y, content_area.height, content.height);
+		const struct wlr_box crop = {
+			.x = content.x - ax,
+			.y = content.y - ay,
+			.width = content_area.width,
+			.height = content_area.height,
+		};
+		struct wlr_box visible = {0};
+		view_crop_saved_buffer(view, crop, &visible);
+		if (visible.width > 0 && visible.height > 0) {
+			wlr_scene_node_set_position(&view->saved_surface_tree->node, insets.left + ax - content.x,
+				insets.top + ay - content.y);
+		}
+	} else if (crossing || (growing && (live_covers || !entry->resize_target_snapshot_ready))) {
+		// mixed-axis
 		view_set_resize_content(view, true);
-		ax = view_anchor_offset(anchor_x, content_area.width, geo_w);
-		ay = view_anchor_offset(anchor_y, content_area.height, geo_h);
+		ax = view_anchor_offset(crossing ? raw_anchor_x : anchor_x, content_area.width, geo_w);
+		ay = view_anchor_offset(crossing ? raw_anchor_y : anchor_y, content_area.height, geo_h);
 		struct wlr_box clip = {
 			.x = view->geometry.x - ax,
 			.y = view->geometry.y - ay,
@@ -206,6 +253,13 @@ static void resize_layout_frozen(animation_entry_t *entry, const struct wlr_box 
 		};
 		wlr_scene_subsurface_tree_set_clip(&view->content_tree->node, &clip);
 		wlr_scene_node_set_position(&view->content_tree->node, insets.left + ax, insets.top + ay);
+	} else if (!saved_covers) {
+		// snapshot smaller than frame: scale uniformly as a last resort
+		view_set_resize_content(view, false);
+		ax = 0;
+		ay = 0;
+		view_scale_saved_buffer_cover(view, content_area.width, content_area.height);
+		wlr_scene_node_set_position(&view->saved_surface_tree->node, insets.left, insets.top);
 	} else {
 		// crop snapshot to animated frame at native scale
 		view_set_resize_content(view, false);
@@ -224,7 +278,7 @@ static void resize_layout_frozen(animation_entry_t *entry, const struct wlr_box 
 				insets.top + ay - content.y);
 		}
 	}
-	// snapshot crops inside animated frame
+	wlr_scene_node_set_position(&view->content_tree->node, insets.left + ax, insets.top + ay);
 	out->content_offset = (struct wlr_box){0};
 	out->border_size.width = content_area.width + insets.left + insets.right;
 	out->border_size.height = content_area.height + insets.top + insets.bottom;
@@ -340,7 +394,6 @@ void animation_update_resize_entry(animation_entry_t *entry) {
 	// update scene tree position
 	wlr_scene_node_set_position(&entry->view->scene_tree->node, box.x, box.y);
 
-	const bool frozen = entry->view->saved_surface_tree != NULL;
 	decoration_insets_t insets = decoration_insets_for(entry->view);
 	insets.left = insets.left > 0 ? insets.left : 0;
 	insets.right = insets.right > 0 ? insets.right : 0;
@@ -351,6 +404,22 @@ void animation_update_resize_entry(animation_entry_t *entry) {
 		.width = box.width,
 		.height = box.height
 	}, insets);
+
+	if (!entry->resize_target_snapshot_ready && (entry->resize_grow_phase ||
+			(entry->to.width >= entry->from.width && entry->to.height >= entry->from.height))) {
+		const struct wlr_box target_content = view_frame_to_content((struct wlr_box){
+			.width = entry->to.width,
+			.height = entry->to.height,
+		}, insets);
+		view_remove_saved_buffer(entry->view);
+		view_save_buffer(entry->view);
+		if (entry->view->saved_surface_tree && target_content.width > 0 && target_content.height > 0 &&
+			entry->view->saved_content.width >= target_content.width &&
+			entry->view->saved_content.height >= target_content.height)
+			entry->resize_target_snapshot_ready = true;
+	}
+
+	const bool frozen = entry->view->saved_surface_tree != NULL;
 
 	// border geometry is in tile coordinates and wraps whole frame
 	resize_layout_result_t layout = {

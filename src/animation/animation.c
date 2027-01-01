@@ -53,10 +53,11 @@ void animation_entry_apply_config(animation_entry_t *entry, const enum animation
 	// spring takes priority over bezier
 	if (cfg->spring_name[0] != '\0' && spring_exists(cfg->spring_name)) {
 		entry->use_spring = true;
-		entry->spring_position = 0.0;
 		entry->spring_velocity = 0.0;
+		entry->spring_initial_velocity = 0.0;
 		entry->spring_done = false;
-		clock_gettime(CLOCK_MONOTONIC, &entry->spring_last_tick);
+		entry->spring_clamped = false;
+		entry->spring_start = entry->start;
 		snprintf(entry->curve_name, sizeof(entry->curve_name), "%s", cfg->spring_name);
 		return;
 	}
@@ -220,16 +221,20 @@ static double animation_opacity_eased(const animation_entry_t *entry) {
 	return CLAMP(entry->eased, 0.0, 1.0);
 }
 
-static void animation_entry_tick(animation_entry_t *entry, const struct timespec now) {
+void animation_entry_tick(animation_entry_t *entry, const struct timespec now) {
 	if (entry->use_spring) {
-		const double elapsed = elapsed_ms(entry->spring_last_tick, now) / 1000.0;
-		entry->spring_last_tick = now;
+		const double elapsed = elapsed_ms(entry->spring_start, now) / 1000.0;
 
 		const spring_curve_t *curve = spring_find(entry->curve_name);
 
 		if (curve) {
-			entry->eased = spring_evaluate(curve, elapsed, &entry->spring_position, &entry->spring_velocity,
-				&entry->spring_done);
+			double velocity = 0.0;
+			const double value = spring_evaluate_at(curve, elapsed, 0.0, 1.0, entry->spring_initial_velocity,
+				&velocity, &entry->spring_done);
+			entry->spring_velocity = velocity;
+			if (!entry->spring_clamped && value >= 1.0 - curve->value_epsilon)
+				entry->spring_clamped = true;
+			entry->eased = entry->spring_clamped ? 1.0 : value;
 		} else {
 			entry->eased = 1.0;
 			entry->spring_done = true;
@@ -745,15 +750,27 @@ bool animation_apply_geometry_from(node_t *node, struct wlr_scene_tree *scene_tr
 	clock_gettime(CLOCK_MONOTONIC, &now);
 
 	animation_entry_t *entry = animation_entry_find(node);
+	double carry_velocity = 0.0;
 	if (entry) {
 		// keep running animation when layout target did not change
 		if (entry->kind == ANIM_KIND_GEOMETRY && entry->to.x == target.x && entry->to.y == target.y &&
 			entry->to.width == target.width && entry->to.height == target.height)
 			return true;
 
+		animation_entry_tick(entry, now);
 		double e = entry->eased;
+		const struct wlr_box old_from = entry->from;
+		const struct wlr_box old_to = entry->to;
 		from.x = (int)(entry->from.x + (entry->to.x - entry->from.x) * e);
 		from.y = (int)(entry->from.y + (entry->to.y - entry->from.y) * e);
+		const double v_e = entry->spring_clamped ? 0.0 : entry->spring_velocity;
+		const double vx = (double)(old_to.x - old_from.x) * v_e;
+		const double vy = (double)(old_to.y - old_from.y) * v_e;
+		const double dx = (double)(target.x - from.x);
+		const double dy = (double)(target.y - from.y);
+		const double denom = dx * dx + dy * dy;
+		if (denom > 0.0)
+			carry_velocity = (vx * dx + vy * dy) / denom;
 	} else {
 		entry = animation_entry_create();
 		if (!entry) {
@@ -774,6 +791,8 @@ bool animation_apply_geometry_from(node_t *node, struct wlr_scene_tree *scene_tr
 	entry->eased = 0.0;
 	entry->progress = 0.0;
 	animation_entry_apply_config(entry, ANIM_TYPE_GEOMETRY);
+	if (entry->use_spring)
+		entry->spring_initial_velocity = carry_velocity;
 
 	if (entry->from.x == entry->to.x && entry->from.y == entry->to.y) {
 		animation_cancel_node(node);

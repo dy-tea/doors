@@ -1123,24 +1123,6 @@ static bool scale_region(const pixman_region32_t *region, int src_w, int src_h, 
 	return true;
 }
 
-static bool clip_region(const pixman_region32_t *region, int max_w, int max_h,
-		pixman_region32_t *out) {
-	if (!region || max_w <= 0 || max_h <= 0 || !out)
-		return false;
-	pixman_region32_init(out);
-	int n_rects = 0;
-	const pixman_box32_t *boxes = pixman_region32_rectangles(region, &n_rects);
-	for (int i = 0; i < n_rects; i++) {
-		int x1 = MAX(boxes[i].x1, 0);
-		int x2 = MIN(boxes[i].x2, max_w);
-		int y1 = MAX(boxes[i].y1, 0);
-		int y2 = MIN(boxes[i].y2, max_h);
-		if (x2 > x1 && y2 > y1)
-			pixman_region32_union_rect(out, out, x1, y1, x2 - x1, y2 - y1);
-	}
-	return true;
-}
-
 // fit blur region to animated window frame during resize animation
 static bool animated_blur_region(view_t *tl, const pixman_region32_t *region, int *canvas_w,
 		int *canvas_h, pixman_region32_t *out) {
@@ -1159,21 +1141,11 @@ static bool animated_blur_region(view_t *tl, const pixman_region32_t *region, in
 
 	const int src_w = *canvas_w;
 	const int src_h = *canvas_h;
-	if (frozen_snapshot) {
-		if ((anim.width == src_w && anim.height == src_h) || !scale_region(region, src_w, src_h,
-			anim.width, anim.height, out))
-			return false;
-		*canvas_w = anim.width;
-		*canvas_h = anim.height;
-		return true;
-	}
-
-	const int dst_w = anim.width < src_w ? anim.width : src_w;
-	const int dst_h = anim.height < src_h ? anim.height : src_h;
-	if ((dst_w == src_w && dst_h == src_h) || !clip_region(region, dst_w, dst_h, out))
+	if ((anim.width == src_w && anim.height == src_h) || !scale_region(region, src_w, src_h, anim.width,
+		anim.height, out))
 		return false;
-	*canvas_w = dst_w;
-	*canvas_h = dst_h;
+	*canvas_w = anim.width;
+	*canvas_h = anim.height;
 	return true;
 }
 
@@ -3018,6 +2990,8 @@ void effects_evict_buffers(void) {
 	view_t *tl;
 	wl_list_for_each(tl, &server.views, link) {
 		bool visible = tl->node && tl->node->client && tl->node->client->flags.shown;
+		if (!visible && tl->scene_tree && animation_has_fade_out(tl->scene_tree))
+			visible = true;
 
 		if (tl->blur) {
 			// visual eviction

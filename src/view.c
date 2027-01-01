@@ -1226,6 +1226,60 @@ void view_crop_saved_buffer(view_t *view, struct wlr_box box, struct wlr_box *vi
 		*visible = union_box;
 }
 
+void view_scale_saved_buffer_cover(view_t *view, int width, int height) {
+	if (!view || !view->saved_surface_tree || width <= 0 || height <= 0)
+		return;
+
+	const struct wlr_box content = view->saved_content;
+	if (content.width <= 0 || content.height <= 0)
+		return;
+
+	double scale = (double)width / (double)content.width;
+	const double scale_y = (double)height / (double)content.height;
+	if (scale_y > scale)
+		scale = scale_y;
+	const int scaled_w = MAX(1, (int)lround((double)content.width * scale));
+	const int scaled_h = MAX(1, (int)lround((double)content.height * scale));
+	const int off_x = (width - scaled_w) / 2;
+	const int off_y = (height - scaled_h) / 2;
+	for (size_t i = 0; i < view->saved_buffer_count; i++) {
+		saved_surface_buffer_t *state = &view->saved_buffers[i];
+		struct wlr_scene_buffer *buffer = state->buffer;
+		if (!buffer)
+			continue;
+		const int sx = (int)lround((double)(state->x - content.x) * scale) + off_x;
+		const int sy = (int)lround((double)(state->y - content.y) * scale) + off_y;
+		const int sw = MAX(1, (int)lround((double)state->dst_width * scale));
+		const int sh = MAX(1, (int)lround((double)state->dst_height * scale));
+		const int vx = sx > 0 ? sx : 0;
+		const int vy = sy > 0 ? sy : 0;
+		int vx2 = sx + sw;
+		int vy2 = sy + sh;
+		if (vx2 > width)
+			vx2 = width;
+		if (vy2 > height)
+			vy2 = height;
+		if (vx2 <= vx || vy2 <= vy) {
+			wlr_scene_node_set_enabled(&buffer->node, false);
+			continue;
+		}
+		const double src_x1 = state->src_box.x + (double)(vx - sx) * state->src_box.width / sw;
+		const double src_y1 = state->src_box.y + (double)(vy - sy) * state->src_box.height / sh;
+		const double src_x2 = state->src_box.x + (double)(vx2 - sx) * state->src_box.width / sw;
+		const double src_y2 = state->src_box.y + (double)(vy2 - sy) * state->src_box.height / sh;
+		const struct wlr_fbox src = {
+			.x = src_x1,
+			.y = src_y1,
+			.width = src_x2 - src_x1,
+			.height = src_y2 - src_y1,
+		};
+		wlr_scene_node_set_enabled(&buffer->node, true);
+		wlr_scene_node_set_position(&buffer->node, vx, vy);
+		wlr_scene_buffer_set_source_box(buffer, &src);
+		wlr_scene_buffer_set_dest_size(buffer, vx2 - vx, vy2 - vy);
+	}
+}
+
 void view_set_resize_content(view_t *view, bool live) {
 	if (!view || !view->saved_surface_tree || !view->content_tree)
 		return;
