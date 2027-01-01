@@ -492,8 +492,13 @@ bool scroller_add_tile(desktop_t *d, client_t *client, const bool activate) {
 	new_col->capacity = 0;
 
 	scroller_tile_t *t = tile_grow(new_col);
-	if (!t)
+	if (!t) {
+		// roll back empty column
+		memmove(&s->columns[insert_col], &s->columns[insert_col + 1],
+			(size_t)(s->column_count - insert_col - 1) * sizeof(scroller_column_t));
+		s->column_count--;
 		return false;
+	}
 	memset(t, 0, sizeof(*t));
 	t->client = client;
 	t->height.type = SCROLLER_HEIGHT_AUTO;
@@ -741,7 +746,6 @@ static bool scroller_layout_column(scroller_column_t *col, const int gap, const 
 		return true;
 
 	int shown_count = 0;
-	double col_avail_h = area_h;
 	double total_weight = 0.0;
 	double fixed_h = 0.0;
 
@@ -751,13 +755,13 @@ static bool scroller_layout_column(scroller_column_t *col, const int gap, const 
 
 		shown_count++;
 		if (col->tiles[j].height.type == SCROLLER_HEIGHT_FIXED) {
-			fixed_h += col->tiles[j].height.value;
+			fixed_h += MAX(1.0, col->tiles[j].height.value);
 		} else if (col->tiles[j].height.type == SCROLLER_HEIGHT_PROPORTION) {
 			// proportions are absolute, so they are not part of the leftover pool
 			fixed_h += resolve_size((scroller_size_t){
 				SCROLLER_SIZE_PROPORTION,
 				col->tiles[j].height.value
-			}, (double)gap, col_avail_h);
+			}, (double)gap, area_h);
 		} else {
 			total_weight += col->tiles[j].height.value;
 		}
@@ -767,29 +771,32 @@ static bool scroller_layout_column(scroller_column_t *col, const int gap, const 
 		return true;
 
 	const double gaps_total = (double)gap * (shown_count + 1);
-	const double auto_avail = col_avail_h - gaps_total - fixed_h;
+	// height left for tiles after the gaps
+	const double avail_h = MAX(0.0, area_h - gaps_total);
 
 	// distribute auto height
 	double *tile_heights = calloc((size_t)col->tile_count, sizeof(*tile_heights));
 	if (!tile_heights)
 		return false;
 
+	// fixed and proportion heights shrink together when they do not fit
+	const double fixed_scale = fixed_h > avail_h && fixed_h > 0.0 ? avail_h / fixed_h : 1.0;
+	const double auto_avail = MAX(0.0, avail_h - MIN(fixed_h, avail_h));
 	const double total_weight_safe = total_weight > 0.0 ? total_weight : 1.0;
 	for (int j = 0; j < col->tile_count; j++) {
 		if (!scroller_tile_shown(&col->tiles[j]))
 			continue;
 
 		if (col->tiles[j].height.type == SCROLLER_HEIGHT_FIXED) {
-			tile_heights[j] = col->tiles[j].height.value;
+			tile_heights[j] = MAX(1.0, col->tiles[j].height.value) * fixed_scale;
 		} else if (col->tiles[j].height.type == SCROLLER_HEIGHT_PROPORTION) {
 			tile_heights[j] = resolve_size((scroller_size_t){
 				SCROLLER_SIZE_PROPORTION,
 				col->tiles[j].height.value
-			}, gap, col_avail_h);
+			}, gap, area_h) * fixed_scale;
 		} else {
 			const double weight = col->tiles[j].height.value;
-			const double h = auto_avail * (weight / total_weight_safe);
-			tile_heights[j] = MAX(1.0, h);
+			tile_heights[j] = auto_avail * (weight / total_weight_safe);
 		}
 	}
 
@@ -804,7 +811,9 @@ static bool scroller_layout_column(scroller_column_t *col, const int gap, const 
 		col->tiles[j].rect.x = 0; // local X within column (centering not yet)
 		col->tiles[j].rect.y = (int)y;
 		col->tiles[j].rect.width = (int)col->resolved_width;
-		col->tiles[j].rect.height = MAX(1, (int)tile_heights[j]);
+		const int tile_h = MAX(1, (int)tile_heights[j]);
+		const int room_h = MAX(1, (int)(area_h - (double)gap - y));
+		col->tiles[j].rect.height = MIN(tile_h, room_h);
 		y += tile_heights[j] + (double)gap;
 	}
 
