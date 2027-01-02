@@ -89,6 +89,8 @@ bool scroller_move_column_down(desktop_t *d);
 
 bool scroller_consume_into_column(desktop_t *d);
 bool scroller_expel_from_column(desktop_t *d);
+bool scroller_consume_or_expel_left(desktop_t *d);
+bool scroller_consume_or_expel_right(desktop_t *d);
 
 bool scroller_is_tiled(const client_t *c);
 

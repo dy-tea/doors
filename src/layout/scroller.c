@@ -1521,6 +1521,97 @@ bool scroller_consume_into_column(desktop_t *d) {
 	return result;
 }
 
+static bool scroller_focused_tile(scroller_state_t *s, const desktop_t *d, int *out_col,
+		int *out_tile) {
+	if (d->focus && d->focus->client)
+		return find_tile(s, d->focus->client, out_col, out_tile);
+
+	if (s->active_column_idx < 0 || s->active_column_idx >= s->column_count)
+		return false;
+
+	const scroller_column_t *col = &s->columns[s->active_column_idx];
+	if (col->active_tile_idx < 0 || col->active_tile_idx >= col->tile_count)
+		return false;
+
+	*out_col = s->active_column_idx;
+	*out_tile = col->active_tile_idx;
+	return true;
+}
+
+// width of new column for client
+static scroller_size_t scroller_new_column_width(const scroller_state_t *s,
+		const client_t *client) {
+	const double rule_width = scroller_client_rule_width(client);
+	if (rule_width > 0.0)
+		return (scroller_size_t){
+			SCROLLER_SIZE_PROPORTION,
+			rule_width
+		};
+	return s->default_column_width;
+}
+
+// consume tile into neighbour column on one side, or expel it into new
+// column when sharing its column with other tiles
+static bool scroller_consume_or_expel(desktop_t *d, const bool right) {
+	scroller_state_t *s = scroller_state(d);
+	if (!s || s->column_count == 0)
+		return false;
+
+	int col_idx, tile_idx;
+	if (!scroller_focused_tile(s, d, &col_idx, &tile_idx))
+		return false;
+
+	client_t *cl = s->columns[col_idx].tiles[tile_idx].client;
+	if (!cl)
+		return false;
+
+	const bool was_active = col_idx == s->active_column_idx;
+
+	if (s->columns[col_idx].tile_count == 1) {
+		if (right ? col_idx + 1 >= s->column_count : col_idx == 0)
+			return false;
+
+		// after removal, left neighbour keeps its index, right
+		// neighbour takes index of removed column
+		const int target = right ? col_idx : col_idx - 1;
+		scroller_remove_tile(d, cl, NULL);
+		if (!scroller_add_tile_to_column(d, cl, target, was_active))
+			return false;
+		if (was_active)
+			s->activate_prev_column_on_removal = !right;
+		return true;
+	}
+
+	const scroller_size_t width = scroller_new_column_width(s, cl);
+	scroller_remove_tile(d, cl, NULL);
+
+	const int idx = scroller_insert_column(s, right ? col_idx + 1 : col_idx, cl, width);
+	if (idx < 0)
+		return false;
+
+	if (s->active_column_idx >= idx)
+		s->active_column_idx++;
+
+	if (was_active) {
+		const int prev = s->active_column_idx;
+		s->active_column_idx = idx;
+		s->columns[idx].active_tile_idx = 0;
+		s->activate_prev_column_on_removal = right;
+		if (prev != idx && s->working_area.width > 0)
+			scroller_recenter_view(s, prev);
+	}
+
+	return true;
+}
+
+bool scroller_consume_or_expel_left(desktop_t *d) {
+	return scroller_consume_or_expel(d, false);
+}
+
+bool scroller_consume_or_expel_right(desktop_t *d) {
+	return scroller_consume_or_expel(d, true);
+}
+
 bool scroller_expel_from_column(desktop_t *d) {
 	scroller_state_t *s = scroller_state(d);
 	if (!s || s->column_count == 0)

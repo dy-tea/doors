@@ -334,6 +334,10 @@ static const scr_action_t scr_actions[] = {
 	{"move_column_to_last", SCR_MOVE, scroller_move_column_to_last},
 	{"consume_window_into_column", SCR_MOVE, scroller_consume_into_column},
 	{"expel_window_from_column", SCR_MOVE, scroller_expel_from_column},
+	{"consume_or_expel_window_left", SCR_MOVE, scroller_consume_or_expel_left},
+	{"consume_or_expel_left", SCR_MOVE, scroller_consume_or_expel_left},
+	{"consume_or_expel_window_right", SCR_MOVE, scroller_consume_or_expel_right},
+	{"consume_or_expel_right", SCR_MOVE, scroller_consume_or_expel_right},
 };
 
 static bool scroller_swap_dir(const direction_t dir, desktop_t *d) {

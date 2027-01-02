@@ -1433,25 +1433,93 @@ Move the active column to the previous desktop.
 
 C<doorsctl layout scroller action I<name>>
 
-Perform action.
+Perform any scroller action. I<name> is a name accepted by C<focus>, C<move>
+or C<swap>. C<focus> and C<move> only accept names of their own group.
+C<swap> only accepts the cardinal focus names.
 
 =item I<focus>
 
 C<doorsctl layout scroller focus I<name>>
 
-Focus.
+Move focus to a window or column. I<name> is one of:
+
+=over 4
+
+=item C<left>, C<right>, C<west>, C<east>
+
+Focus the column on that side. C<west> is the same as C<left>, C<east> is
+the same as C<right>.
+
+=item C<up>, C<down>, C<north>, C<south>
+
+Focus the window above or below the focused window in its column. C<north>
+is the same as C<up>, C<south> is the same as C<down>.
+
+=item C<focus_left>, C<focus_right>, C<focus_up>, C<focus_down>
+
+Same as C<left>, C<right>, C<up> and C<down>.
+
+=item C<focus_column_first>, C<focus_column_last>
+
+Focus the first or last column.
+
+=item C<focus_up_or_left>, C<focus_down_or_left>, C<focus_up_or_right>, C<focus_down_or_right>
+
+Focus up or down first. If there is no window in that direction, focus the
+column on the given side instead.
+
+=back
 
 =item I<move>
 
 C<doorsctl layout scroller move I<name>>
 
-Move.
+Move a window or column. I<name> is one of:
+
+=over 4
+
+=item C<move_column_left>, C<move_column_right>
+
+Move the active column one place left or right.
+
+=item C<move_column_up>, C<move_column_down>
+
+Move the active window up or down inside its column.
+
+=item C<move_column_to_first>, C<move_column_to_last>
+
+Move the active column to the first or last place.
+
+=item C<consume_window_into_column>
+
+Move the focused window into the column on the left.
+
+=item C<expel_window_from_column>
+
+Move the focused window out of its column into a new column on the right.
+
+=item C<consume_or_expel_window_left>, C<consume_or_expel_left>
+
+Consume the focused window into the column on the left when it is alone in its
+column. When the column has more windows, expel it into a new column on the
+left. C<consume_or_expel_left> is a short form.
+
+=item C<consume_or_expel_window_right>, C<consume_or_expel_right>
+
+Consume the focused window into the column on the right when it is alone in
+its column. When the column has more windows, expel it into a new column on
+the right. C<consume_or_expel_right> is a short form.
+
+=back
 
 =item I<swap>
 
 C<doorsctl layout scroller swap I<name>>
 
-Swap.
+Swap the focused window with its neighbour in a direction. I<name> must be a
+cardinal focus name: C<left>, C<west>, C<focus_left>, C<right>, C<east>,
+C<focus_right>, C<up>, C<north>, C<focus_up>, C<down>, C<south> or
+C<focus_down>.
 
 =back
 
