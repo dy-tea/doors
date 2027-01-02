@@ -22,7 +22,39 @@ typedef struct {
 	int drag_sign;
 	uint64_t drag_divider;
 	int drag_offset;
+	// resuable buffers
+	node_t **nodes;
+	int nodes_cap;
+	struct wlr_box *geoms;
+	int geoms_cap;
+	node_t **side_nodes;
+	int side_cap;
 } master_stack_state_t;
+
+static void master_stack_state_destroy(void *data) {
+	master_stack_state_t *s = data;
+	if (s == NULL)
+		return;
+	free(s->nodes);
+	free(s->geoms);
+	free(s->side_nodes);
+	free(s);
+}
+
+static bool ms_scratch_reserve(void **buf, int *cap, const int need, const size_t elem) {
+	if (need <= 0 || *cap >= need)
+		return true;
+
+	int new_cap = *cap > 0 ? *cap * 2 : 8;
+	if (new_cap < need)
+		new_cap = need;
+	void *p = realloc(*buf, (size_t)new_cap * elem);
+	if (p == NULL)
+		return false;
+	*buf = p;
+	*cap = new_cap;
+	return true;
+}
 
 // the desktop's master-stack state, created with defaults on first use
 static master_stack_state_t *ms_state(desktop_t *d) {
@@ -33,7 +65,7 @@ static master_stack_state_t *ms_state(desktop_t *d) {
 	if (s != NULL)
 		return s;
 
-	s = layout_state_get(d, LAYOUT_MASTER_STACK, sizeof(*s), NULL);
+	s = layout_state_get(d, LAYOUT_MASTER_STACK, sizeof(*s), master_stack_state_destroy);
 	if (s != NULL) {
 		s->ratio = 0.5f;
 		s->orientation = MASTER_LEFT;
@@ -178,8 +210,36 @@ static void reconcile_master_membership(desktop_t *d, node_t **nodes, int count)
 	}
 }
 
+static int ms_collect_nodes(desktop_t *d, node_t ***out_nodes) {
+	if (out_nodes != NULL)
+		*out_nodes = NULL;
+	master_stack_state_t *s = d != NULL ? ms_state(d) : NULL;
+	if (s == NULL || d->root == NULL || out_nodes == NULL)
+		return 0;
+
+	int count = 0;
+	FOR_EACH_LEAF(n, d->root)
+		if (node_is_visible_tiled(n))
+			count++;
+	if (count == 0)
+		return 0;
+
+	if (!ms_scratch_reserve((void **)&s->nodes, &s->nodes_cap, count, sizeof(*s->nodes))) {
+		wlr_log(WLR_ERROR, "Master-stack node allocation failed");
+		return 0;
+	}
+
+	int index = 0;
+	FOR_EACH_LEAF(n, d->root)
+		if (node_is_visible_tiled(n))
+			s->nodes[index++] = n;
+
+	*out_nodes = s->nodes;
+	return count;
+}
+
 static int collect_tiled_nodes(desktop_t *d, node_t ***out_nodes) {
-	const int count = collect_tiled_leaves(d, out_nodes);
+	const int count = ms_collect_nodes(d, out_nodes);
 	if (count == 0)
 		return 0;
 
@@ -325,8 +385,8 @@ static void apply_group(output_t *m, desktop_t *d, node_t **nodes, const int cou
 	}
 }
 
-static bool arrange_center(output_t *m, desktop_t *d, node_t **nodes, const int mc, const int sc,
-		const struct wlr_box rect, const int gap, struct wlr_box *geoms) {
+static bool arrange_center(master_stack_state_t *s, output_t *m, desktop_t *d, node_t **nodes,
+		const int mc, const int sc, const struct wlr_box rect, const int gap, struct wlr_box *geoms) {
 	if (sc == 0) {
 		apply_group(m, d, nodes, mc, rect, gap, true, geoms);
 		return true;
@@ -363,11 +423,12 @@ static bool arrange_center(output_t *m, desktop_t *d, node_t **nodes, const int 
 	const int left_count = (sc + 1) / 2;
 	const int right_count = sc / 2;
 	const int side_capacity = left_count > right_count ? left_count : right_count;
-	node_t **side_nodes = calloc((size_t)side_capacity, sizeof(*side_nodes));
-	if (!side_nodes) {
+	if (s == NULL || !ms_scratch_reserve((void **)&s->side_nodes, &s->side_cap, side_capacity,
+			sizeof(*s->side_nodes))) {
 		wlr_log(WLR_ERROR, "Master-stack side allocation failed");
 		return false;
 	}
+	node_t **side_nodes = s->side_nodes;
 
 	int left_index = 0;
 	for (int i = 0; i < sc; i += 2)
@@ -379,7 +440,6 @@ static bool arrange_center(output_t *m, desktop_t *d, node_t **nodes, const int 
 		side_nodes[right_index++] = nodes[mc + i];
 	apply_group(m, d, side_nodes, right_count, right_area, gap, true, geoms);
 
-	free(side_nodes);
 	return true;
 }
 
@@ -460,12 +520,13 @@ void master_stack_arrange(output_t *m, desktop_t *d, struct wlr_box available) {
 	const int gap = compute_window_gap(d);
 	struct wlr_box rect = master_stack_inner_rect(available, gap);
 
-	struct wlr_box *geoms = calloc((size_t)count, sizeof(*geoms));
-	if (!geoms) {
+	master_stack_state_t *s = ms_state(d);
+	if (s == NULL || !ms_scratch_reserve((void **)&s->geoms, &s->geoms_cap, count,
+			sizeof(*s->geoms))) {
 		wlr_log(WLR_ERROR, "Master-stack geometry allocation failed");
-		free(nodes);
 		return;
 	}
+	struct wlr_box *geoms = s->geoms;
 
 	int maximized_index = -1;
 	for (int i = 0; i < count; i++) {
@@ -480,8 +541,6 @@ void master_stack_arrange(output_t *m, desktop_t *d, struct wlr_box available) {
 			geoms[i] = i == maximized_index ? rect : (struct wlr_box){0};
 		for (int i = 0; i < count; i++)
 			set_node_geom(nodes[i], geoms[i], m, d);
-		free(geoms);
-		free(nodes);
 		return;
 	}
 
@@ -493,15 +552,11 @@ void master_stack_arrange(output_t *m, desktop_t *d, struct wlr_box available) {
 
 	if (mc == 0) {
 		apply_group(m, d, nodes, count, rect, gap, ms_stack_layout(d) == STACK_VERTICAL, geoms);
-		free(geoms);
-		free(nodes);
 		return;
 	}
 
 	if (orientation == MASTER_CENTER) {
-		arrange_center(m, d, nodes, mc, sc, rect, gap, geoms);
-		free(geoms);
-		free(nodes);
+		arrange_center(s, m, d, nodes, mc, sc, rect, gap, geoms);
 		return;
 	}
 
@@ -510,8 +565,6 @@ void master_stack_arrange(output_t *m, desktop_t *d, struct wlr_box available) {
 
 	if (sc == 0) {
 		apply_group(m, d, nodes, mc, rect, gap, horizontal_split, geoms);
-		free(geoms);
-		free(nodes);
 		return;
 	}
 
@@ -545,9 +598,6 @@ void master_stack_arrange(output_t *m, desktop_t *d, struct wlr_box available) {
 
 	apply_group(m, d, nodes, mc, master_area, gap, horizontal_split, geoms);
 	apply_group(m, d, nodes + mc, sc, stack_area, gap, ms_stack_layout(d) == STACK_VERTICAL, geoms);
-
-	free(geoms);
-	free(nodes);
 }
 
 static int find_node_index(node_t **nodes, int count, const node_t *node) {
@@ -561,10 +611,8 @@ bool master_stack_increment(desktop_t *d) {
 	node_t **nodes = NULL;
 	const int count = collect_tiled_nodes(d, &nodes);
 	const int mc = master_count_clamped(d, count);
-	if (count == 0 || mc >= count) {
-		free(nodes);
+	if (count == 0 || mc >= count)
 		return false;
-	}
 
 	const node_t *target = d->focus && d->focus->client && !ms_client_is_master(d->focus->client) &&
 		IS_TILED(d->focus->client) ? d->focus : nodes[mc];
@@ -574,7 +622,6 @@ bool master_stack_increment(desktop_t *d) {
 	if (s != NULL)
 		s->count = mc + 1;
 
-	free(nodes);
 	return true;
 }
 
@@ -582,10 +629,8 @@ bool master_stack_decrement(desktop_t *d) {
 	node_t **nodes = NULL;
 	const int count = collect_tiled_nodes(d, &nodes);
 	const int mc = master_count_clamped(d, count);
-	if (mc == 0) {
-		free(nodes);
+	if (mc == 0)
 		return false;
-	}
 
 	const node_t *target = d->focus && d->focus->client && ms_client_is_master(d->focus->client) &&
 		IS_TILED(d->focus->client) ? d->focus : nodes[mc - 1];
@@ -595,7 +640,6 @@ bool master_stack_decrement(desktop_t *d) {
 	if (s != NULL)
 		s->count = mc - 1;
 
-	free(nodes);
 	return true;
 }
 
@@ -604,10 +648,8 @@ bool master_stack_promote(desktop_t *d) {
 	const int count = collect_tiled_nodes(d, &nodes);
 	const int mc = master_count_clamped(d, count);
 	const int focus_index = find_node_index(nodes, count, d ? d->focus : NULL);
-	if (focus_index < 0 || ms_client_is_master(nodes[focus_index]->client)) {
-		free(nodes);
+	if (focus_index < 0 || ms_client_is_master(nodes[focus_index]->client))
 		return false;
-	}
 
 	ms_client_set_master(nodes[focus_index]->client, true);
 
@@ -615,7 +657,6 @@ bool master_stack_promote(desktop_t *d) {
 	if (s != NULL)
 		s->count = mc + 1;
 
-	free(nodes);
 	return true;
 }
 
@@ -627,10 +668,8 @@ bool master_stack_demote(desktop_t *d) {
 	node_t **nodes = NULL;
 	const int count = collect_tiled_nodes(d, &nodes);
 	const int mc = master_count_clamped(d, count);
-	if (mc == 0) {
-		free(nodes);
+	if (mc == 0)
 		return false;
-	}
 
 	ms_client_set_master(d->focus->client, false);
 
@@ -638,7 +677,6 @@ bool master_stack_demote(desktop_t *d) {
 	if (s != NULL)
 		s->count = mc - 1;
 
-	free(nodes);
 	return true;
 }
 
@@ -728,10 +766,8 @@ static node_t **gather_focused(desktop_t *d, int *out_total, int *out_index) {
 	}
 
 	const int index = visible > 0 ? find_node_index(nodes, visible, d ? d->focus : NULL) : -1;
-	if (index < 0) {
-		free(nodes);
+	if (index < 0)
 		return NULL;
-	}
 
 	*out_total = visible;
 	*out_index = index;
@@ -855,13 +891,13 @@ bool master_stack_focus(desktop_t *d, const direction_t direction) {
 		return false;
 
 	const int target = directional_target(nodes, count, index, direction, settings.focus_wrapping);
-	if (target >= 0) {
-		d->focus = nodes[target];
+	node_t *target_node = target >= 0 ? nodes[target] : NULL;
+	if (target_node != NULL) {
+		d->focus = target_node;
 		if (d->output)
-			focus_node(d->output, d, d->focus);
+			focus_node(d->output, d, target_node);
 	}
-	free(nodes);
-	return target >= 0;
+	return target_node != NULL;
 }
 
 bool master_stack_swap(output_t *m, desktop_t *d, const direction_t direction) {
@@ -873,19 +909,15 @@ bool master_stack_swap(output_t *m, desktop_t *d, const direction_t direction) {
 		return false;
 
 	const int target = directional_target(nodes, count, index, direction, settings.focus_wrapping);
-	if (target < 0) {
-		free(nodes);
+	if (target < 0)
 		return false;
-	}
 
 	client_t *focused = nodes[index]->client;
 	client_t *other = nodes[target]->client;
 	master_stack_client_t *focused_state = ms_client(focused);
 	master_stack_client_t *other_state = ms_client(other);
-	if (focused_state == NULL || other_state == NULL) {
-		free(nodes);
+	if (focused_state == NULL || other_state == NULL)
 		return false;
-	}
 
 	const uint64_t order = focused_state->order;
 	const bool is_master = focused_state->master;
@@ -894,7 +926,6 @@ bool master_stack_swap(output_t *m, desktop_t *d, const direction_t direction) {
 	other_state->order = order;
 	other_state->master = is_master;
 
-	free(nodes);
 	arrange(m, d, true);
 	return true;
 }
@@ -907,7 +938,7 @@ static master_stack_client_t *column_divider(desktop_t *d, node_t *n, bool top) 
 		return NULL;
 
 	node_t **nodes = NULL;
-	const int count = collect_tiled_leaves(d, &nodes);
+	const int count = ms_collect_nodes(d, &nodes);
 	master_stack_client_t *upper = NULL;
 	for (int i = 0; i < count; i++) {
 		if (ms_client_order(nodes[i]->client) == slot->above) {
@@ -915,7 +946,6 @@ static master_stack_client_t *column_divider(desktop_t *d, node_t *n, bool top) 
 			break;
 		}
 	}
-	free(nodes);
 	return upper && upper->below == slot->order ? upper : NULL;
 }
 
@@ -954,7 +984,6 @@ static int master_stack_node_index(desktop_t *d, const node_t *n, int *out_count
 	node_t **nodes = NULL;
 	const int count = collect_tiled_nodes(d, &nodes);
 	const int index = find_node_index(nodes, count, n);
-	free(nodes);
 
 	if (out_count != NULL)
 		*out_count = count;

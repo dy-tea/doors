@@ -38,6 +38,9 @@ typedef struct scroller_state_t {
 	scroller_size_t default_column_width;
 	int drag_col;
 	double drag_initial_width;
+	// reusable buffers
+	double *view_widths, *view_xs, *layout_widths, *col_xs, *tile_heights;
+	int view_widths_cap, view_xs_cap, layout_widths_cap, col_xs_cap, tile_heights_cap;
 } scroller_state_t;
 
 // the desktop's scroller state
@@ -54,7 +57,27 @@ static void scroller_state_destroy(void *data) {
 	for (int i = 0; i < s->column_count; i++)
 		free(s->columns[i].tiles);
 	free(s->columns);
+	free(s->view_widths);
+	free(s->view_xs);
+	free(s->layout_widths);
+	free(s->col_xs);
+	free(s->tile_heights);
 	free(s);
+}
+
+static bool scroller_scratch_reserve(double **buf, int *cap, const int need) {
+	if (need <= 0 || *cap >= need)
+		return true;
+
+	int new_cap = *cap > 0 ? *cap * 2 : 8;
+	if (new_cap < need)
+		new_cap = need;
+	double *p = realloc(*buf, (size_t)new_cap * sizeof(*p));
+	if (p == NULL)
+		return false;
+	*buf = p;
+	*cap = new_cap;
+	return true;
 }
 
 // creates the desktop's scroller state with defaults
@@ -231,34 +254,23 @@ static bool scroller_view_setup(scroller_state_t *s, scroller_view_t *v) {
 
 	scroller_resolve_widths(s, s->gap, s->working_area.width);
 
+	if (!scroller_scratch_reserve(&s->view_widths, &s->view_widths_cap,
+		s->column_count) || !scroller_scratch_reserve(&s->view_xs, &s->view_xs_cap, s->column_count + 1))
+		return false;
+
 	v->column_count = s->column_count;
 	v->gap = s->gap;
 	v->view_width = (double)s->working_area.width;
 	if (v->view_width <= 1.0)
 		v->view_width = 1.0;
-
-	v->widths = malloc((size_t)s->column_count * sizeof(*v->widths));
-	v->xs = malloc((size_t)(s->column_count + 1) * sizeof(*v->xs));
-	if (v->widths == NULL || v->xs == NULL) {
-		free(v->widths);
-		free(v->xs);
-		v->widths = NULL;
-		v->xs = NULL;
-		return false;
-	}
+	v->widths = s->view_widths;
+	v->xs = s->view_xs;
 
 	for (int i = 0; i < s->column_count; i++)
 		v->widths[i] = s->columns[i].resolved_width;
 
 	scroller_view_layout(v->widths, s->column_count, s->gap, v->xs, v->widths);
 	return true;
-}
-
-static void scroller_view_release(scroller_view_t *v) {
-	free(v->widths);
-	free(v->xs);
-	v->widths = NULL;
-	v->xs = NULL;
 }
 
 static bool scroller_is_centering(const scroller_state_t *s) {
@@ -301,8 +313,6 @@ static void scroller_recenter_view(scroller_state_t *s, int prev_idx) {
 		double cur_x = v.xs[prev_idx] + s->view_offset;
 		s->view_offset = scroller_view_offset_for_column(s, &v, cur_x, idx, prev_idx);
 	}
-
-	scroller_view_release(&v);
 }
 
 // keep active column in view after width changes
@@ -412,10 +422,7 @@ double scroller_scroll_amount_to_activate(const desktop_t *d, const client_t *c)
 	const int prev_idx = CLAMP(s->active_column_idx, 0, s->column_count - 1);
 	const double cur_x = v.xs[prev_idx] + s->view_offset;
 	const double new_offset = scroller_view_offset_for_column(s, &v, cur_x, col_idx, prev_idx);
-	const double amount = fabs((cur_x - v.xs[col_idx]) - new_offset) / v.view_width;
-
-	scroller_view_release(&v);
-	return amount;
+	return fabs((cur_x - v.xs[col_idx]) - new_offset) / v.view_width;
 }
 
 static int create_column(scroller_state_t *s, client_t *client, bool activate) {
@@ -701,7 +708,6 @@ void scroller_remove_tile(desktop_t *d, client_t *client, const output_t *m) {
 				const int new_cam = CLAMP(scroller_camera_column(s), 0, s->column_count - 1);
 				s->view_offset = scroller_view_offset_for_column(s, &newv, old_view_pos, new_cam, new_cam);
 				scroller_view_offset_clamp(&newv, newv.xs[new_cam], &s->view_offset);
-				scroller_view_release(&newv);
 			}
 		}
 	} else {
@@ -741,7 +747,8 @@ static void populate_from_tree(scroller_state_t *s, desktop_t *d) {
 }
 
 // resolves the height and local y of every tile in the column
-static bool scroller_layout_column(scroller_column_t *col, const int gap, const double area_h) {
+static bool scroller_layout_column(scroller_state_t *s, scroller_column_t *col, const int gap,
+		const double area_h) {
 	if (col->tile_count == 0)
 		return true;
 
@@ -775,9 +782,9 @@ static bool scroller_layout_column(scroller_column_t *col, const int gap, const 
 	const double avail_h = MAX(0.0, area_h - gaps_total);
 
 	// distribute auto height
-	double *tile_heights = calloc((size_t)col->tile_count, sizeof(*tile_heights));
-	if (!tile_heights)
+	if (!scroller_scratch_reserve(&s->tile_heights, &s->tile_heights_cap, col->tile_count))
 		return false;
+	double *tile_heights = s->tile_heights;
 
 	// fixed and proportion heights shrink together when they do not fit
 	const double fixed_scale = fixed_h > avail_h && fixed_h > 0.0 ? avail_h / fixed_h : 1.0;
@@ -817,7 +824,6 @@ static bool scroller_layout_column(scroller_column_t *col, const int gap, const 
 		y += tile_heights[j] + (double)gap;
 	}
 
-	free(tile_heights);
 	return true;
 }
 
@@ -840,14 +846,13 @@ static void scroller_set_anchors(desktop_t *d) {
 
 // world-space x of every column, plus the trailing edge
 static bool scroller_layout_columns(scroller_state_t *s, const int gap, double *col_xs) {
-	double *layout_widths = malloc((size_t)s->column_count * sizeof(*layout_widths));
-	if (!layout_widths)
+	if (!scroller_scratch_reserve(&s->layout_widths, &s->layout_widths_cap, s->column_count))
 		return false;
+	double *layout_widths = s->layout_widths;
 
 	for (int i = 0; i < s->column_count; i++)
 		layout_widths[i] = s->columns[i].resolved_width;
 	scroller_view_layout(layout_widths, s->column_count, (double)gap, col_xs, layout_widths);
-	free(layout_widths);
 	return true;
 }
 
@@ -982,18 +987,14 @@ void scroller_arrange(struct output_t *m, desktop_t *d, struct wlr_box available
 
 	// tile heights and positions, relative to the area origin
 	for (int i = 0; i < s->column_count; i++)
-		if (!scroller_layout_column(&s->columns[i], gap, area_h))
+		if (!scroller_layout_column(s, &s->columns[i], gap, area_h))
 			return;
 
 	// world-space column positions
-	double *col_xs = calloc((size_t)(s->column_count + 1), sizeof(*col_xs));
-	if (!col_xs)
+	if (!scroller_scratch_reserve(&s->col_xs, &s->col_xs_cap,
+		s->column_count + 1) || !scroller_layout_columns(s, gap, s->col_xs))
 		return;
-
-	if (!scroller_layout_columns(s, gap, col_xs)) {
-		free(col_xs);
-		return;
-	}
+	double *col_xs = s->col_xs;
 
 	// view position (camera in world space)
 	const int camera_col = CLAMP(scroller_camera_column(s), 0, s->column_count - 1);
@@ -1006,8 +1007,6 @@ void scroller_arrange(struct output_t *m, desktop_t *d, struct wlr_box available
 
 	scroller_apply_rects(s, m, &area, col_xs, gap, (unsigned int)effective_border_width(d),
 		maximized_col, maximized_tile, view_pos);
-
-	free(col_xs);
 }
 
 // promote a tile into the camera and make it its own view while it is maximized
@@ -1111,8 +1110,6 @@ void scroller_view_offset_gesture_update(desktop_t *d, double delta_x) {
 
 	const int cam = CLAMP(scroller_camera_column(s), 0, s->column_count - 1);
 	scroller_view_offset_clamp(&v, v.xs[cam], &s->view_offset);
-
-	scroller_view_release(&v);
 }
 
 bool scroller_view_offset_gesture_end(desktop_t *d) {
@@ -1171,7 +1168,6 @@ bool scroller_view_offset_gesture_end(desktop_t *d) {
 
 	scroller_view_offset_clamp(&v, v.xs[nearest], &s->view_offset);
 
-	scroller_view_release(&v);
 	return true;
 }
 
@@ -1488,8 +1484,6 @@ void scroller_center_visible_columns(const desktop_t *d) {
 	const double span = right - left;
 	s->view_offset = span >= v.view_width ? scroller_view_offset_for_column(s, &v, view_pos, cam,
 		cam) : left - (v.view_width - span) / 2.0 - v.xs[cam];
-
-	scroller_view_release(&v);
 }
 
 bool scroller_consume_into_column(desktop_t *d) {
@@ -1850,7 +1844,6 @@ bool scroller_expand_column_to_available_width(const desktop_t *d) {
 	}
 
 	const double grown = right_edge - v.xs[col] + gap;
-	scroller_view_release(&v);
 
 	if (!any || grown >= area_w)
 		return scroller_toggle_column_full_width(d);
@@ -2145,20 +2138,15 @@ static bool scroller_drag_hint(desktop_t *d, node_t *dragged, node_t *target, co
 	if (gap < 0)
 		gap = 0;
 
-	double *col_xs = calloc((size_t)(s->column_count + 1), sizeof(*col_xs));
-	if (col_xs == NULL)
+	if (!scroller_scratch_reserve(&s->col_xs, &s->col_xs_cap,
+		s->column_count + 1) || !scroller_layout_columns(s, gap, s->col_xs))
 		return false;
-	if (!scroller_layout_columns(s, gap, col_xs)) {
-		free(col_xs);
-		return false;
-	}
 
 	const double area_x = (double)s->working_area.x;
 	const double area_y = (double)s->working_area.y;
 	const double area_h = (double)s->working_area.height;
-	const double col_x = area_x + col_xs[dst_col] - s->applied_view_pos;
+	const double col_x = area_x + s->col_xs[dst_col] - s->applied_view_pos;
 	const double col_w = MAX(1.0, s->columns[dst_col].resolved_width);
-	free(col_xs);
 
 	if (edge == WLR_EDGE_LEFT || edge == WLR_EDGE_RIGHT) {
 		const double x = edge == WLR_EDGE_LEFT ? col_x - (double)gap - col_w : col_x + col_w +
